@@ -76,6 +76,7 @@ Pane {
             onClicked: root.fitSelectionRequested()
         }
         NavButton {
+            objectName: "navHome"
             iconName: "home"
             tip: qsTr("Home view")
             onClicked: root.homeRequested()
