@@ -1694,7 +1694,7 @@ Item {
         visible: text.length > 0
         x: root.fieldProbe ? Math.min(root.fieldProbe.x + 14, root.width - width - 4) : 0
         y: root.fieldProbe ? Math.max(4, root.fieldProbe.y - height - 10) : 0
-        z: 10
+        z: root.viewControlsZ + 1 // readable also next to the ViewCube
         width: probeLabelText.implicitWidth + 12
         height: probeLabelText.implicitHeight + 6
         radius: 4

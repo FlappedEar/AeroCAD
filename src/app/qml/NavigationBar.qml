@@ -27,6 +27,14 @@ Pane {
         color: Theme.overlay
         border.color: Theme.border
         radius: Theme.radius
+        // Takes the hover from the sketch tools below (no preview under the bar); the
+        // buttons lie above the background.
+        MouseArea {
+            anchors.fill: parent
+            hoverEnabled: true
+            acceptedButtons: Qt.NoButton
+            cursorShape: Qt.ArrowCursor
+        }
     }
 
     component NavButton: IconButton {

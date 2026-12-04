@@ -182,6 +182,7 @@ Item {
         anchors.fill: parent
         hoverEnabled: true
         acceptedButtons: Qt.NoButton
+        cursorShape: Qt.ArrowCursor // not the sketch tools' crosshair
     }
 
     HoverHandler {
