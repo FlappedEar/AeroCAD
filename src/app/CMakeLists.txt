@@ -935,6 +935,10 @@ if(AEROCAD_BUILD_TESTS)
         COMMAND aerocad --ui-script ${PROJECT_SOURCE_DIR}/tests/gui/sketch_right_button.ui
         WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
     set_tests_properties(app_sketch_right_button_test PROPERTIES LABELS gui TIMEOUT 60)
+    add_test(NAME app_viewcube_while_sketching_test
+        COMMAND aerocad --ui-script ${PROJECT_SOURCE_DIR}/tests/gui/viewcube_while_sketching.ui
+        WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+    set_tests_properties(app_viewcube_while_sketching_test PROPERTIES LABELS gui TIMEOUT 90)
     add_test(NAME app_shortcuts_fusion_test
         COMMAND aerocad ${PROJECT_SOURCE_DIR}/tests/data/box_200x80x60.stl
                 --ui-script ${PROJECT_SOURCE_DIR}/tests/gui/shortcuts_fusion.ui

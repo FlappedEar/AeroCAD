@@ -1,0 +1,39 @@
+# The ViewCube and the navigation bar come first over the sketch tools (Fusion): while a line is
+# being drawn, a click or a drag on the cube, its arrows or its Home button turns the view and
+# never adds a sketch point; the pointer over the cube does not move the line's preview; after
+# that the line goes on.
+# Run: AeroCAD --ui-script <this file>
+Qt.createQmlObject('import QtQuick; Item { objectName: "vcTest"; visible: false; property var s: ({}); function win(p) { const q = viewport.mapToItem(null, p.x, p.y); return Qt.point(q.x, q.y) } function at(u, v) { return win(viewport.viewPoint(Qt.vector3d(u, v, 0))) } function find(i, name) { if (!i) return null; if (i.objectName === name) return i; const ch = i.children || []; for (let k = 0; k < ch.length; ++k) { const r = find(ch[k], name); if (r) return r } return null } function centre(name) { const it = find(window.contentItem, name); if (!it) return null; return it.mapToItem(null, it.width / 2, it.height / 2) } function curves() { return controller.execute("sketch.curves", { sketch: window.activeSketch.id }).result.curves.length } }', window.contentItem)
+ui.wait(800)
+(() => { window.createSketch({ plane: "XY" }); if (!window.activeSketch) ui.fail("no sketch") })()
+ui.wait(800)
+# 1. Line tool: two clicks start a line chain, drawn in a tilted view (the cube is no face-on).
+(() => { const t = Array.from(window.contentItem.children).find(c => c.objectName === "vcTest"); window.sketchTool_("line"); viewport.restoreCameraState({ pivot: [0, 0, 0], pitch: -50, yaw: 20, distance: 300, orthographic: false }); const a = t.at(-60, -30), b = t.at(0, -30); ui.click(a.x, a.y); ui.click(b.x, b.y); ui.move(b.x + 10, b.y - 20) })()
+ui.wait(300)
+(() => { const t = Array.from(window.contentItem.children).find(c => c.objectName === "vcTest"); t.s.curves = t.curves(); if (t.s.curves !== 1 || !viewport.sketchDrawing) ui.fail("the line chain did not start: curves " + t.s.curves); const ov = t.find(window.contentItem, "sketchOverlay"); if (!ov) { ui.fail("no sketch overlay"); return } const m = t.at(30, 20); ui.move(m.x, m.y); t.s.hover = JSON.stringify(ov.hover) })()
+ui.wait(200)
+# 2. The pointer over the cube does not move the line's preview.
+(() => { const t = Array.from(window.contentItem.children).find(c => c.objectName === "vcTest"); const ov = t.find(window.contentItem, "sketchOverlay"); const c = t.centre("viewCube"); if (!c) { ui.fail("no ViewCube"); return } ui.move(c.x - 10, c.y); ui.move(c.x, c.y); const h = JSON.stringify(ov.hover); ui.log("hover before " + t.s.hover + ", over the cube " + h); if (h !== t.s.hover) ui.fail("the sketch preview followed the pointer over the ViewCube") })()
+ui.wait(200)
+# 3. Dragging the cube orbits; no point is added and the chain goes on.
+(() => { const t = Array.from(window.contentItem.children).find(c => c.objectName === "vcTest"); t.s.cam = viewport.cameraState(); const c = t.centre("viewCube"); ui.drag(c.x, c.y, c.x + 30, c.y + 25, "left", "", 10) })()
+ui.wait(300)
+(() => { const t = Array.from(window.contentItem.children).find(c => c.objectName === "vcTest"); const st = viewport.cameraState(); ui.log("cube drag: pitch " + t.s.cam.pitch.toFixed(1) + " -> " + st.pitch.toFixed(1) + ", yaw " + t.s.cam.yaw.toFixed(1) + " -> " + st.yaw.toFixed(1) + ", curves " + t.curves()); if (Math.abs(st.pitch - t.s.cam.pitch) < 2 && Math.abs(st.yaw - t.s.cam.yaw) < 2) ui.fail("dragging the ViewCube did not orbit while drawing"); if (t.curves() !== t.s.curves) ui.fail("dragging the ViewCube changed the sketch"); if (!viewport.sketchDrawing) ui.fail("dragging the ViewCube ended the line chain") })()
+# 4. A click on a cube face looks from that side; again no point.
+(() => { const t = Array.from(window.contentItem.children).find(c => c.objectName === "vcTest"); t.s.cam = viewport.cameraState(); const c = t.centre("viewCube"); ui.click(c.x, c.y) })()
+ui.wait(1200)
+(() => { const t = Array.from(window.contentItem.children).find(c => c.objectName === "vcTest"); const st = viewport.cameraState(); ui.log("cube click: pitch " + t.s.cam.pitch.toFixed(1) + " -> " + st.pitch.toFixed(1) + ", yaw " + t.s.cam.yaw.toFixed(1) + " -> " + st.yaw.toFixed(1) + ", curves " + t.curves()); if (Math.abs(st.pitch - t.s.cam.pitch) < 2 && Math.abs(st.yaw - t.s.cam.yaw) < 2) ui.fail("clicking the ViewCube did not turn the view while drawing"); if (t.curves() !== t.s.curves) ui.fail("clicking the ViewCube changed the sketch"); if (!viewport.sketchDrawing) ui.fail("clicking the ViewCube ended the line chain") })()
+# 5. An arrow of the cube turns the view by 90 degrees.
+(() => { const t = Array.from(window.contentItem.children).find(c => c.objectName === "vcTest"); t.s.cam = viewport.cameraState(); const a = t.centre("viewCubeRight"); if (!a) { ui.fail("no ViewCube arrow"); return } ui.click(a.x, a.y) })()
+ui.wait(1200)
+(() => { const t = Array.from(window.contentItem.children).find(c => c.objectName === "vcTest"); const st = viewport.cameraState(); ui.log("cube arrow: yaw " + t.s.cam.yaw.toFixed(1) + " -> " + st.yaw.toFixed(1) + ", curves " + t.curves()); if (Math.abs(st.yaw - t.s.cam.yaw) < 45) ui.fail("the ViewCube arrow did not turn the view while drawing"); if (t.curves() !== t.s.curves) ui.fail("the ViewCube arrow changed the sketch"); if (!viewport.sketchDrawing) ui.fail("the ViewCube arrow ended the line chain") })()
+# 6. The Home button of the cube goes to the home view.
+(() => { const t = Array.from(window.contentItem.children).find(c => c.objectName === "vcTest"); viewport.restoreCameraState({ pivot: [0, 0, 0], pitch: -50, yaw: 20, distance: 300, orthographic: false }); t.s.cam = viewport.cameraState(); const cube = t.find(window.contentItem, "viewCube"); const p = cube.mapToItem(null, 13, 13); ui.click(p.x, p.y) })()
+ui.wait(1200)
+(() => { const t = Array.from(window.contentItem.children).find(c => c.objectName === "vcTest"); const st = viewport.cameraState(); ui.log("home: pitch " + t.s.cam.pitch.toFixed(1) + " -> " + st.pitch.toFixed(1) + ", curves " + t.curves()); if (Math.abs(st.pitch - viewport.homePitch) > 1 || Math.abs(st.yaw - viewport.homeYaw) > 1) ui.fail("Home on the ViewCube did not go home while drawing: " + st.pitch + "/" + st.yaw); if (t.curves() !== t.s.curves) ui.fail("Home changed the sketch"); if (!viewport.sketchDrawing) ui.fail("Home ended the line chain") })()
+# 7. The navigation bar (Home, bottom) also comes first, and the preview does not follow the pointer over it.
+(() => { const t = Array.from(window.contentItem.children).find(c => c.objectName === "vcTest"); viewport.restoreCameraState({ pivot: [0, 0, 0], pitch: -50, yaw: 20, distance: 300, orthographic: false }); const nav = t.find(window.contentItem, "navHome"); if (!nav) { ui.fail("no navigation bar Home"); return } const p = nav.mapToItem(null, nav.width / 2, nav.height / 2); ui.click(p.x, p.y) })()
+ui.wait(1000)
+(() => { const t = Array.from(window.contentItem.children).find(c => c.objectName === "vcTest"); const st = viewport.cameraState(); if (Math.abs(st.pitch - viewport.homePitch) > 1) ui.fail("the navigation bar Home did not go home while drawing"); if (t.curves() !== t.s.curves) ui.fail("the navigation bar changed the sketch"); if (JSON.stringify(t.find(window.contentItem, "sketchOverlay").hover) !== t.s.hover) ui.fail("the sketch preview followed the pointer over the navigation bar"); const c = t.at(40, 10); ui.click(c.x, c.y) })()
+ui.wait(300)
+(() => { const t = Array.from(window.contentItem.children).find(c => c.objectName === "vcTest"); ui.log("drawing goes on: curves " + t.curves() + ", drawing " + viewport.sketchDrawing); if (t.curves() !== t.s.curves + 1) ui.fail("the line did not go on after using the cube: curves " + t.curves()); if (!viewport.sketchDrawing) ui.fail("the line chain ended"); ui.shot("build/viewcube-while-sketching.png") })()

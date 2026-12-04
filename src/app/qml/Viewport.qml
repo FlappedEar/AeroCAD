@@ -897,6 +897,9 @@ Item {
         viewport: root
     }
 
+    /// Stacking of the view's own controls (ViewCube, navigation bar): above all tool overlays.
+    readonly property int viewControlsZ: 1000
+
     ViewCube {
         id: viewCube
         objectName: "viewCube"
@@ -904,6 +907,10 @@ Item {
         anchors.right: parent.right
         anchors.margins: 8
         visible: root.viewCubeVisible
+        // Above every tool overlay (the sketch tools, the arrows, the section handle): the cube
+        // and its buttons take the pointer first, so a click or drag on them turns the view and
+        // never adds a sketch point, as in Fusion.
+        z: root.viewControlsZ
         pitch: cameraInput.pitch
         yaw: cameraInput.yaw
         orthographic: root.orthographic
@@ -917,6 +924,7 @@ Item {
     }
 
     NavigationBar {
+        z: root.viewControlsZ
         anchors.bottom: parent.bottom
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottomMargin: 8
@@ -1686,7 +1694,7 @@ Item {
         visible: text.length > 0
         x: root.fieldProbe ? Math.min(root.fieldProbe.x + 14, root.width - width - 4) : 0
         y: root.fieldProbe ? Math.max(4, root.fieldProbe.y - height - 10) : 0
-        z: 10
+        z: root.viewControlsZ + 1 // readable also next to the ViewCube
         width: probeLabelText.implicitWidth + 12
         height: probeLabelText.implicitHeight + 6
         radius: 4
@@ -2017,6 +2025,7 @@ Item {
 
     SketchOverlay {
         id: sketchOverlay
+        objectName: "sketchOverlay"
         anchors.fill: parent
         viewport: root
         sketch: root.sketch

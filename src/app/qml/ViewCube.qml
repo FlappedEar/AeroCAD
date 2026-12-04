@@ -175,6 +175,16 @@ Item {
         }
     }
 
+    // Takes the hover over the cube from whatever lies below it (the sketch tools follow the
+    // pointer and draw a preview): only the cube reacts while the pointer is on it. Presses
+    // are left to the handlers below.
+    MouseArea {
+        anchors.fill: parent
+        hoverEnabled: true
+        acceptedButtons: Qt.NoButton
+        cursorShape: Qt.ArrowCursor // not the sketch tools' crosshair
+    }
+
     HoverHandler {
         id: hover
         onPointChanged: {
