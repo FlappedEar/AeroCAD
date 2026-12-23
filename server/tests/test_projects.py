@@ -790,8 +790,7 @@ def test_scan_tools_check_repair_scale_and_orient(api):
 
 def test_scan_tools_refuse_what_they_cannot_do(api):
     id = api.create()["id"]
-    box = Path(__file__).parents[2] / "web/tests/box.brep"
-    asset = api.ok(api.upload(id, "box.brep", box.read_bytes()))
+    asset = api.ok(api.upload(id, "dome.step", SCAN.with_name("dome.step").read_bytes()))
     before = api.ok(api.command(id, 0, action="import", asset=asset["id"]))["project"]
     part = before["parts"][0]["id"]
 
