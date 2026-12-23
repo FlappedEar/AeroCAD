@@ -97,23 +97,27 @@ class Store:
         self.db.execute("BEGIN IMMEDIATE")
         try:
             yield self.db
+            self.db.execute("COMMIT")
         except BaseException:
-            self.db.execute("ROLLBACK")
+            if self.db.in_transaction:
+                self.db.execute("ROLLBACK")
             raise
-        self.db.execute("COMMIT")
 
     def _reconcile(self) -> None:
         for leftover in (self.root / "uploads").iterdir():
-            leftover.unlink()
+            self.discard(leftover)
         known = {(r["project"], r["file"]) for r in self.db.execute("SELECT project, file FROM revisions")}
         for path in (self.root / "projects").glob("*/*"):
             if (path.parent.name, path.name) in known:
                 continue
             if ".tmp-" in path.name:
-                path.unlink()  # an interrupted atomic write of the engine
-            else:
-                log.warning("Revision file without a catalogue entry moved to orphans: %s", path.name)
+                self.discard(path)  # an interrupted atomic write of the engine
+                continue
+            try:
                 path.rename(self.root / "orphans" / f"{path.parent.name}-{path.name}")
+                log.warning("Revision file without a catalogue entry moved to orphans: %s", path.name)
+            except OSError as e:
+                log.warning("Cannot move %s, which has no catalogue entry, to orphans: %s", path.name, e)
         for project, file in known:
             if not (self.root / "projects" / project / file).is_file():
                 log.error("Missing revision file %s of project %s", file, project)
@@ -181,8 +185,10 @@ class Store:
 
     def commit_save(
         self, project: str, revision: int, path: Path, digest: str, summary: dict, keep: int
-    ) -> None:
-        """Makes `path` the saved state. Afterwards old revisions beyond `keep` are dropped."""
+    ) -> float:
+        """Makes `path` the saved state and drops old revisions beyond `keep`. An error means that
+        the previous save still counts; once the catalogue has `path`, nothing here fails.
+        Returns the time of the save."""
         now = time.time()
         with self.transaction() as db:
             # Saving again without a change replaces the entry; the old file is dropped below.
@@ -209,7 +215,16 @@ class Store:
                 )
                 old.append(r["file"])
         for file in old:
-            self.revision_path(project, file).unlink(missing_ok=True)
+            self.discard(self.revision_path(project, file))
+        return now
+
+    def discard(self, path: Path) -> None:
+        """Deletes a file the catalogue does not know. A failure costs space, never a save: the next
+        start moves the file to orphans."""
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as e:
+            log.warning("Cannot delete %s, which is no longer needed: %s", path.name, e)
 
     def start_after_loss(self, project: str, last: int) -> int:
         """The session holding unsaved changes is gone. The saved content continues under a new

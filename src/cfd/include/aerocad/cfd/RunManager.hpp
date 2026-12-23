@@ -135,7 +135,9 @@ struct RunStatus {
 class RunManager {
 public:
     /// `root`: directory holding the runs. Default: $AEROCAD_CFD_DIR or ~/.aerocad/cfd.
-    explicit RunManager(std::filesystem::path root = defaultRoot());
+    /// `follow`: take over the unfinished remote runs found there, which starts a process and
+    /// writes a log for each. Without it the start only reads, like rescan().
+    explicit RunManager(std::filesystem::path root = defaultRoot(), bool follow = true);
     ~RunManager();
     RunManager(const RunManager&) = delete;
     RunManager& operator=(const RunManager&) = delete;
