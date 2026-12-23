@@ -100,6 +100,7 @@ dd { text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-n
   --body: light-dark(#b5bcc5, #aab1ba);
   --mesh: light-dark(#c6cad0, #b8bcc2);
   --selected: light-dark(#6ea4ff, #78a9ff);
+  --cut: light-dark(#e8a33d, #d9922a);
   --edge: light-dark(#242a31, #14171b);
   --grid-minor: light-dark(#d9dee5, #3a3f47);
   --grid-major: light-dark(#bcc4ce, #4b515a);
@@ -172,6 +173,7 @@ dd { text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-n
 .panel progress { width: 100%; accent-color: var(--accent); }
 .panel dl { padding: 4px 0 8px; }
 .panel section h2 { text-transform: none; }
+.panel input[type="range"] { width: 100%; padding: 0; accent-color: var(--accent); }
 .panel > p { padding: 8px 0; }
 .panel .note { border-top: 1px solid var(--border); margin-top: 12px; font-size: 11px; }
 .panel pre { max-height: 240px; overflow: auto; margin: 8px 0 0; padding: 8px; font-size: 11px; background: var(--field); border: 1px solid var(--border); border-radius: 6px; }

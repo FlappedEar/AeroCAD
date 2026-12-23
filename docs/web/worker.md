@@ -29,7 +29,8 @@ Every request may carry an `id`, which the response repeats. Responses have `ok`
 | `state` | | `project.info`, parts with a `geometry` digest, bounds, undo history, `isolation` (`id`, `hidden`) or null |
 | `execute` | `name`, `params` | result of the engine command |
 | `prepareRun` | `params` of `simulation.run` | writes the OpenFOAM case into `AEROCAD_CFD_DIR` and starts nothing |
-| `measure` | `picks`: one or two rays (`origin`, `direction`, `tolerance`, `pick`) | `inspect.measure` of the first visible surface each ray hits |
+| `measure` | `picks`: one or two rays (`origin`, `direction`, `tolerance`, `pick`); `section` or null | `inspect.measure` of the first visible surface each ray hits |
+| `section` | `origin`, `normal` | curves of the cut and their closed surface as a mesh buffer, `parts` with length and area |
 | `mesh` | `part`, `maxTriangles` (0 = full) | layout in `data`, buffer in the payload |
 
 `execute` refuses commands that run programs, use the network, delete files or install software (see

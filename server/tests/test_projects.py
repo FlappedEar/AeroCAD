@@ -610,6 +610,33 @@ def test_measuring_reads_the_original_geometry_and_changes_nothing(api):
     assert error(measure(pick(1.0, 2.0), revision=hidden["revision"])) == (422, "command_failed")
 
 
+def test_a_section_shows_curves_and_changes_nothing(api):
+    before = api.with_scan()
+    url = f"/api/v1/projects/{before['id']}"
+    plane = {"origin": [0.0, 0.0, 0.0], "normal": [0.0, -1.0, 0.0]}
+    answer = api.http.post(f"{url}/section", json={"expectedRevision": 1, **plane})
+    layout, data = read_mesh(answer)
+    assert layout["segmentCount"] > 50 and layout["triangleCount"] == 0  # an open scan is not filled
+    assert len(data) == layout["positionBytes"] + layout["indexBytes"] + layout["segmentBytes"]
+    assert layout["parts"][0]["id"] == before["parts"][0]["id"] and layout["parts"][0]["length"] > 200
+
+    def measure(y, section):
+        pick = {"origin": [0.0, y, 500.0], "direction": [0.0, 0.0, -1.0], "tolerance": 0.5}
+        body = {"expectedRevision": 1, "picks": [pick], "section": section}
+        return api.http.post(f"{url}/measure", json=body)
+
+    assert measure(-20.0, None).is_success and measure(20.0, plane).is_success
+    assert error(measure(-20.0, plane)) == (422, "command_failed")  # cut away
+    assert api.get(before["id"]) == before
+
+    def cut(revision=1, **fields):
+        return api.http.post(f"{url}/section", json={"expectedRevision": revision, **plane, **fields})
+
+    assert error(cut(revision=0)) == (409, "stale_revision")
+    assert error(cut(normal=[0.0, 0.0, 0.0])) == (422, "command_failed")
+    assert error(cut(origin=[0.0, 0.0])) == (422, "invalid_request")
+
+
 def test_events_tell_other_tabs(api):
     state = api.with_scan()
     id = state["id"]

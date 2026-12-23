@@ -75,8 +75,20 @@ class Pick(_Body):
     tolerance: Annotated[float, Field(gt=0, le=1e6)]
 
 
+class Plane(_Body):
+    """Of a section. The normal points to the half that is cut away."""
+
+    origin: Vector
+    normal: Vector
+
+
+class Section(Plane):
+    expectedRevision: Annotated[int, Field(ge=0)]
+
+
 class Measure(_Body):
     expectedRevision: Annotated[int, Field(ge=0)]
+    section: Plane | None = None
     picks: Annotated[list[Pick], Field(min_length=1, max_length=2)]
 
 
@@ -132,6 +144,13 @@ class Guard:
             await send(message)
 
         await self.app(scope, receive, with_headers)
+
+
+def mesh_answer(layout: dict, payload: bytes) -> bytes:
+    """uint32 layout size, layout (JSON padded with spaces to 4 bytes), mesh buffer."""
+    head = json.dumps(layout).encode()
+    head += b" " * (-len(head) % 4)
+    return struct.pack("<I", len(head)) + head + payload
 
 
 async def finish(operation):
@@ -299,7 +318,6 @@ def create_app(settings: Settings) -> FastAPI:
 
     @app.get("/api/v1/projects/{project}/parts/{part}/mesh")
     async def mesh(project: str, part: int, revision: int, request: Request, lod: int = 0):
-        """uint32 layout size, layout (JSON padded with spaces to 4 bytes), mesh buffer."""
         if lod not in LEVELS:
             raise ApiError(422, "invalid_request", f"lod is one of {sorted(LEVELS)}")
         known = request.headers.get("if-none-match", "")
@@ -307,18 +325,20 @@ def create_app(settings: Settings) -> FastAPI:
         headers = {"ETag": tag, "Cache-Control": "private, no-cache"}
         if layout is None:
             return Response(status_code=304, headers=headers)
-        head = json.dumps(layout).encode()
-        head += b" " * (-len(head) % 4)
-        return Response(
-            struct.pack("<I", len(head)) + head + payload,
-            media_type="application/octet-stream",
-            headers=headers,
-        )
+        return Response(mesh_answer(layout, payload), media_type="application/octet-stream", headers=headers)
 
     @app.post("/api/v1/projects/{project}/measure")
     async def measure(project: str, body: Measure):
         picks = [p.model_dump() for p in body.picks]
-        return await finish(sessions.measure(project, picks, body.expectedRevision))
+        section = body.section and body.section.model_dump()
+        return await finish(sessions.measure(project, picks, section, body.expectedRevision))
+
+    @app.post("/api/v1/projects/{project}/section")
+    async def section(project: str, body: Section):
+        layout, payload = await finish(
+            sessions.section(project, body.origin, body.normal, body.expectedRevision)
+        )
+        return Response(mesh_answer(layout, payload), media_type="application/octet-stream")
 
     # --- simulations -----------------------------------------------------------------------
 

@@ -5,7 +5,7 @@
 
 import * as THREE from "three";
 import { toCreasedNormals } from "three/addons/utils/BufferGeometryUtils.js";
-import type { Bounds, Mesh, Ray, Vec3 } from "./api";
+import type { Bounds, Mesh, Plane, Ray, Vec3 } from "./api";
 
 const ORBIT_PER_PIXEL = THREE.MathUtils.degToRad(0.3);
 const ANIMATION_MS = 250;
@@ -30,7 +30,7 @@ type Shown = {
 };
 /** Drawn over the model: points, and a line with its text. */
 export type Marks = { points: Vec3[]; line?: { from: Vec3; to: Vec3; text: string } };
-type Colors = Record<"body" | "mesh" | "selected" | "edge" | "gridMinor" | "gridMajor", THREE.Color>;
+type Colors = Record<"body" | "mesh" | "selected" | "edge" | "cut" | "gridMinor" | "gridMajor", THREE.Color>;
 
 export class View {
   onPick: (part: number | null) => void = () => {};
@@ -57,11 +57,15 @@ export class View {
   private animation = 0;
   private colors!: Colors;
   private readonly stop = new AbortController();
+  /** What every material is clipped by: the section, or nothing. */
+  private clipping: THREE.Plane[] = [];
+  private cutSurface: THREE.Group | null = null;
   private readonly marks = document.createElementNS(SVG, "svg");
   private marked: Marks = { points: [] };
 
   constructor(private readonly host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    this.renderer.localClippingEnabled = true;
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.marks.classList.add("marks");
     host.prepend(this.renderer.domElement, this.marks); // under the overlays
@@ -86,6 +90,7 @@ export class View {
     cancelAnimationFrame(this.frame);
     cancelAnimationFrame(this.animation);
     for (const id of [...this.parts.keys()]) this.removePart(id);
+    this.showCut(null);
     this.renderer.dispose();
     this.renderer.domElement.remove();
     this.marks.remove();
@@ -124,6 +129,7 @@ export class View {
     this.scene.add(mesh);
     this.pickScene.add(pick);
     this.parts.set(id, { mesh, edges, pick, exact: layout.exact, triangles: layout.triangleCount, color });
+    this.clipParts();
     this.paint();
   }
 
@@ -142,6 +148,44 @@ export class View {
       (part.edges.material as THREE.Material).dispose();
     }
     this.requestFrame();
+  }
+
+  /** Hides everything on the side the normal points to. */
+  cut(plane: Plane | null) {
+    this.clipping = plane
+      ? [new THREE.Plane().setFromNormalAndCoplanarPoint(new THREE.Vector3(...plane.normal).negate(), new THREE.Vector3(...plane.origin))]
+      : [];
+    this.clipParts();
+  }
+
+  private clipParts() {
+    for (const { mesh, edges, pick } of this.parts.values())
+      for (const o of [mesh, edges, pick]) if (o) (o.material as THREE.Material).clippingPlanes = this.clipping;
+    this.requestFrame();
+  }
+
+  /** The curves of the section and the surface inside the closed ones, from the engine. */
+  showCut(data: Mesh | null) {
+    this.cutSurface?.traverse((o) => {
+      if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) (o.geometry.dispose(), o.material.dispose());
+    });
+    this.cutSurface?.removeFromParent();
+    this.cutSurface = null;
+    if (data) {
+      const surface = new THREE.BufferGeometry();
+      surface.setAttribute("position", new THREE.BufferAttribute(data.positions, 3));
+      surface.setIndex(new THREE.BufferAttribute(data.indices, 1));
+      const lines = new THREE.BufferGeometry();
+      lines.setAttribute("position", new THREE.BufferAttribute(data.segments, 3));
+      this.cutSurface = new THREE.Group().add(
+        new THREE.Mesh(surface, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })),
+        new THREE.LineSegments(lines, new THREE.LineBasicMaterial()),
+      );
+      this.cutSurface.position.set(...data.layout.origin);
+      this.scene.add(this.cutSurface);
+    }
+    this.host.dataset.cut = data ? `${data.layout.triangleCount} ${data.layout.segmentCount}` : ""; // for browser tests
+    this.paint();
   }
 
   setVisible(id: number, visible: boolean) {
@@ -197,6 +241,7 @@ export class View {
       mesh: color("--mesh"),
       selected: color("--selected"),
       edge: color("--edge"),
+      cut: color("--cut"),
       gridMinor: color("--grid-minor"),
       gridMajor: color("--grid-major"),
     };
@@ -214,6 +259,9 @@ export class View {
       if (id === this.hovered && id !== this.selected) color.lerp(this.colors.selected, HOVER_TINT);
       if (part.edges) (part.edges.material as THREE.LineBasicMaterial).color.copy(this.colors.edge);
     }
+    const [surface, lines] = (this.cutSurface?.children ?? []) as [THREE.Mesh, THREE.LineSegments] | [];
+    if (surface) (surface.material as THREE.MeshBasicMaterial).color.copy(this.colors.cut);
+    if (lines) (lines.material as THREE.LineBasicMaterial).color.copy(this.colors.edge);
     this.requestFrame();
   }
 
@@ -591,13 +639,19 @@ function sphere(bounds: Bounds | null) {
 const pickMaterial = (id: number) =>
   new THREE.ShaderMaterial({
     side: THREE.DoubleSide,
+    clipping: true,
     uniforms: { part: { value: id } },
     vertexShader: `varying float depth;
+      #include <clipping_planes_pars_vertex>
       void main() {
-        vec4 p = modelViewMatrix * vec4(position, 1.0);
-        depth = -p.z;
-        gl_Position = projectionMatrix * p;
+        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        depth = -mvPosition.z;
+        gl_Position = projectionMatrix * mvPosition;
+        #include <clipping_planes_vertex>
       }`,
     fragmentShader: `uniform float part; varying float depth;
-      void main() { gl_FragColor = vec4(part, depth, 0.0, 1.0); }`,
+      #include <clipping_planes_pars_fragment>
+      void main() {
+        #include <clipping_planes_fragment>
+        gl_FragColor = vec4(part, depth, 0.0, 1.0); }`,
   });

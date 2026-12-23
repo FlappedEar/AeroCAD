@@ -75,10 +75,13 @@ export type RunSettings = {
 /** A click: from the eye through the pixel. The engine finds what it hits on the original geometry. */
 export type Ray = { origin: Vec3; direction: Vec3; tolerance: number };
 export type Pick = Ray & { pick: "auto" | "point" | "body" };
+/** Of a section. The normal points to the half that is cut away. */
+export type Plane = { origin: Vec3; normal: Vec3 };
 export type Measured = {
   kind: "point" | "vertex" | "edge" | "face" | "body";
-  part: number;
-  partName: string;
+  /** Missing for a point on the filled cut of a section. */
+  part?: number;
+  partName?: string;
   point: Vec3;
   type?: string;
   area?: number;
@@ -133,6 +136,9 @@ export type RunResults = {
   quality: { status: string; cells: number | null; warnings: string[] };
 };
 
+/** What the plane cuts of one part. Only closed curves have an area. */
+export type SectionPart = { id: number; length: number; area: number; curves: number; closed: number };
+
 export type MeshLayout = {
   vertexCount: number;
   triangleCount: number;
@@ -146,8 +152,8 @@ export type MeshLayout = {
   exact: boolean;
 };
 
-export type Mesh = {
-  layout: MeshLayout;
+export type Mesh<Layout = MeshLayout> = {
+  layout: Layout;
   positions: Float32Array<ArrayBuffer>;
   indices: Uint32Array<ArrayBuffer>;
   segments: Float32Array<ArrayBuffer>;
@@ -225,8 +231,8 @@ export const runCommand = (
 ): Promise<{ project: Project; result: { warnings?: string[] } }> =>
   once(`/projects/${id}/commands`, { expectedRevision, command });
 
-export const measure = (id: string, expectedRevision: number, picks: Pick[]): Promise<Measurement> =>
-  json("POST", `/projects/${id}/measure`, { expectedRevision, picks });
+export const measure = (id: string, expectedRevision: number, picks: Pick[], section: Plane | null): Promise<Measurement> =>
+  json("POST", `/projects/${id}/measure`, { expectedRevision, picks, section });
 
 export const listSimulations = (id: string): Promise<{ solver: Solver; runs: Run[] }> =>
   json("GET", `/projects/${id}/simulations`);
@@ -284,11 +290,21 @@ export async function fetchMesh(
   onProgress: (received: number, total: number) => void,
 ): Promise<Mesh> {
   const response = await call("GET", `/projects/${id}/parts/${part}/mesh?revision=${revision}&lod=${lod}`, undefined, signal);
-  const bytes = await receive(response, onProgress);
+  return decodeMesh(await receive(response, onProgress));
+}
+
+export type Cut = Mesh<MeshLayout & { parts: SectionPart[] }>;
+
+export async function fetchSection(id: string, expectedRevision: number, plane: Plane, signal: AbortSignal): Promise<Cut> {
+  const response = await call("POST", `/projects/${id}/section`, { expectedRevision, ...plane }, signal);
+  return decodeMesh(new Uint8Array(await response.arrayBuffer()));
+}
+
+async function decodeMesh<Layout extends MeshLayout>(bytes: Uint8Array<ArrayBuffer>): Promise<Mesh<Layout>> {
   await MeshoptDecoder.ready;
   try {
     const head = new DataView(bytes.buffer).getUint32(0, true);
-    const layout: MeshLayout = JSON.parse(new TextDecoder().decode(bytes.subarray(4, 4 + head)));
+    const layout: Layout = JSON.parse(new TextDecoder().decode(bytes.subarray(4, 4 + head)));
     let offset = 4 + head;
     const next = (size: number) => bytes.subarray(offset, (offset += size));
     const floats = (points: number, size: number) => {

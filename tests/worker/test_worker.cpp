@@ -475,6 +475,78 @@ TEST_CASE("A click is measured on the original geometry", "[worker]")
     CHECK(measure({down(1, 2)}).at("data").at("a").at("part") == scan);
 }
 
+TEST_CASE("A section is cut from the original geometry", "[worker]")
+{
+    Worker worker;
+    const auto cut = [&](Json origin, Json normal) {
+        return ask(worker, {{"id", 3}, {"op", "section"}, {"origin", origin}, {"normal", normal}});
+    };
+    const auto measure = [&](Json picks, Json section) {
+        return ask(worker, {{"id", 4}, {"op", "measure"}, {"picks", picks}, {"section", section}}).header;
+    };
+    const std::string models = std::string(AEROCAD_TEST_DATA_DIR) + "/models/";
+    const auto dome = execute(worker, "document.import", {{"path", models + "dome.step"}}).at("id");
+    const Json before = state(worker);
+    const Json bounds = before.at("parts").at(0).at("bounds");
+    const double x = bounds.at("max").at(0).get<double>();
+
+    // A closed part: the cut is filled, and its area is the engine's.
+    const Frame closed = cut({0, 0, 0}, {0, -2, 0});
+    REQUIRE(closed.header.at("ok") == true);
+    const Json& layout = closed.header.at("data");
+    REQUIRE(layout.at("parts").size() == 1);
+    CHECK(layout.at("parts").at(0).at("id") == dome);
+    CHECK(layout.at("parts").at(0).at("closed") == layout.at("parts").at(0).at("curves"));
+    const Decoded mesh = decode(layout, closed.payload);
+    double area = 0;
+    for (std::size_t i = 0; i < mesh.indices.size(); i += 3) {
+        const auto p = [&](std::size_t k, std::size_t axis) {
+            return static_cast<double>(mesh.positions[mesh.indices[i + k] * 3 + axis]);
+        };
+        area += std::abs((p(1, 0) - p(0, 0)) * (p(2, 2) - p(0, 2)) - (p(2, 0) - p(0, 0)) * (p(1, 2) - p(0, 2))) / 2;
+    }
+    CHECK(area > 100);
+    CHECK(area == Catch::Approx(layout.at("parts").at(0).at("area").get<double>()).epsilon(1e-3));
+    Json engine = execute(worker, "inspect.section", {{"plane", "xz"}, {"offset", 0}});
+    execute(worker, "inspect.section", {{"enabled", false}});
+    CHECK(engine.at("area").get<double>() == Catch::Approx(area).epsilon(1e-3));
+
+    // A click from the front goes through the half that is cut away, to a point on the cut.
+    const Json section{{"origin", {0, 0, 0}}, {"normal", {0, -1, 0}}};
+    const double z = [&] { // inside the wall of the dome, over its middle
+        const Json top = measure({Json{{"origin", {0, 0, 500}}, {"direction", {0, 0, -1}}}}, nullptr);
+        return top.at("data").at("a").at("point").at(2).get<double>() - 0.5;
+    }();
+    const Json front{{"origin", {0, -500, z}}, {"direction", {0, 1, 0}}, {"pick", "point"}, {"tolerance", 0.1}};
+    const Json whole = measure({front}, nullptr).at("data").at("a");
+    CHECK(whole.at("point").at(1).get<double>() < -1);
+    const Json onCut = measure({front}, section).at("data").at("a");
+    CHECK(onCut.at("point").at(1).get<double>() == Catch::Approx(0).margin(1e-9));
+    CHECK(onCut.at("point").at(2).get<double>() == Catch::Approx(z));
+    CHECK_FALSE(onCut.contains("part"));
+    Json body = front;
+    body["pick"] = "body";
+    CHECK(measure({body}, section).at("data").at("a").at("part") == dome);
+    // From behind, the surface before the plane is still there; beside it there is nothing.
+    Json back = front;
+    back["origin"] = {0, 500, z};
+    back["direction"] = {0, -1, 0};
+    CHECK(measure({back}, section).at("data").at("a").at("point").at(1).get<double>() > 1);
+    const Json down{{"origin", {x / 4, -x / 4, 500}}, {"direction", {0, 0, -1}}, {"tolerance", 0.1}};
+    CHECK(measure({down}, nullptr).at("ok") == true);
+    CHECK(measure({down}, section).at("error") == "There is no surface at this point");
+
+    // An open scan has curves and no surface between them; beside the model there is no cut.
+    execute(worker, "part.set_visible", {{"id", dome}, {"visible", false}});
+    execute(worker, "document.import", {{"path", kScan}});
+    const Json open = cut({0, 0, 0}, {0, 1, 0}).header.at("data");
+    CHECK(open.at("segmentCount").get<int>() > 50);
+    CHECK(open.at("triangleCount") == 0);
+    CHECK(open.at("parts").at(0).at("length").get<double>() > 200);
+    CHECK(cut({0, 5000, 0}, {0, 1, 0}).header.at("data").at("parts").empty());
+    CHECK(cut({0, 0, 0}, {0, 0, 0}).header.at("ok") == false);
+}
+
 TEST_CASE("The geometry digest follows the geometry, not the name", "[worker]")
 {
     TempDir dir;
