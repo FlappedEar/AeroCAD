@@ -13,6 +13,8 @@ const REPO = path.resolve(import.meta.dirname, "../..");
 const BIN = process.env.AEROCAD_BIN ?? path.join(REPO, "build/headless/bin");
 const PYTHON = process.env.AEROCAD_PYTHON ?? path.join(REPO, "build/venv/bin/python");
 export const SCAN = path.join(REPO, "tests/data/models/dome_scan.stl");
+/** An exact box, 10 × 4 × 2 in whatever unit the user says. */
+export const BOX = path.join(import.meta.dirname, "box.brep");
 
 export class Server {
   readonly external = process.env.AEROCAD_URL;

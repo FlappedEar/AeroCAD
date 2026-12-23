@@ -731,10 +731,10 @@ fs::path RunManager::defaultRoot()
 }
 
 // At start-up the session takes over the remote runs that continue on their host.
-RunManager::RunManager(fs::path root)
+RunManager::RunManager(fs::path root, bool follow)
     : m_root(std::move(root)), m_processorLimit(static_cast<int>(std::max(1U, std::thread::hardware_concurrency())))
 {
-    scan(true);
+    scan(follow);
 }
 
 RunManager::~RunManager() = default;

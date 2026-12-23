@@ -17,7 +17,7 @@ explains the rules that a schema cannot express.
 | `POST /api/v1/projects/{id}/commands` | One action: `import`, `rename`, `set_visible`, `undo`, `redo`. |
 | `POST /api/v1/projects/{id}/save` | Durable save. |
 | `GET /api/v1/projects/{id}/parts/{part}/mesh?revision=&lod=` | Binary mesh. |
-| `WS /api/v1/events?project=` | Tells that something changed. |
+| `WS /api/v1/events?project=` | Tells that something changed: revision, unsaved changes, and the last save with its time. |
 
 Errors are `{"error": {"code", "message", ...}}`. `code` is stable, `message` is for people. Server paths
 never appear in answers.
@@ -41,7 +41,12 @@ is refused (`422 request_reused`).
 3. The catalogue switches to the new file in one transaction.
 
 A failure at any step leaves the previous save in place and the unsaved work in the session. The last 20
-saves are kept.
+saves are kept. Older files are deleted after the switch; when that fails, the new save still counts, the
+server logs a warning, and the next start moves the file to `orphans/`.
+
+At most `AEROCAD_MAX_WORKERS` projects (4) are open at once, also when several are opened at the same
+moment. The one unused for longest makes room; projects with unsaved changes or shown in a browser never
+do, and then the answer is `503 too_many_projects`. The check of a save runs in one more, short-lived process.
 
 Changes since the last save live only in the worker. When it crashes or the service restarts they are
 gone: the project reopens from the last save under a new revision with `lostChanges: true`, and tabs that

@@ -37,7 +37,12 @@ void declareCommandEffects(CommandRegistry& registry);
 /// and (later) the MCP server.
 class Session {
 public:
-    Session();
+    /// What a new session does with unfinished simulation runs on a remote engine.
+    enum class RemoteRuns {
+        Follow, ///< Take them over: starts a process per run and writes its log.
+        Leave,  ///< Only read them, for a host that must not start processes.
+    };
+    explicit Session(RemoteRuns remoteRuns = RemoteRuns::Follow);
     ~Session();
     Session(const Session&) = delete;
     Session& operator=(const Session&) = delete;

@@ -23,13 +23,13 @@ export type SessionStatus = {
   saving: boolean;
   saveError: string;
   lostChanges: boolean;
+  savedRevision: number | null;
+  savedAt: number | null;
 };
 
 export type Project = SessionStatus & {
   id: string;
   name: string;
-  savedRevision: number | null;
-  savedAt: number | null;
   bounds: Bounds | null;
   parts: Part[];
   history: { canUndo: boolean; canRedo: boolean; undoLabel: string; redoLabel: string };

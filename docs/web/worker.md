@@ -31,7 +31,9 @@ Every request may carry an `id`, which the response repeats. Responses have `ok`
 | `mesh` | `part`, `maxTriangles` (0 = full) | layout in `data`, buffer in the payload |
 
 `execute` refuses commands that run programs, use the network, delete files or install software (see
-`CommandEffects.cpp`).
+`CommandEffects.cpp`). Simulation runs belong to the solver service: a worker only reads the runs in its
+`AEROCAD_CFD_DIR`. Unlike the desktop application it does not take over unfinished runs on a remote engine when it
+starts.
 
 ## Mesh buffers
 

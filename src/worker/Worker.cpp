@@ -28,7 +28,11 @@ Json execute(commands::Session& session, const std::string& name, const Json& pa
 
 } // namespace
 
-Worker::Worker() { m_session.project().generator = std::string("AeroCAD ") + buildStamp(); }
+// Simulation runs belong to the solver service: starting a worker must not take them over.
+Worker::Worker() : m_session(commands::Session::RemoteRuns::Leave)
+{
+    m_session.project().generator = std::string("AeroCAD ") + buildStamp();
+}
 
 bool Worker::isRefused(const commands::CommandInfo& info)
 {
