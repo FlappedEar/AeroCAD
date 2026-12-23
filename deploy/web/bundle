@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Builds and tests the image of the current commit and writes everything the server needs to
+# build/bundle/<commit>. DOCKER names another docker command, e.g. "colima ssh -p aerocad -- docker".
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+docker=${DOCKER:-docker}
+[ -z "$(git status --porcelain)" ] || { echo "Commit your changes first: the image is built from a commit" >&2; exit 1; }
+commit=$(git rev-parse HEAD)
+image=aerocad-web:$commit
+out=build/bundle/$commit
+build() {
+  git archive "$commit" | $docker buildx build --platform linux/amd64 --provenance=false --load -f deploy/web/Dockerfile \
+    --build-arg COMMIT="$commit" --build-arg COMMIT_TIME="$(git show -s --format=%cI "$commit")" "$@" -
+}
+build --target check -t "aerocad-web-check:$commit"
+build --target release -t "$image"
+$docker run --rm --network none --memory 9g "aerocad-web-check:$commit"
+$docker run --rm --network none --read-only --tmpfs /tmp:size=1g,mode=1777 "$image" \
+  python -m aerocad_server.selftest /app/fixture/dome_scan.stl
+formats=$($docker run --rm --network none "$image" python -c \
+  'import json,subprocess; from aerocad_server.store import FORMAT
+v=json.loads(subprocess.check_output(["/app/bin/aerocad-worker","--version"]))
+print(json.dumps({"catalogueFormat":FORMAT,"projectFormat":v["projectFormat"]}))')
+rm -rf "$out"
+mkdir -p "$out"
+$docker save "$image" | gzip -1 > "$out/image.tar.gz"
+cp deploy/web/compose.yaml deploy/web/aerocad_release.py "$out/"
+$docker image inspect "$image" | python3 -I -c '
+import hashlib, json, pathlib, sys
+out, commit, formats = pathlib.Path(sys.argv[1]), sys.argv[2], json.loads(sys.argv[3])
+image = json.load(sys.stdin)[0]
+files = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(out.iterdir())}
+manifest = {"commit": commit, **formats, "imageId": image["Id"], "imageBytes": image["Size"],
+            "layers": image["RootFS"]["Layers"], "files": files}
+(out / "manifest.json").write_text(json.dumps(manifest, indent=1) + "\n")
+print(json.dumps({k: manifest[k] for k in ("commit", "imageId", "imageBytes")}, indent=1))
+' "$out" "$commit" "$formats"
+du -sh "$out"
+echo "Ready: $out"

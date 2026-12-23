@@ -1,0 +1,95 @@
+# AeroCAD Web: staging deployment
+
+One container, `gmk-aerocad-staging` (Compose project `aerocad-staging`, service `app`), with its own network,
+folder and backup repository. There is no production deployment yet, and nothing here touches other services.
+
+It listens on the server's loopback address only. Reach it through an SSH tunnel until login over private HTTPS
+has been set up:
+
+```bash
+ssh -N -L 8796:127.0.0.1:8796 <server>
+# then open http://localhost:8796
+```
+
+## Install or update
+
+On the development machine, from a clean commit:
+
+```bash
+deploy/web/bundle                 # builds linux/amd64, runs the tests inside the image, writes build/bundle/<commit>
+deploy/web/ship <server> --watch http://<another service on the server>/
+```
+
+`bundle` needs Docker with buildx. `DOCKER="colima ssh -p <profile> -- docker"` uses the one inside a Colima machine.
+
+`ship` copies the bundle and runs `aerocad_release.py deploy-staging` with sudo:
+
+1. **Preflight**: architecture, Docker and Compose, a free port, free space where Docker really keeps images
+   (twice the image plus 5 GB) and for projects (5 GB), 4 GB of available memory, the marker of the data
+   folder, checksums of the bundle. Nothing is changed when it fails.
+2. Load the image and compare its layers with the manifest.
+3. Self-test in a throw-away container without network: import, rename, save, reopen, compare.
+4. First time only: ask for the password of the page. It is stored as a hash.
+5. Snapshot of the data, then start and wait until the container is healthy. The commit and the image of the
+   running container are compared with the bundle.
+6. When the new version does not start, the previous one is started again.
+7. Report whether watched addresses and other permanent containers are as before.
+
+Save open projects first: an update, a rollback and `set-password` restart the server, and unsaved changes end with it.
+
+Running it again with the same bundle keeps the container and the data; it only takes another snapshot.
+
+## Other commands
+
+On the server, `sudo python3 aerocad-bundles/<commit>/aerocad_release.py <command>`:
+
+| Command | Effect |
+|---|---|
+| `preflight <bundle>` | Only the checks |
+| `status` | Commit, image, health, restarts, snapshots, last actions as JSON |
+| `backup` | Snapshot, then store it in the separate restic repository and check it |
+| `restore-check` | Restore the newest backup into a **new** folder and open every saved project in the engine |
+| `rollback` | Snapshot, then start the previous version. A second rollback returns |
+| `set-password` | Change the password of the page and log every browser out |
+
+The first backup names the target: `backup --repository rclone:<remote>:<folder> --rclone-config <file>`. The
+repository gets a key of its own in `config/restic.key`. **Keep a copy of that key elsewhere**, without it the
+backups cannot be read. Backups are started by hand; there is no timer yet.
+
+## Folders on the server
+
+| Path in `/srv/apps/aerocad-staging` | Content |
+|---|---|
+| `data/` | Catalogue, saved revisions, uploads. Owner 10001, marker `.aerocad-data` |
+| `config/` | Password hash, backup target and key |
+| `releases/<commit>/` | Compose file and manifest of installed versions, the last three |
+| `snapshots/` | The last three snapshots. Saved files are hard links, so they cost no space and are **no** backup |
+| `state.json` | Current and previous version, history |
+
+A missing marker stops the start: an unmounted disk must not look like an empty installation.
+
+## Going back
+
+`rollback` refuses when the older version cannot read the present data. Then:
+
+1. Restore the backup from before the update into a new folder: `restic restore <id> --target <new folder>`.
+2. Check it: run `python -m aerocad_server.verify` of the old image on that folder.
+3. Decide by hand which data to keep. The tool never writes a backup over `data/`.
+
+## Limits of the container
+
+Read-only file system, user 10001, no capabilities, no Docker socket, 10 GB of memory, 8 CPUs, 512 processes,
+logs of 3 × 10 MB. Every worker is limited to 6 GB and is the first to end when memory runs out.
+
+## Settings
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `AEROCAD_ORIGINS` | localhost and 127.0.0.1 on 8796 | Addresses the browser may use, separated by commas |
+| `AEROCAD_DATA`, `AEROCAD_WORKER`, `AEROCAD_WEB` | `/data`, `/app/bin/aerocad-worker`, `/app/web` | Paths |
+| `AEROCAD_PASSWORD_FILE` | none, required | Password hash |
+| `AEROCAD_BIND`, `AEROCAD_PORT` | `127.0.0.1`, `8796` | Listening address |
+| `AEROCAD_MAX_UPLOAD`, `AEROCAD_MIN_FREE` | 2 GiB, 2 GiB | Upload limit, free space that is never used |
+| `AEROCAD_MAX_WORKERS`, `AEROCAD_WORKER_MEMORY` | 4, 6 GiB | Open projects, memory of each |
+| `AEROCAD_COMMAND_TIMEOUT`, `AEROCAD_KEEP_REVISIONS` | 600 s, 20 | Longest operation, saves kept per project |
+| `AEROCAD_REQUIRE_MARKER` | 1 | Refuse a data folder without the marker |

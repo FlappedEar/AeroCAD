@@ -9,7 +9,7 @@ import threading
 import pytest
 from conftest import SCAN
 
-from aerocad_server import selftest
+from aerocad_server import selftest, verify
 
 
 def read_mesh(response):
@@ -342,3 +342,17 @@ def test_only_listed_actions_are_accepted(api, command):
 def test_selftest(settings):
     result = asyncio.run(selftest.run(settings, SCAN))
     assert result["ok"] and result["triangles"] > 0
+
+
+def test_verify_finds_damage_in_a_copy_of_the_data(start, settings):
+    api = start()
+    id = api.with_scan()["id"]
+    api.ok(api.save(id, 1))
+    api.create("Never saved")
+    start.stop(api)
+    result = asyncio.run(verify.verify(settings, settings.data))
+    assert result == {"ok": True, "projects": 2, "opened": 1, "files": 2, "problems": []}
+    file = next((settings.data / "projects" / id).iterdir())
+    os.truncate(file, 100)
+    result = asyncio.run(verify.verify(settings, settings.data))
+    assert not result["ok"] and len(result["problems"]) == 2, "wrong checksum, and it does not open"

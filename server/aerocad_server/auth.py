@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """One operator, one password. Only a scrypt hash is stored; the cookie is a random token.
 
-python -m aerocad_server.auth <file>     reads a password from stdin and writes its hash
+python -m aerocad_server.auth <file>     reads a password from stdin and writes its hash (- prints it)
 """
 
 import hashlib
@@ -43,9 +43,9 @@ class Auth:
         self._store = store
         self._failures: list[float] = []
 
-    @staticmethod
-    def _key(token: str) -> str:
-        return hashlib.sha256(token.encode()).hexdigest()
+    def _key(self, token: str) -> str:
+        """Depends on the password, so a new password logs every browser out."""
+        return hmac.new(self._stored.encode(), token.encode(), "sha256").hexdigest()
 
     def login(self, password: str) -> str:
         now = time.time()
@@ -82,6 +82,9 @@ def main() -> int:
     if len(password) < 12:
         print("The password needs at least 12 characters", file=sys.stderr)
         return 1
+    if sys.argv[1] == "-":
+        print(hash_password(password))
+        return 0
     fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
         f.write(hash_password(password) + "\n")

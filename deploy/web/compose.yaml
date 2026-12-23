@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Staging of AeroCAD Web. aerocad_release.py fills in the variables; do not start this by hand.
+name: aerocad-staging
+
+services:
+  app:
+    image: ${AEROCAD_IMAGE:?}
+    container_name: ${AEROCAD_CONTAINER:?}
+    restart: unless-stopped
+    read_only: true
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # Only this machine; other computers come through an SSH tunnel until HTTPS is in place.
+    ports: ["127.0.0.1:${AEROCAD_PORT:?}:8796"]
+    networks: [aerocad]
+    environment:
+      AEROCAD_BIND: 0.0.0.0
+      AEROCAD_ORIGINS: http://localhost:${AEROCAD_PORT},http://127.0.0.1:${AEROCAD_PORT}
+      AEROCAD_PASSWORD_FILE: /config/password
+      AEROCAD_MAX_WORKERS: "3"
+      AEROCAD_WORKER_MEMORY: "6442450944"
+    volumes:
+      - {type: bind, source: "${AEROCAD_ROOT:?}/data", target: /data, bind: {create_host_path: false}}
+      - {type: bind, source: "${AEROCAD_ROOT}/config/password", target: /config/password, read_only: true, bind: {create_host_path: false}}
+    tmpfs: ["/tmp:size=256m,mode=1777"]
+    mem_limit: 10g
+    memswap_limit: 10g
+    cpus: 8
+    pids_limit: 512
+    stop_grace_period: 40s
+    healthcheck:
+      test: ["CMD", "python", "-m", "aerocad_server.ready"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+      start_period: 40s
+      start_interval: 2s
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
+
+networks:
+  aerocad: {}
