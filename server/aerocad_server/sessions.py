@@ -296,7 +296,7 @@ class Sessions:
             except (WorkerLost, WorkerFailed, ApiError, OSError, sqlite3.Error) as e:
                 path.unlink(missing_ok=True)
                 s.save_error = self._public(str(e))
-                if isinstance(e, WorkerLost) and not worker.alive:
+                if isinstance(e, WorkerLost):  # the project's own; the checker's is an ApiError
                     raise self._lost(s, e) from e
                 if isinstance(e, ApiError):
                     raise
