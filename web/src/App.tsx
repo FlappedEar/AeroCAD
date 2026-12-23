@@ -7,6 +7,12 @@ const projectInAddress = () => /^#\/project\/([a-z0-9]+)$/.exec(location.hash)?.
 
 export const number = (n: number) => n.toLocaleString("en-US");
 
+/** 0 B only for nothing at all: a small file must not look empty. */
+export function bytes(n: number) {
+  const [value, unit] = n < 1000 ? [n, "B"] : n < 1e5 ? [n / 1e3, "kB"] : [n / 1e6, "MB"];
+  return `${value.toLocaleString("en-US", { maximumFractionDigits: 1 })} ${unit}`;
+}
+
 export function App() {
   const [loggedOut, setLoggedOut] = useState(false);
   const [project, setProject] = useState(projectInAddress);
