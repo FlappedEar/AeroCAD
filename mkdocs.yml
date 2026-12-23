@@ -85,6 +85,7 @@ nav:
       - Project worker: web/worker.md
       - Gateway API: web/api.md
       - Browser client: web/client.md
+      - Solver: web/solver.md
       - Staging deployment: web/deployment.md
       - Parity matrix: web/parity.md
   - Developers:

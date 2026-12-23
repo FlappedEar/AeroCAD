@@ -17,6 +17,10 @@ explains the rules that a schema cannot express.
 | `POST /api/v1/projects/{id}/commands` | One action: `import`, `rename`, `set_visible`, `undo`, `redo`. |
 | `POST /api/v1/projects/{id}/save` | Durable save. |
 | `GET /api/v1/projects/{id}/parts/{part}/mesh?revision=&lod=` | Binary mesh. |
+| `GET`, `POST /api/v1/projects/{id}/simulations` | State of the solver and all runs; start one (`202`). |
+| `GET /api/v1/projects/{id}/simulations/{run}` | One run with its results. |
+| `POST /api/v1/projects/{id}/simulations/{run}/cancel` | End it. |
+| `GET /api/v1/projects/{id}/simulations/{run}/log` | The end of its newest log. |
 | `WS /api/v1/events?project=` | Tells that something changed: revision, unsaved changes, and the last save with its time. |
 
 Errors are `{"error": {"code", "message", ...}}`. `code` is stable, `message` is for people. Server paths
@@ -59,6 +63,13 @@ The answer is `uint32` layout size, the layout as JSON (padded to 4 bytes), then
 triangles; `reduced` in the layout says whether detail is missing. The ETag is the digest of the geometry,
 so a rename or an undo to the same shape costs no transfer. A request for a revision in which the part had
 another shape gets `409`.
+
+## Simulations
+
+A run belongs to the project but is not a change of it: it has no revision of its own and undo does not touch it.
+States, files and limits: [Solver](solver.md). Without a running solver a start is refused with
+`503 solver_unavailable`, with 5 waiting runs with `503 queue_full`. The browser chooses speed, direction, mesh,
+ground, iterations and a label; everything else keeps the defaults of the engine.
 
 ## Access
 

@@ -1,0 +1,97 @@
+# AeroCAD Web: solver
+
+Wind tunnel runs are solved by OpenFOAM in a container of its own, next to the application. A run goes on when the
+browser is closed and when the application is restarted or updated. This is a prototype for the way a run is
+started, followed and ended; the full set-up form, charts and 3D fields follow in milestone M6. What the numbers mean
+and how far to trust them is described in [Wind tunnel (CFD)](../cfd.md).
+
+```
+browser   Wind tunnel panel: settings, state, progress, results, cancel
+   |
+app       the engine writes the case and reads the results; no solver, no Docker socket
+   |      job folder /jobs, the only thing both containers share
+solver    OpenFOAM v2506 and one shell script (deploy/web/solver.sh); no network, one run at a time
+```
+
+The case is written, and status and results are read, by the same code as in the desktop application. The solver
+script only starts `Allrun` of a prepared case, watches it and records what became of it.
+
+## A run
+
+| State | Meaning |
+|---|---|
+| `queued` | Handed over, waits for its turn. At most 5 wait |
+| `running` | OpenFOAM works on it; step, iteration and forces are shown |
+| `stopping` | Cancelled in the browser, OpenFOAM is ending |
+| `finished` | `Allrun` ended with code 0 and reported all steps. Only this state has final results |
+| `failed` | OpenFOAM failed, the run took more than 12 hours, or the disk became full. The step and its log are named |
+| `cancelled` | Ended by the user |
+| `interrupted` | The solver was stopped or restarted meanwhile. The run is not repeated by itself |
+
+Starting needs the revision and a `requestId`, like every change ([API](api.md#revisions-and-conflicts)): repeating a
+request returns the run it started and never starts a second one. The revision, part, digest of the geometry, settings
+and build of the application are stored with the run.
+
+## Files
+
+Every file has one writer, so neither side waits for a lock of the other.
+
+| File in `/jobs` | Written by | Content |
+|---|---|---|
+| `<project>/<run>/` | app, then OpenFOAM | The case, its logs and results |
+| `<project>/<run>/request.json` | app | What was asked for. Without it a folder is an unfinished draft and is removed at the next start |
+| `queue/<time>.<project>.<run>` | app | Empty, makes the run wait for the solver. The solver removes it |
+| `<project>/<run>/aerocad.cancelled` | app | The user wants the run to end |
+| `<project>/<run>/solver.json` | solver | State, reason, OpenFOAM version, processes, start, end, peak memory, disk use |
+| `solver.json` | solver | Rewritten every few seconds: the service is alive, and what it works on |
+
+The solver writes its first report before it removes the entry from the queue, and never starts a run that has a
+report. So a crash at any moment leads to one start or to `interrupted`, not to two starts.
+
+## Limits
+
+User 10001, read-only file system, no capabilities, no network, no Docker socket, 4 CPUs, 8 GB of memory, 256
+processes. A run uses 4 processes; a case that asks for more is refused. It does not start with less than 5 GB of
+free space and ends below 2.5 GB. The image is pinned by digest in `deploy/web/compose.yaml`; the server downloads
+it (0.5 GB, 1.9 GB unpacked) when the solver is first turned on.
+
+## On the server
+
+The solver is off until it is turned on; the choice is remembered:
+
+```bash
+deploy/web/ship <server> --solver on      # or --solver off, which keeps the runs
+```
+
+An update leaves the solver alone unless its script, its settings or its image changed. If one of these changed while
+a run is going on, that run keeps the solver it started with, and the tool says so. Repeat the update afterwards.
+`--solver off` is refused during a run. `status` shows the solver and the current run.
+
+Runs are **not** part of snapshots and backups, because they can be computed again from the project. They are not
+deleted automatically either: a coarse run of a small part takes about 17 MB, big scans and fine meshes far more.
+
+## What has been checked
+
+`server/tests/test_simulations.py` runs the real script with a stand-in for OpenFOAM on Linux, with every change:
+queue, repeated requests, cancel, failure, stop, kill, limits, crashes between two steps. This says nothing about
+OpenFOAM itself.
+
+2026-12-23, **real OpenFOAM v2506** in a local virtual machine (8 CPUs, 9 GB), installed with the release tool. The
+part was the repository's test scan `dome_scan.stl` (9,375 triangles), 20 m/s, air towards +Y, without ground:
+
+| Check | Run | Result |
+|---|---|---|
+| Coarse, 60 iterations | `20261223-194846-dome-scan` | finished in 4 s, 86 MB of memory, 17 MB of files |
+| Coarse; browser closed and application restarted during the run | `20261223-194920-dome-scan` | the same run went on and finished, converged after 313 iterations; one start in the solver's log |
+| Cancel while meshing, and while `simpleFoam` ran | `…195819…`, `…195902…` | cancelled within 1.5 s, no process left, no final results |
+| Damaged `fvSolution` | `…195859…` | failed, naming the step, its log and OpenFOAM's message |
+| Solver restarted during a run, another one waiting | `…195827…` | interrupted; the waiting one was then solved |
+| Solver killed during a run | `…195838…` | interrupted after the start |
+| Application updated twice during a medium run | `…195931…` | the solver was not touched; finished after 3000 iterations in 193 s, 233 MB of memory, 72 MB of files |
+
+The virtual machine used the arm64 variant of the pinned image. **Not checked yet:** the amd64 variant on the server,
+a fine mesh or a big scan, reaching the memory limit, and any comparison with measured forces. The forces above are
+no validation; see [CFD validation](../cfd-validation.md).
+
+The browser test repeats the second row against an installed server:
+`AEROCAD_URL=… AEROCAD_SOLVER=1 AEROCAD_RESTART='<command>' npx playwright test simulation`.

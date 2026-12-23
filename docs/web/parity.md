@@ -28,7 +28,7 @@ State: **done** (browser test in `web/tests`), **planned** (milestone of [PLAN.m
 | Parts on a scan, fins, aero shape | `surface.part_from_sketch/fin_from_sketch/trim_by_sketch` | guide steps, defaults, drawing on the scan (`ContextActions`, `GuidePanel`) | M5 | planned |
 | Variants A/B | `variant.*` | closing editors on a switch, comparison view | M5 | planned |
 | Export check and export | `document.export*` | check dialog, approval state, per-solid files (`ExportCheckDialog`) | M5 | planned |
-| Wind tunnel | `simulation.run/refine/cancel/status/list/results/field/compare/rename/export_*` | set-up form, charts, 3D field, streamlines (`SimulationPanel`, `FieldGeometry`) | M6 | planned |
+| Wind tunnel | `simulation.run/refine/cancel/status/list/results/field/compare/rename/export_*` | set-up form, charts, 3D field, streamlines (`SimulationPanel`, `FieldGeometry`) | M6 | started: run, follow, cancel, final forces, log (set-up form, charts, fields, compare planned) |
 | Agent access | `agent.guide`, `project.get_context`, `view.*` | consent, local socket, operation log (`McpAccess`) | M7 | planned |
 | Preferences, command search, shortcuts | none | `Preferences`, `CommandSearch`, `ShortcutsDialog` | M8 | planned |
 | Engine administration | `simulation.set_engine/install_engine/environment/propose_run/import/delete` | engine panel | | internal; deletion of runs returns as a server action |
