@@ -47,6 +47,7 @@ export class Server {
           AEROCAD_PORT: String(this.port),
           AEROCAD_REQUIRE_MARKER: "0",
           AEROCAD_MIN_FREE: "0",
+          AEROCAD_MAX_WORKERS: "32", // the tests leave unsaved projects behind
         },
       });
     await expect(async () => expect((await fetch(`${this.url}/api/ready`)).status).toBe(200)).toPass({ timeout: 40_000 });
