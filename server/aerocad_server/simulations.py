@@ -134,6 +134,7 @@ class Simulations:
             "id": folder.name,
             "state": state,
             "message": message or report.get("reason", ""),
+            "label": request["settings"]["label"],
             "part": {"id": request["part"], "name": request["partName"]},
             "revision": request["revision"],
             "sourceInDocument": native["sourceInDocument"],
@@ -246,6 +247,7 @@ class Simulations:
         if view["state"] != "finished":
             # The solver decides whether a run is complete, not the files it left.
             results["summary"] = None
+            results["finalResults"] = {"available": False, "reasons": [view["message"] or view["state"]]}
         return {"run": view, "results": json.loads(self.sessions.public(json.dumps(results)))}
 
     def log(self, project: str, run: str) -> str:

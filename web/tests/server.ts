@@ -21,6 +21,8 @@ export class Server {
   readonly url: string;
   readonly password = process.env.AEROCAD_PASSWORD ?? "correct horse battery";
   private readonly folder = mkdtempSync(path.join(tmpdir(), "aerocad-web-"));
+  /** What the server shares with the solver service. */
+  readonly jobs = path.join(this.folder, "jobs");
   private process?: ChildProcess;
 
   constructor(private readonly port: number) {
@@ -45,6 +47,7 @@ export class Server {
           AEROCAD_PASSWORD_FILE: path.join(this.folder, "password"),
           AEROCAD_ORIGINS: this.url,
           AEROCAD_PORT: String(this.port),
+          AEROCAD_JOBS: this.jobs,
           AEROCAD_REQUIRE_MARKER: "0",
           AEROCAD_MIN_FREE: "0",
         },

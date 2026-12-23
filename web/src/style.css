@@ -125,6 +125,22 @@ dd { text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-n
   display: flex; align-items: center; gap: 8px; max-width: 640px; padding: 8px 12px; pointer-events: auto;
   background: var(--raised); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow);
 }
+.editor.with-panel { grid-template-columns: 260px minmax(0, 1fr) 320px; }
+.with-panel .notices { right: 336px; }
+.tool[aria-pressed="true"] { background: var(--accent-soft); }
+.panel { background: var(--surface); border-left: 1px solid var(--border); overflow: auto; padding: 8px 12px 12px; }
+.panel h2 { padding: 12px 0 4px; }
+.panel header { display: flex; justify-content: space-between; align-items: center; }
+.panel header h2 { padding: 0; font-size: 15px; color: inherit; }
+.panel form, .panel li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.panel form { padding-top: 8px; }
+.panel li { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; padding: 8px 0; border-top: 1px solid var(--border); }
+.panel .wide { grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere; }
+.panel .check { display: flex; align-items: center; }
+.panel .check input { height: auto; }
+.panel progress { width: 100%; accent-color: var(--accent); }
+.panel dl { padding: 4px 0 8px; }
+.panel pre { max-height: 240px; overflow: auto; margin: 8px 0 0; padding: 8px; font-size: 11px; background: var(--field); border: 1px solid var(--border); border-radius: 6px; }
 dialog { color: inherit; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 20px; min-width: 340px; box-shadow: var(--shadow); }
 dialog h2 { padding: 0; font-size: 15px; color: inherit; overflow-wrap: anywhere; }
 dialog::backdrop { background: rgb(0 0 0 / 30%); }

@@ -14,6 +14,7 @@ import {
 } from "./api";
 import { number } from "./App";
 import { Icon } from "./icons";
+import { Simulations } from "./Simulations";
 import type { View } from "./view";
 import { Viewport } from "./Viewport";
 
@@ -37,6 +38,7 @@ export function Editor({ id, onLoggedOut }: { id: string; onLoggedOut: () => voi
   const [connected, setConnected] = useState(true);
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState("");
+  const [tunnel, setTunnel] = useState(false);
   const latest = useRef<Project | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const picker = useRef<HTMLInputElement>(null);
@@ -205,7 +207,7 @@ export function Editor({ id, onLoggedOut }: { id: string; onLoggedOut: () => voi
   };
   const { history } = project;
   return (
-    <div className="editor" onDragOver={(e) => e.preventDefault()} onDrop={drop}>
+    <div className={tunnel ? "editor with-panel" : "editor"} onDragOver={(e) => e.preventDefault()} onDrop={drop}>
       <header className="toolbar">
         <a href="#/" className="tool" title="All projects"><Icon name="timeline-back" /></a>
         <h1>{project.name}</h1>
@@ -235,6 +237,9 @@ export function Editor({ id, onLoggedOut }: { id: string; onLoggedOut: () => voi
         </button>
         <button className="tool" aria-label="Home view" title="Home view" onClick={() => view.current?.fit(null, true)}>
           <Icon name="home" />
+        </button>
+        <button className="tool" aria-pressed={tunnel} onClick={() => setTunnel(!tunnel)}>
+          <Icon name="wind-tunnel" /> Wind tunnel
         </button>
         <span className="spacer" />
         <SaveState project={project} />
@@ -285,6 +290,7 @@ export function Editor({ id, onLoggedOut }: { id: string; onLoggedOut: () => voi
 
       <Viewport project={project} selected={selected} onSelect={setSelected} view={view}
         onError={(text) => setNotice({ text, kind: "error" })} />
+      {tunnel && <Simulations project={project} part={part} onClose={() => setTunnel(false)} onError={fail} />}
 
       <div className="notices">
         {!connected && <p className="notice warning" role="status">Connection lost. Reconnecting…</p>}

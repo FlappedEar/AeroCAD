@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Wind tunnel runs of the open project (docs/web/solver.md). They go on without this page.
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import {
+  ApiError,
+  cancelSimulation,
+  getSimulation,
+  listSimulations,
+  simulationLog,
+  startSimulation,
+  type Part,
+  type Project,
+  type Run,
+  type RunResults,
+  type RunSettings,
+  type Solver,
+} from "./api";
+import { Icon } from "./icons";
+
+const ACTIVE = ["queued", "running", "stopping"];
+const STATES: Record<Run["state"], [string, string]> = {
+  queued: ["Waiting", "muted"],
+  running: ["Running", ""],
+  stopping: ["Stopping", "warning"],
+  finished: ["Finished", "success"],
+  failed: ["Failed", "error"],
+  cancelled: ["Cancelled", "muted"],
+  interrupted: ["Interrupted", "warning"],
+};
+const fixed = (value: number | null | undefined, digits: number) => (value == null ? "–" : value.toFixed(digits));
+const duration = (seconds: number) =>
+  seconds < 90 ? `${Math.round(seconds)} s` : `${Math.round(seconds / 60)} min`;
+
+export function Simulations(props: {
+  project: Project;
+  part: Part | undefined;
+  onClose: () => void;
+  onError: (e: unknown) => void;
+}) {
+  const { project, part, onError } = props;
+  const [solver, setSolver] = useState<Solver | null>(null);
+  const [runs, setRuns] = useState<Run[]>([]);
+  const [open, setOpen] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [warnings, setWarnings] = useState<string[]>([]);
+
+  const refresh = useCallback(async () => {
+    const { solver, runs } = await listSimulations(project.id);
+    setSolver(solver);
+    setRuns(runs);
+  }, [project.id]);
+
+  const active = runs.some((r) => ACTIVE.includes(r.state));
+  useEffect(() => {
+    let timer = 0;
+    let ended = false;
+    const next = async () => {
+      // A failed poll is repeated; the editor itself says when the connection is lost.
+      await refresh().catch((e) => e instanceof ApiError && e.status === 401 && onError(e));
+      if (!ended) timer = window.setTimeout(next, active ? 2000 : 10_000);
+    };
+    void next();
+    return () => {
+      ended = true;
+      clearTimeout(timer);
+    };
+  }, [refresh, active, onError]);
+
+  const start = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const form = new FormData(e.currentTarget);
+    const settings: RunSettings = {
+      speed: Number(form.get("speed")),
+      flowDirection: String(form.get("flow")) as RunSettings["flowDirection"],
+      mesh: String(form.get("mesh")) as RunSettings["mesh"],
+      ground: form.has("ground"),
+      iterations: Number(form.get("iterations") || 0),
+      label: String(form.get("label")).trim(),
+    };
+    setStarting(true);
+    try {
+      const run = await startSimulation(project.id, project.revision, part!.id, settings);
+      setWarnings(run.warnings ?? []);
+      await refresh();
+    } catch (e) {
+      onError(e);
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  return (
+    <aside className="panel" aria-label="Wind tunnel">
+      <header>
+        <h2>Wind tunnel</h2>
+        <button className="tool" aria-label="Close wind tunnel" onClick={props.onClose}><Icon name="close" /></button>
+      </header>
+      {solver && (
+        <p className={solver.available ? "muted" : "warning"} data-testid="solver">
+          {solver.available
+            ? `OpenFOAM ${solver.openfoam}, ${solver.processes} processes, one run at a time`
+            : "The solver is not running. Runs that were started are kept."}
+        </p>
+      )}
+      <form onSubmit={start}>
+        <label>Air speed (m/s)<input name="speed" type="number" min="0.1" max="150" step="any" defaultValue="20" required /></label>
+        <label>
+          Air flows towards
+          <select name="flow" defaultValue="+Y">
+            {["+X", "-X", "+Y", "-Y"].map((d) => <option key={d}>{d}</option>)}
+          </select>
+        </label>
+        <label>
+          Mesh
+          <select name="mesh" defaultValue="coarse">
+            <option value="coarse">Coarse, for a first look</option>
+            <option value="medium">Medium</option>
+            <option value="fine">Fine</option>
+          </select>
+        </label>
+        <label>Iterations<input name="iterations" type="number" min="1" max="5000" step="1" placeholder="automatic" /></label>
+        <label className="wide">Label<input name="label" maxLength={80} /></label>
+        <label className="check wide"><input name="ground" type="checkbox" /> Moving floor below the part</label>
+        <button className="primary wide" disabled={!part || !solver?.available || starting}>
+          {part ? `Run ${part.name}` : "Select a part to run"}
+        </button>
+      </form>
+      {warnings.map((w) => <p key={w} className="warning" role="status">{w}</p>)}
+
+      <h2>Runs</h2>
+      {runs.length === 0 && <p className="muted">None yet</p>}
+      <ul>
+        {runs.map((run) => (
+          <li key={run.id} data-testid="run" data-state={run.state}>
+            <button className="name" aria-expanded={open === run.id} onClick={() => setOpen(open === run.id ? null : run.id)}>
+              {run.label || run.part.name}
+              <span className="muted"> {run.settings.speed} m/s, {run.settings.mesh}</span>
+            </button>
+            <span className={STATES[run.state][1]}>{STATES[run.state][0]}</span>
+            {run.state === "running" && (
+              <div className="wide">
+                <progress max={1} value={run.progress} aria-label="Progress" />
+                <span className="muted">
+                  {run.stage}
+                  {run.iteration > 0 && `, iteration ${run.iteration} of at most ${run.maxIterations}`}
+                  {run.remainingSeconds != null && `, at most ${duration(run.remainingSeconds)} left`}
+                </span>
+              </div>
+            )}
+            {run.message && <p className="wide">{run.message}</p>}
+            {run.final && (
+              <p className="wide">
+                Cd {fixed(run.final.cd, 3)}, Cl {fixed(run.final.cl, 3)}, drag {fixed(run.final.dragN, 2)} N, lift{" "}
+                {fixed(run.final.liftN, 2)} N
+              </p>
+            )}
+            {ACTIVE.includes(run.state) && (
+              <button
+                className="wide"
+                disabled={run.state === "stopping"}
+                onClick={() => cancelSimulation(project.id, run.id).then(refresh).catch(onError)}
+              >
+                Cancel run
+              </button>
+            )}
+            {open === run.id && <Details key={run.state} project={project.id} run={run} onError={onError} />}
+          </li>
+        ))}
+      </ul>
+    </aside>
+  );
+}
+
+function Details({ project, run, onError }: { project: string; run: Run; onError: (e: unknown) => void }) {
+  const [results, setResults] = useState<RunResults | null>(null);
+  const [log, setLog] = useState<string | null>(null);
+  useEffect(() => {
+    if (run.state === "finished") getSimulation(project, run.id).then((a) => setResults(a.results)).catch(onError);
+  }, [project, run.id, run.state, onError]);
+  const summary = results?.summary;
+  const swing = (key: "cd" | "cl" | "dragN" | "liftN", digits: number) =>
+    summary && `${fixed(summary[key], digits)} ± ${fixed(summary.spread?.[key], digits)}`;
+  return (
+    <div className="wide">
+      <dl>
+        {summary && (
+          <>
+            <dt>Cd</dt><dd>{swing("cd", 3)}</dd>
+            <dt>Cl</dt><dd>{swing("cl", 3)}</dd>
+            <dt>Drag</dt><dd>{swing("dragN", 2)} N</dd>
+            <dt>Lift</dt><dd>{swing("liftN", 2)} N</dd>
+            <dt>Reference area</dt><dd>{fixed(results.conditions && results.conditions.referenceArea * 1e4, 1)} cm²</dd>
+          </>
+        )}
+        {results && <><dt>Checks</dt><dd data-testid="quality">{results.quality.status}</dd></>}
+        {results?.quality.cells && <><dt>Mesh cells</dt><dd>{results.quality.cells.toLocaleString("en-US")}</dd></>}
+        <dt>Run</dt><dd>{run.id}</dd>
+        <dt>Project revision</dt><dd>{run.revision}{!run.sourceInDocument && ", the part has changed since"}</dd>
+        {run.openfoam && <><dt>OpenFOAM</dt><dd>{run.openfoam}, {run.processes} processes</dd></>}
+        {run.started && run.ended && <><dt>Time</dt><dd>{duration(run.ended - run.started)}</dd></>}
+        {!!run.peakMemoryBytes && <><dt>Memory</dt><dd>{fixed(run.peakMemoryBytes / 1e9, 2)} GB</dd></>}
+        {!!run.diskBytes && <><dt>Files</dt><dd>{fixed(run.diskBytes / 1e6, 0)} MB</dd></>}
+      </dl>
+      {results?.quality.warnings.map((w) => <p key={w} className="warning">{w}</p>)}
+      {run.state === "finished" && (
+        <p className="muted">
+          ± is the swing over the last 20% of the iterations, not the error. Compare only runs with the same settings, and
+          repeat an important one with a finer mesh.
+        </p>
+      )}
+      <button onClick={() => simulationLog(project, run.id).then(setLog).catch(onError)}>Show log</button>
+      {log !== null && <pre tabIndex={0}>{log || "No log yet"}</pre>}
+    </div>
+  );
+}
