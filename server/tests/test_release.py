@@ -170,6 +170,31 @@ def test_a_first_installation_that_does_not_start_is_taken_down(docker, deploy, 
     assert (root / "data" / tool.MARKER).exists()
 
 
+def test_a_run_that_was_overtaken_changes_nothing(docker, deploy, root, monkeypatch):
+    """Another run finishes while this one is still in its preflight."""
+    three = "3" * 40
+    deploy(ONE, address="10.0.0.1")
+
+    def overtaken(self, release):
+        monkeypatch.setattr(tool.Staging, "preflight", lambda self, release: None)
+        deploy(TWO, address="10.0.0.2")
+
+    monkeypatch.setattr(tool.Staging, "preflight", overtaken)
+    with pytest.raises(tool.Problem, match="Another run changed the installation"):
+        deploy(three)
+    assert running(docker) == (TWO, "10.0.0.2", "8796", "0", True)
+    state = tool.Staging(root).state
+    assert (state["current"], state["previous"], state["address"]) == (TWO, ONE, "10.0.0.2")
+
+    rollback = tool.Staging(root)
+    deploy(three)
+    with pytest.raises(tool.Problem, match="Another run changed the installation"):
+        rollback.rollback()
+    assert running(docker)[0] == three
+    tool.Staging(root).rollback()
+    assert running(docker) == (TWO, "10.0.0.2", "8796", "0", True)
+
+
 def test_another_build_of_the_installed_commit_is_refused(docker, deploy):
     deploy(ONE)
     calls = (docker / "calls").read_text()

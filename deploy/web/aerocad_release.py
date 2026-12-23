@@ -93,6 +93,7 @@ class Staging:
         self.data, self.config = root / "data", root / "config"
         self.container = f"gmk-{PROJECT}"
         self.state_file = root / "state.json"
+        self.known = self.state  # what this run decides by; `lock` makes sure that it still holds
         self.recall()
 
     # --- state ---------------------------------------------------------------------------
@@ -116,6 +117,7 @@ class Staging:
             {"time": time.strftime("%FT%T%z"), "action": action, "commit": commit},
         ]
         write(self.state_file, json.dumps(state, indent=1), 0o644)
+        self.known = self.state
 
     def release(self, commit: str) -> Release:
         return Release(self.root / "releases" / commit)
@@ -127,6 +129,8 @@ class Staging:
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise Problem("Another run of this tool is active") from None
+            # Versions, address, port and login were read before anybody was kept out.
+            need(self.state == self.known, "Another run changed the installation meanwhile. Start this again")
             yield
 
     def inspect(self) -> dict | None:
@@ -273,7 +277,7 @@ class Staging:
 
     def deploy(self, bundle: Path, watch: list[str]):
         release = Release(bundle)
-        old = self.state["current"]
+        old = self.known["current"]
         if old == release.commit:
             # Otherwise its image would replace the one to go back to.
             need(
