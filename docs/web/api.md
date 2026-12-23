@@ -14,7 +14,7 @@ explains the rules that a schema cannot express.
 | `GET`, `POST /api/v1/projects` | List, create. |
 | `GET /api/v1/projects/{id}` | Parts, bounds, units, history, revision, save state. |
 | `POST /api/v1/projects/{id}/assets?name=` | Upload a file as the raw request body. |
-| `POST /api/v1/projects/{id}/commands` | One action: `import`, `rename`, `set_visible`, `undo`, `redo`. |
+| `POST /api/v1/projects/{id}/commands` | One action: `import`, `rename`, `set_visible`, `set_color`, `isolate`, `unisolate`, `duplicate`, `remove`, `undo`, `redo`. |
 | `POST /api/v1/projects/{id}/save` | Durable save. |
 | `GET /api/v1/projects/{id}/parts/{part}/mesh?revision=&lod=` | Binary mesh. |
 | `GET`, `POST /api/v1/projects/{id}/simulations` | State of the solver and all runs; start one (`202`). |

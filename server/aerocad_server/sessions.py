@@ -241,6 +241,7 @@ class Sessions:
             "upAxis": "Z",
             "bounds": s.state["bounds"],
             "parts": [_public_part(p) for p in s.state["parts"]],
+            "isolated": s.state["isolation"] and s.state["isolation"]["id"],
             "history": history,
             "viewers": len(s.listeners),
         }
@@ -259,7 +260,7 @@ class Sessions:
             if (answer := self.store.answered(project, request, payload)) is not None:
                 return answer
             self.require_current(s, expected)
-            command, params = to_command(action, project, self.store)
+            command, params = to_command(action, project, self.store, s.state)
             before = s.state
             try:
                 try:

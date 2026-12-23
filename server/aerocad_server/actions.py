@@ -44,6 +44,33 @@ class SetVisible(_Action):
     visible: bool
 
 
+class Remove(_Action):
+    action: Literal["remove"]
+    part: PartId
+
+
+class Duplicate(_Action):
+    action: Literal["duplicate"]
+    part: PartId
+
+
+class SetColor(_Action):
+    action: Literal["set_color"]
+    part: PartId
+    color: Annotated[str, StringConstraints(pattern=r"^(#[0-9a-f]{6})?$")]  # empty: the default colour
+
+
+class Isolate(_Action):
+    action: Literal["isolate"]
+    part: PartId
+
+
+class Unisolate(_Action):
+    """Shows what Isolate hid. The engine's worker knows which parts these are."""
+
+    action: Literal["unisolate"]
+
+
 class Undo(_Action):
     action: Literal["undo"]
 
@@ -52,10 +79,13 @@ class Redo(_Action):
     action: Literal["redo"]
 
 
-Action = Annotated[Import | Rename | SetVisible | Undo | Redo, Field(discriminator="action")]
+Action = Annotated[
+    Import | Rename | SetVisible | Remove | Duplicate | SetColor | Isolate | Unisolate | Undo | Redo,
+    Field(discriminator="action"),
+]
 
 
-def to_command(action: _Action, project: str, store: Store) -> tuple[str, dict]:
+def to_command(action: _Action, project: str, store: Store, state: dict) -> tuple[str, dict]:
     match action:
         case Import():
             path = store.asset_path(project, action.asset)
@@ -64,6 +94,18 @@ def to_command(action: _Action, project: str, store: Store) -> tuple[str, dict]:
             return "part.rename", {"id": action.part, "name": action.name}
         case SetVisible():
             return "part.set_visible", {"id": action.part, "visible": action.visible}
+        case Remove():
+            return "part.remove", {"id": action.part}
+        case Duplicate():
+            return "part.duplicate", {"id": action.part}
+        case SetColor():
+            return "part.set_color", {"id": action.part, "color": action.color}
+        case Isolate():
+            return "part.isolate", {"id": action.part}
+        case Unisolate():
+            if not state["isolation"]:
+                raise ApiError(422, "command_failed", "No part is isolated")
+            return "part.unisolate", {"ids": state["isolation"]["hidden"]}
         case Undo():
             return "edit.undo", {}
         case Redo():

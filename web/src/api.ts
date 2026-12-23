@@ -10,6 +10,8 @@ export type Part = {
   name: string;
   kind: string;
   visible: boolean;
+  /** "#rrggbb", or empty for the default colour. */
+  color: string;
   vertices: number;
   triangles: number;
   exact: boolean;
@@ -33,6 +35,8 @@ export type Project = SessionStatus & {
   name: string;
   bounds: Bounds | null;
   parts: Part[];
+  /** The part that Isolate shows alone. */
+  isolated: number | null;
   history: { canUndo: boolean; canRedo: boolean; undoLabel: string; redoLabel: string };
 };
 
@@ -51,6 +55,9 @@ export type Command =
   | { action: "import"; asset: string; units: string }
   | { action: "rename"; part: number; name: string }
   | { action: "set_visible"; part: number; visible: boolean }
+  | { action: "remove" | "duplicate" | "isolate"; part: number }
+  | { action: "set_color"; part: number; color: string }
+  | { action: "unisolate" }
   | { action: "undo" }
   | { action: "redo" };
 
@@ -214,15 +221,35 @@ export function uploadFile(id: string, file: File, onProgress: (share: number) =
   });
 }
 
+async function receive(response: Response, onProgress: (received: number, total: number) => void) {
+  const total = Number(response.headers.get("Content-Length"));
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  for (const reader = response.body!.getReader(); ; ) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    onProgress((received += value.length), total);
+  }
+  const bytes = new Uint8Array(received);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return bytes;
+}
+
 export async function fetchMesh(
   id: string,
   part: number,
   revision: number,
   lod: number,
   signal: AbortSignal,
+  onProgress: (received: number, total: number) => void,
 ): Promise<Mesh> {
   const response = await call("GET", `/projects/${id}/parts/${part}/mesh?revision=${revision}&lod=${lod}`, undefined, signal);
-  const bytes = new Uint8Array(await response.arrayBuffer());
+  const bytes = await receive(response, onProgress);
   await MeshoptDecoder.ready;
   try {
     const head = new DataView(bytes.buffer).getUint32(0, true);

@@ -5,9 +5,11 @@
 
 #include "aerocad/commands/Session.hpp"
 
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace aerocad::worker {
 
@@ -47,6 +49,16 @@ private:
         std::shared_ptr<const core::TriangleMesh> mesh;
     };
 
+    /// Isolate (CAD-224): one part is shown and `hidden` are the ones it hid.
+    struct Isolation {
+        model::PartId id = 0;
+        std::vector<model::PartId> hidden;
+        std::uint64_t step = 0;     ///< Undo token of the Isolate, 0 when it came with the project file.
+        std::uint64_t exitStep = 0; ///< Undo token of the Unisolate that ended it.
+    };
+
+    [[nodiscard]] nlohmann::json run(const std::string& name, nlohmann::json params);
+    [[nodiscard]] const Isolation* isolation() const;
     [[nodiscard]] const std::string& digestOf(const model::Part& part);
     [[nodiscard]] nlohmann::json state();
     [[nodiscard]] Frame mesh(const nlohmann::json& request);
@@ -54,6 +66,7 @@ private:
     commands::Session m_session;
     std::map<model::PartId, Geometry> m_geometry;
     std::map<model::PartId, Reduced> m_reduced;
+    std::vector<Isolation> m_isolations; ///< Oldest first; which one counts depends on what was undone.
 };
 
 /// Serves requests from `in` until the stream ends. Returns the process exit code.

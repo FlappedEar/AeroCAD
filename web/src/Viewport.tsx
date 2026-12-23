@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Connects the 3D view with the project: loads the meshes of visible parts, coarse first.
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { Quaternion, Vector3 } from "three";
 import { ApiError, fetchMesh, type Part, type Project } from "./api";
-import { number } from "./App";
+import { bytes, number } from "./App";
 import { View } from "./view";
+import { turnCube, ViewCube } from "./ViewCube";
 
 /** Levels of detail to load one after another, by the size of the part (see the gateway's LEVELS). */
 function levels(part: Part, full: boolean, drawn: boolean): number[] {
@@ -20,17 +20,21 @@ export function Viewport(props: {
   project: Project;
   selected: number | null;
   onSelect: (id: number | null) => void;
+  onMenu: (at: { part: number; x: number; y: number }) => void;
   onError: (message: string) => void;
   view: RefObject<View | null>;
 }) {
   const { project, selected, view } = props;
   const host = useRef<HTMLDivElement>(null);
-  const triad = useRef<SVGSVGElement>(null);
+  const cube = useRef<HTMLDivElement>(null);
   const loaded = useRef(new Map<number, Loaded>());
   const current = useRef(props);
   current.current = props;
   const [full, setFull] = useState(false);
   const [loading, setLoading] = useState(0);
+  /** What arrived and what is expected of the meshes that are on their way, by part. */
+  const transfers = useRef(new Map<number, [received: number, total: number]>());
+  const [transfer, setTransfer] = useState("");
   const [detail, setDetail] = useState<ReadonlyMap<number, Detail>>(new Map());
   const [unsupported, setUnsupported] = useState(false);
 
@@ -43,7 +47,8 @@ export function Viewport(props: {
       return;
     }
     view.current.onPick = (id) => current.current.onSelect(id);
-    view.current.onFrame = (rotation) => drawTriad(triad.current!, rotation);
+    view.current.onMenu = (part, x, y) => current.current.onMenu({ part, x, y });
+    view.current.onFrame = (rotation) => turnCube(cube.current!, rotation);
     return () => {
       for (const entry of entries.values()) entry.abort.abort();
       entries.clear();
@@ -57,7 +62,7 @@ export function Viewport(props: {
     if (!scene) return;
     const wasEmpty = loaded.current.size === 0;
     scene.setBounds(project.bounds);
-    if (wasEmpty && project.parts.length) scene.fit(null, true);
+    if (wasEmpty && project.parts.length) scene.look();
 
     for (const [id, entry] of loaded.current) {
       const part = project.parts.find((p) => p.id === id);
@@ -72,6 +77,7 @@ export function Viewport(props: {
     }
     for (const part of project.parts) {
       scene.setVisible(part.id, part.visible);
+      scene.setColor(part.id, part.color);
       if (part.visible && !loaded.current.has(part.id)) void load(part, false);
     }
 
@@ -80,13 +86,20 @@ export function Viewport(props: {
       const entry: Loaded = { geometry: part.geometry, full, drawn, abort };
       loaded.current.set(part.id, entry);
       setLoading((n) => n + 1);
+      const progress = (received: number, total: number) => {
+        if (abort.signal.aborted) return;
+        transfers.current.set(part.id, [received, total]);
+        const all = [...transfers.current.values()];
+        const [done, size] = [0, 1].map((i) => all.reduce((sum, t) => sum + t[i]!, 0));
+        setTransfer(`${bytes(done!)} of ${bytes(size!)}`); // the text changes rarely, so React draws rarely
+      };
       try {
         for (const level of levels(part, full, drawn)) {
-          const mesh = await fetchMesh(project.id, part.id, current.current.project.revision, level, abort.signal);
+          const mesh = await fetchMesh(project.id, part.id, current.current.project.revision, level, abort.signal, progress);
           if (abort.signal.aborted) return;
-          scene!.setPart(part.id, mesh);
-          entry.drawn = true;
           const now = current.current.project.parts.find((p) => p.id === part.id);
+          scene!.setPart(part.id, mesh, now?.color ?? "");
+          entry.drawn = true;
           scene!.setVisible(part.id, now?.visible ?? false);
           setDetail((d) => new Map(d).set(part.id, { shown: mesh.layout.triangleCount, source: part.triangles }));
         }
@@ -97,6 +110,8 @@ export function Viewport(props: {
         if (e instanceof ApiError && e.code === "stale_revision") return;
         current.current.onError(`${part.name} cannot be shown: ${(e as Error).message}`);
       } finally {
+        if (loaded.current.get(part.id) === entry || !loaded.current.has(part.id)) transfers.current.delete(part.id);
+        if (!transfers.current.size) setTransfer("");
         setLoading((n) => n - 1);
       }
     }
@@ -115,7 +130,7 @@ export function Viewport(props: {
       )}
       {!project.parts.length && <p className="hint">Import a scan or a CAD file, or drop it here.</p>}
       <div className="overlay">
-        {loading > 0 && <span className="chip">Loading geometry…</span>}
+        {loading > 0 && <span className="chip">Loading geometry… {transfer}</span>}
         {reduced && (
           <span className="chip" data-testid="reduced">
             Preview: {number(shown)} of {number(source)} triangles. Calculations use all of them.
@@ -123,14 +138,7 @@ export function Viewport(props: {
           </span>
         )}
       </div>
-      <svg className="triad" ref={triad} viewBox="-40 -40 80 80" aria-hidden>
-        {["x", "y", "z"].map((axis) => (
-          <g key={axis} className={axis}>
-            <line />
-            <text textAnchor="middle" dominantBaseline="central">{axis.toUpperCase()}</text>
-          </g>
-        ))}
-      </svg>
+      <ViewCube view={view} cube={cube} />
     </div>
   );
 }
@@ -139,17 +147,4 @@ function without(map: ReadonlyMap<number, Detail>, id: number) {
   const copy = new Map(map);
   copy.delete(id);
   return copy;
-}
-
-function drawTriad(svg: SVGSVGElement, rotation: Quaternion) {
-  const toView = rotation.clone().invert();
-  const axes = [new Vector3(1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, 0, 1)];
-  axes.forEach((axis, i) => {
-    const { x, y } = axis.applyQuaternion(toView);
-    const [line, text] = svg.children[i]!.children;
-    line!.setAttribute("x2", String(x * 24));
-    line!.setAttribute("y2", String(-y * 24));
-    text!.setAttribute("x", String(x * 32));
-    text!.setAttribute("y", String(-y * 32));
-  });
 }

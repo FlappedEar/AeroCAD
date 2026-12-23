@@ -443,6 +443,48 @@ def test_mesh_levels_caching_and_stale_revisions(api):
     assert error(api.http.get(url, params={"revision": 4})) == (404, "not_found")
 
 
+def test_part_actions_are_one_undo_step_each(start):
+    api = start()
+    state = api.with_scan()
+    id, scan = state["id"], state["parts"][0]["id"]
+
+    def do(action, **fields):
+        return api.ok(api.command(id, api.get(id)["revision"], action=action, **fields))["project"]
+
+    def parts():
+        return [(p["name"], p["visible"], p["color"]) for p in api.get(id)["parts"]]
+
+    copy = do("duplicate", part=scan)["parts"][1]
+    assert copy["geometry"] == state["parts"][0]["geometry"]
+    do("set_color", part=copy["id"], color="#c94f45")
+    third = do("duplicate", part=scan)["parts"][2]["id"]
+    do("set_visible", part=third, visible=False)
+    before = parts()
+    assert before == [
+        ("dome_scan", True, ""),
+        ("dome_scan (copy)", True, "#c94f45"),
+        ("dome_scan (copy)", False, ""),
+    ]
+
+    assert do("isolate", part=scan)["isolated"] == scan
+    api.ok(api.save(id, api.get(id)["revision"]))
+    start.stop(api)
+    api = start()
+    assert api.get(id)["isolated"] == scan, "isolation survives a save and a restart"
+    # Only what Isolate hid comes back, not the part that was hidden before.
+    assert do("unisolate")["isolated"] is None and parts() == before
+    assert do("undo")["isolated"] == scan
+    do("redo")
+    revision = api.get(id)["revision"]
+    assert error(api.command(id, revision, action="unisolate")) == (422, "command_failed")
+
+    assert [p["id"] for p in do("remove", part=scan)["parts"]] == [copy["id"], third]
+    assert do("undo")["parts"][0]["geometry"] == copy["geometry"]
+    for bad in ("red", "#C94F45", "#c94f4", "#c94f45;"):
+        refused = api.command(id, revision, action="set_color", part=scan, color=bad)
+        assert error(refused) == (422, "invalid_request")
+
+
 def test_events_tell_other_tabs(api):
     state = api.with_scan()
     id = state["id"]

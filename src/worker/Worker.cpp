@@ -49,6 +49,69 @@ Json Worker::identity()
             {"upAxis", "Z"}};
 }
 
+/// A command, together with what the desktop application's window adds to it: which part is
+/// isolated, and that this is stored in the project's `view`.
+Json Worker::run(const std::string& name, Json params)
+{
+    if (name == "project.save" && !params.contains("view")) {
+        Json view = m_session.project().view;
+        if (!view.is_object())
+            view = Json::object();
+        view.erase("isolation");
+        if (const Isolation* on = isolation()) {
+            const model::Part* part = m_session.document().part(on->id);
+            view["isolation"] = {{"id", on->id}, {"name", part != nullptr ? part->name : ""}, {"hidden", on->hidden}};
+        }
+        params["view"] = std::move(view);
+    }
+    const Isolation* before = isolation();
+    const std::uint64_t ending = before != nullptr ? before->step : 0;
+    Json data = execute(m_session, name, params);
+    const auto& history = m_session.undoStack();
+    if (name == "part.isolate") {
+        // An Isolate that was undone cannot come back after a new step.
+        std::erase_if(m_isolations, [&](const Isolation& i) {
+            return i.step != 0 && !history.isApplied(i.step) && !history.isExpired(i.step);
+        });
+        m_isolations.push_back({data.at("id").get<model::PartId>(),
+                                data.at("hidden").get<std::vector<model::PartId>>(), history.topId(), 0});
+    } else if (name == "part.unisolate" && before != nullptr && !data.at("shown").empty()) {
+        const auto ended = std::find_if(m_isolations.rbegin(), m_isolations.rend(),
+                                        [&](const Isolation& i) { return i.step == ending; });
+        ended->exitStep = history.topId();
+    } else if (name == "project.new" || name == "project.open") {
+        m_isolations.clear();
+        const Json& view = m_session.project().view;
+        const Json saved = view.is_object() ? view.value("isolation", Json()) : Json();
+        // Written by another program perhaps, so nothing is taken for granted.
+        if (saved.is_object() && saved.value("id", Json()).is_number_unsigned() &&
+            saved.value("hidden", Json()).is_array()) {
+            Isolation i{saved["id"].get<model::PartId>(), {}, 0, 0};
+            for (const auto& part : saved["hidden"])
+                if (part.is_number_unsigned())
+                    i.hidden.push_back(part.get<model::PartId>());
+            m_isolations.push_back(std::move(i));
+        }
+    }
+    return data;
+}
+
+/// On while its Isolate is done, its Unisolate is not, and a part it hid is still hidden: it also
+/// ends when they have all been shown or deleted by hand.
+const Worker::Isolation* Worker::isolation() const
+{
+    const auto& history = m_session.undoStack();
+    const auto done = [&](std::uint64_t step) { return history.isApplied(step) || history.isExpired(step); };
+    const auto on = std::find_if(m_isolations.rbegin(), m_isolations.rend(), [&](const Isolation& i) {
+        return (i.step == 0 || done(i.step)) && !done(i.exitStep) &&
+               std::any_of(i.hidden.begin(), i.hidden.end(), [&](model::PartId id) {
+                   const model::Part* part = m_session.document().part(id);
+                   return part != nullptr && !part->visible;
+               });
+    });
+    return on == m_isolations.rend() ? nullptr : &*on;
+}
+
 const std::string& Worker::digestOf(const model::Part& part)
 {
     Geometry& known = m_geometry[part.id];
@@ -76,7 +139,11 @@ Json Worker::state()
     }
     m_geometry = std::move(kept); // removed parts must not keep their meshes alive
     std::erase_if(m_reduced, [this](const auto& entry) { return !m_geometry.contains(entry.first); });
+    Json isolated = nullptr;
+    if (const Isolation* on = isolation())
+        isolated = {{"id", on->id}, {"hidden", on->hidden}};
     return {{"project", info},
+            {"isolation", std::move(isolated)},
             {"parts", std::move(parts)},
             {"bounds", execute(m_session, "document.bounds").at("bounds")},
             {"history", execute(m_session, "edit.history")}};
@@ -129,7 +196,7 @@ Frame Worker::handle(const Frame& request)
             const auto* info = m_session.registry().info(name);
             if (info != nullptr && isRefused(*info))
                 throw std::runtime_error("Command not available in the project worker: " + name);
-            response.header["data"] = execute(m_session, name, r.value("params", Json::object()));
+            response.header["data"] = run(name, r.value("params", Json::object()));
         } else if (op == "prepareRun") {
             // Only writes the OpenFOAM case. The solver service decides when it runs.
             Json params = r.value("params", Json::object());
