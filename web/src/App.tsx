@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, createProject, listProjects, login, logout, type ProjectEntry } from "./api";
 import { Editor } from "./Editor";
 
@@ -16,15 +16,21 @@ export function bytes(n: number) {
 export function App() {
   const [loggedOut, setLoggedOut] = useState(false);
   const [project, setProject] = useState(projectInAddress);
+  /** Asks the editor whether it can go; false when the user has to decide something first. */
+  const leave = useRef<(() => Promise<boolean>) | null>(null);
   useEffect(() => {
-    const follow = () => setProject(projectInAddress());
+    const follow = async () => {
+      if (projectInAddress() === project) return;
+      if (leave.current && !(await leave.current())) history.pushState(null, "", `#/project/${project}`);
+      else setProject(projectInAddress());
+    };
     addEventListener("hashchange", follow);
     return () => removeEventListener("hashchange", follow);
-  }, []);
+  }, [project]);
   const onLoggedOut = useCallback(() => setLoggedOut(true), []);
 
   if (loggedOut) return <Login onDone={() => setLoggedOut(false)} />;
-  if (project) return <Editor key={project} id={project} onLoggedOut={onLoggedOut} />;
+  if (project) return <Editor key={project} id={project} leave={leave} onLoggedOut={onLoggedOut} />;
   return <Projects onLoggedOut={onLoggedOut} />;
 }
 

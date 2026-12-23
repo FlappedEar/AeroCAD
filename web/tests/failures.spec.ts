@@ -148,6 +148,38 @@ test("a name the server did not take is offered again before saving", async ({ a
   await save(app);
 });
 
+test("going back to the project list keeps a typed name", async ({ app }) => {
+  await createWithScan(app, "Way back");
+  const address = app.url();
+  const typed = app.getByLabel("Part name");
+  await part(app).dblclick();
+  await typed.pressSequentially("Kept");
+  await app.goBack();
+  await app.getByRole("link", { name: "Way back" }).click();
+  await expect(part(app)).toHaveText("Kept");
+
+  // A name that needs a decision keeps the project open, with the button and with the link.
+  const other = await app.context().newPage();
+  await other.goto(address);
+  await expect(part(other)).toHaveText("Kept");
+  const alert = app.getByRole("alert");
+  for (const go of [() => app.goBack(), () => app.getByRole("link", { name: "All projects" }).click()]) {
+    const theirs = `Theirs ${Math.random()}`;
+    await part(app).dblclick();
+    await typed.pressSequentially("Mine");
+    await rename(other, theirs);
+    await expect(app.getByRole("button", { name: `Hide ${theirs}` })).toBeVisible();
+    await go();
+    await expect(alert).toContainText("Not left yet");
+    await expect(alert).toContainText(theirs);
+    expect(app.url()).toBe(address);
+    await app.getByRole("button", { name: "Dismiss" }).click();
+    await expect(part(app)).toHaveText(theirs);
+  }
+  await app.goBack();
+  await expect(app.getByRole("link", { name: "Way back" })).toBeVisible();
+});
+
 test("a save in one tab shows as saved in the other", async ({ app }) => {
   await createWithScan(app, "Saved elsewhere");
   const other = await app.context().newPage();

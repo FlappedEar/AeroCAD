@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import path from "node:path";
+import type { Page } from "@playwright/test";
 import { BOX, createWithScan, expect, importFile, newSession, part, rename, save, saveState, SCAN, shown, test } from "./server";
 
 test("import, inspect, rename, undo, redo, save, restart and reopen", async ({ browser, server, app }) => {
@@ -178,6 +179,17 @@ test("a big scan is shown reduced, says so, and can be shown in full", async ({ 
   await expect(app.getByTestId("reduced")).toBeHidden();
 });
 
+/** Red, green and blue in the middle of the view. */
+async function middle(page: Page, png: Buffer) {
+  return page.evaluate(async (base64) => {
+    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))]));
+    const context = new OffscreenCanvas(image.width, image.height).getContext("2d")!;
+    context.drawImage(image, 0, 0);
+    const view = document.querySelector(".viewport")!.getBoundingClientRect();
+    return [...context.getImageData(view.x + view.width / 2, view.y + view.height / 2, 1, 1).data];
+  }, png.toString("base64"));
+}
+
 for (const colorScheme of ["light", "dark"] as const)
   test(`the scan is drawn in the ${colorScheme} theme`, async ({ app }, info) => {
     await app.emulateMedia({ colorScheme });
@@ -189,13 +201,7 @@ for (const colorScheme of ["light", "dark"] as const)
     const png = await app.screenshot({ path: file });
     await info.attach("screenshot", { path: file });
     // The selected scan is blue in the middle of the view, whatever the theme.
-    const [red, , blue] = await app.evaluate(async (base64) => {
-      const image = await createImageBitmap(new Blob([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))]));
-      const context = new OffscreenCanvas(image.width, image.height).getContext("2d")!;
-      context.drawImage(image, 0, 0);
-      const view = document.querySelector(".viewport")!.getBoundingClientRect();
-      return [...context.getImageData(view.x + view.width / 2, view.y + view.height / 2, 1, 1).data];
-    }, png.toString("base64"));
+    const [red, , blue] = await middle(app, png);
     expect(blue! - red!).toBeGreaterThan(40);
   });
 
@@ -237,4 +243,16 @@ test("the import dialog tells small files from empty ones", async ({ app }) => {
     await expect(dialog.getByText(text, { exact: true })).toBeVisible();
     await dialog.getByRole("button", { name: "Cancel" }).click();
   }
+});
+
+test("the view follows a change of the theme, also with colours the build did not translate", async ({ app }) => {
+  await app.emulateMedia({ colorScheme: "light" });
+  await createWithScan(app, "Theme change");
+  await part(app).click();
+  await app.locator(".viewport").evaluate((e: HTMLElement) => e.style.setProperty("--selected", "light-dark(#f00, #0f0)"));
+  await app.emulateMedia({ colorScheme: "dark" });
+  await expect(async () => {
+    const [red, green] = await middle(app, await app.screenshot());
+    expect(green! - red!).toBeGreaterThan(80);
+  }).toPass({ timeout: 5000 });
 });
