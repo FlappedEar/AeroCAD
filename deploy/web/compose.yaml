@@ -24,9 +24,9 @@ services:
       - {type: bind, source: "${AEROCAD_ROOT:?}/data", target: /data, bind: {create_host_path: false}}
       - {type: bind, source: "${AEROCAD_ROOT}/config/password", target: /config/password, read_only: true, bind: {create_host_path: false}}
     tmpfs: ["/tmp:size=256m,mode=1777"]
-    mem_limit: 10g
-    memswap_limit: 10g
-    cpus: 8
+    mem_limit: 8g
+    memswap_limit: 8g
+    cpus: 4
     pids_limit: 512
     stop_grace_period: 40s
     healthcheck:

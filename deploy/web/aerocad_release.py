@@ -269,7 +269,7 @@ class Staging:
             old = self.state["current"]
             if old:
                 self.need_readable_by(release)
-                self.snapshot()
+                self.need_opened_by(release, self.snapshot())
             say("Starting")
             try:
                 self.start(release)
@@ -294,7 +294,7 @@ class Staging:
             current, previous = self.release(state["current"]), self.release(state["previous"])
             self.check_image(previous)
             self.need_readable_by(previous)
-            self.snapshot()
+            self.need_opened_by(previous, self.snapshot())
             say(f"Going back from {current.commit[:7]} to {previous.commit[:7]}")
             try:
                 self.start(previous)
@@ -315,6 +315,26 @@ class Staging:
             and release.manifest["projectFormat"] >= running["projectFormat"],
             f"{release.commit[:7]} cannot read the present data (catalogue format {data}). Restore a backup "
             "from before the update into a new folder and start the old version there (docs/web/deployment.md)",
+        )
+
+    def need_opened_by(self, release: Release, folder: Path):
+        """Opens every saved project of a copy in the engine of that release."""
+        mount = f"type=bind,source={folder},target=/copy,readonly"
+        result = json.loads(
+            self.once(
+                release,
+                "python",
+                "-m",
+                "aerocad_server.verify",
+                "/copy",
+                options=["--mount", mount],
+                timeout=3600,
+            )
+        )
+        need(result["ok"], f"{release.commit[:7]} cannot open this copy: {result['problems']}")
+        say(
+            f"{release.commit[:7]} opened the copy: {result['opened']} saved projects of {result['projects']}, "
+            f"{result['files']} files with matching checksums"
         )
 
     def status(self) -> dict:
@@ -453,6 +473,9 @@ class Staging:
                     os.link(self.data / file, draft / file)
                 (draft / MARKER).touch()
                 write(draft / "release.json", json.dumps({"commit": self.state["current"]}))
+                # The files are links and have their owner; an engine that checks the copy reads the rest.
+                for path in [draft, *draft.rglob("*")]:
+                    os.chown(path, UID, UID)
                 draft.replace(folder)
                 break
             except FileNotFoundError as e:
@@ -531,25 +554,9 @@ class Staging:
             restic("restore", "latest", "--host", PROJECT, "--target", folder)
             for path in [folder, *folder.rglob("*")]:
                 os.chown(path, UID, UID)
-            release = self.release(self.state["current"])
-            mount = f"type=bind,source={folder},target=/restored,readonly"
-            result = json.loads(
-                self.once(
-                    release,
-                    "python",
-                    "-m",
-                    "aerocad_server.verify",
-                    "/restored",
-                    options=["--mount", mount],
-                    timeout=3600,
-                )
-            )
-            need(result["ok"], f"The backup is damaged: {result['problems']}")
+            self.need_opened_by(self.release(self.state["current"]), folder)
             shutil.rmtree(folder)
-        say(
-            f"Restored and opened: {result['opened']} saved projects of {result['projects']}, "
-            f"{result['files']} files with matching checksums"
-        )
+        say("The newest backup can be restored")
 
 
 def http_status(url: str) -> int | str:
