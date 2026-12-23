@@ -29,7 +29,7 @@ test("import, inspect, rename, undo, redo, save, restart and reopen", async ({ b
 
   await server.restart();
   const later = await newSession(browser, server);
-  await later.getByRole("link", { name: "Journey" }).click();
+  await later.locator(`a[href="${new URL(address).hash}"]`).click();
   expect(later.url()).toBe(address);
   await expect(part(later)).toHaveText("Front bumper");
   await shown(later, 9375);

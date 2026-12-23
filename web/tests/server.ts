@@ -104,6 +104,8 @@ export const test = base.extend<{ app: Page }, { server: Server }>({
     { scope: "worker" },
   ],
   app: async ({ browser, server }, use) => {
+    // Unsaved projects of other tests count towards the limit of open projects.
+    if (server.external) await server.restart();
     const page = await newSession(browser, server);
     await use(page);
     await page.context().close();

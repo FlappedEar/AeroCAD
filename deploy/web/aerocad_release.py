@@ -53,7 +53,7 @@ def run(*command, timeout=300, **kwargs) -> str:
         [str(c) for c in command], check=False, capture_output=True, text=True, timeout=timeout, **kwargs
     )
     if done.returncode:
-        raise Problem(f"{command[0]} {command[1]} failed: {(done.stderr or done.stdout).strip()[-1500:]}")
+        raise Problem(f"{command[0]} {command[1]} failed: {(done.stderr + done.stdout).strip()[-1500:]}")
     return done.stdout
 
 
