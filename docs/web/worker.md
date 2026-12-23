@@ -1,0 +1,48 @@
+# Project worker
+
+`aerocad-worker` (`src/worker/`) keeps one `commands::Session` alive and answers requests on
+stdin / stdout. It is started by the gateway and needs no Qt. `aerocad-cmd` stays the tool for scripts and
+comparisons: it starts a new session for every run, so it cannot keep undo between requests.
+
+## Frames
+
+Both directions use the same frame, little-endian:
+
+| Bytes | Content |
+|---|---|
+| 4 | header size (uint32, at most 8 MiB) |
+| 8 | payload size (uint64); 0 in requests |
+| header | UTF-8 JSON object |
+| payload | binary mesh buffer |
+
+A header that is not a JSON object is answered with an error and the next frame is read. A truncated or
+oversized frame ends the process, because the next frame boundary is unknown. Closing stdin ends it normally.
+Messages the modelling kernel prints go to stderr.
+
+## Requests
+
+Every request may carry an `id`, which the response repeats. Responses have `ok` and `data` or `error`.
+
+| `op` | Fields | Answer |
+|---|---|---|
+| `hello` | | protocol, build stamp, project format, units, up axis |
+| `state` | | `project.info`, parts with a `geometry` digest, bounds, undo history |
+| `execute` | `name`, `params` | result of the engine command |
+| `mesh` | `part`, `maxTriangles` (0 = full) | layout in `data`, buffer in the payload |
+
+`execute` refuses commands that run programs, use the network, delete files or install software (see
+`CommandEffects.cpp`).
+
+## Mesh buffers
+
+`vertexCount` × 3 float32 positions, `triangleCount` × 3 uint32 indices, `segmentCount` × 6 float32 line ends,
+without padding. Positions are relative to `origin` (double precision, mm, Z up), so detail survives float32
+for parts far from the document origin.
+
+`maxTriangles` asks for a preview of a big scan made by `core::decimateToTarget`; `reduced` is then true and
+`sourceTriangles` holds the real count. Exact (B-rep) parts are never reduced. The document is not changed.
+**Triangle numbers of a reduced mesh are not triangle numbers of the scan**: a pick must be resolved on the
+full mesh.
+
+`geometry` is a digest of the double-precision geometry. It is equal after a save and a reopen and changes
+with every edit of the shape, not with a rename, so it is the cache key for mesh buffers.

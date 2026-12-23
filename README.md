@@ -1,6 +1,10 @@
 # AeroCAD
 
-A native CAD application (macOS Apple Silicon; Linux for development; Windows is postponed) for
+> **Moving to the browser (2026-12-23).** The target is now AeroCAD Web: a browser client with CAD and
+> CFD on a private server. The desktop application below still works and stays the regression reference,
+> without new features. Plan: [PLAN.md](PLAN.md), state: [docs/web](docs/web/index.md), epic CAD-307.
+
+A CAD application (today native on macOS Apple Silicon, with Linux for development) for
 designing parts on top of an arbitrary 3D model, such as a scan of a bumper or a whole car:
 
 1. Load any 3D file (STL, OBJ, PLY, 3MF, STEP, IGES, BREP), including multi-million

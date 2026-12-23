@@ -1,0 +1,55 @@
+# Parity matrix: desktop to browser
+
+What the browser version needs from the desktop application, grouped by workflow. Baseline: commit `9dc769b`,
+165 commands (`commands.list`). The engine already has every command below; what is missing is the web action,
+the interaction, and logic that today lives in Qt classes. A row is done only with a browser test.
+
+State: **done**, **next** (first delivery), **planned** (milestone of [PLAN.md](https://github.com/FlappedEar/AeroCAD/blob/main/PLAN.md)),
+**internal** (never offered to the browser). Owner of all rows until reassigned: Claude, under epic CAD-307.
+
+| Workflow | Commands | Logic only in Qt / QML today | Stage | State |
+|---|---|---|---|---|
+| Project new, open, save | `project.new/open/save/info` | file dialogs, recent list, dirty prompts, window title (`AppController`) | M1 | next |
+| Autosave and recovery | `project.save {copy}`, `project.open {recover}` | timer, lock file, recovery question (`AppController`) | M1 | planned |
+| Import | `document.import` | worker-thread parsing, queue, progress, cancel, unit choice (`ScanController`) | M1 | next (progress and cancel planned) |
+| Part list, rename, visibility | `document.parts/bounds`, `part.rename/set_visible` | in-place editing, row order (`PartsPanel`) | M2 | next |
+| Undo, redo | `edit.*` | merging of dialog steps, history ids (`AppController`) | M2 | next |
+| View navigation | `view.*` | whole camera: orbit about the picked point, zoom to the pointer, ViewCube, schemes (`CameraController`, `ViewCube`) | M2 | next (ViewCube, schemes planned) |
+| Display of big scans | none | level of detail, smooth normals, cache, moving a reduced mesh (`ScanController`, `MeshGeometry`) | M2 | next |
+| Isolate, colour, duplicate, remove, place | `part.*` | context menu, isolation state in the saved view | M2 | planned |
+| Picking | `view.pick`, `selection.pick_region` | ray casts, pick filters, snap to mesh (`AppController`, `PickFilter`) | M2-M3 | planned |
+| Mesh checks and repair | `mesh.*`, `part.check/convert_units/face_orientation` | cached checks in the background, size and open-mesh warnings (`AppController`) | M3 | planned |
+| Align, calibrate, transform, scale | `part.align/calibrate/transform/scale` | gizmo, point picking (`TransformGizmo`, `ScanPanel`) | M3 | planned |
+| Region selection | `selection.*` | live brush preview, lasso capture (`AppController`, `SelectionToolbar`) | M3 | planned |
+| Surface fitting | `surface.fit_selection/fit_regions/offset/thicken` | background fit with staging, progress, cancel, stale results (`ScanController`) | M3 | planned |
+| Measure and inspect | `inspect.*`, `geometry.measure` | measure panel, section display, heat maps (`InspectGeometry`) | M3 | planned |
+| Sketch | `sketch.*`, `frame.*` | the whole overlay: drawing, snapping, inference, trim preview, constraint glyphs (`SketchOverlay`, `SketchConstraintLayer`) | M4 | planned |
+| Solids and timeline | `feature.*`, `timeline.*`, `parameter.*`, `body.*` | feature dialogs, live preview, face and edge picking (`FeatureDialog`, `TimelineBar`) | M4 | planned |
+| Parts on a scan, fins, aero shape | `surface.part_from_sketch/fin_from_sketch/trim_by_sketch` | guide steps, defaults, drawing on the scan (`ContextActions`, `GuidePanel`) | M5 | planned |
+| Variants A/B | `variant.*` | closing editors on a switch, comparison view | M5 | planned |
+| Export check and export | `document.export*` | check dialog, approval state, per-solid files (`ExportCheckDialog`) | M5 | planned |
+| Wind tunnel | `simulation.run/refine/cancel/status/list/results/field/compare/rename/export_*` | set-up form, charts, 3D field, streamlines (`SimulationPanel`, `FieldGeometry`) | M6 | planned |
+| Agent access | `agent.guide`, `project.get_context`, `view.*` | consent, local socket, operation log (`McpAccess`) | M7 | planned |
+| Preferences, command search, shortcuts | none | `Preferences`, `CommandSearch`, `ShortcutsDialog` | M8 | planned |
+| Engine administration | `simulation.set_engine/install_engine/environment/propose_run/import/delete` | engine panel | | internal; deletion of runs returns as a server action |
+| Introspection | `commands.list` | | | internal |
+
+## Rules found while reading the Qt code
+
+These are behaviours a user relies on that no command enforces. The browser version has to repeat them:
+
+- Opening or creating a project, and switching the variant, closes every editor and clears picks
+  (`AppController::executeCommand`, `editingContextChanged`).
+- A result computed in the background is dropped when the project, scan or selection changed meanwhile.
+- Exact parts are drawn from their own tessellation and never reduced; meshes above the triangle budget are.
+- Isolation is stored by the UI in the project's `view`, so it survives a reopen.
+- Import units apply only to unitless formats; the size warning depends on the unit that was chosen.
+- While a name is typed, single-letter shortcuts must not act on the part.
+
+## Open work outside the migration
+
+Requirements still open in Jira that the browser version inherits: CAD-37 (unaided run in 15 minutes),
+CAD-45 and CAD-46 (agent task with a revision check; the revision check of the gateway is the base for it),
+CAD-57 to CAD-62 (harder overlays, splitting, templates, point clouds), CAD-39 (licence review, now including
+the web dependencies). CAD-11 (Qt Quick 3D performance) no longer decides anything: the browser benchmark of
+CAD-310 replaces it.

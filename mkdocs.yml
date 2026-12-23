@@ -80,6 +80,10 @@ nav:
       - AI agent access (MCP): mcp.md
       - User interface conventions: ui.md
       - The golden journey test: golden-journey.md
+  - AeroCAD Web:
+      - Overview and architecture: web/index.md
+      - Project worker: web/worker.md
+      - Parity matrix: web/parity.md
   - Developers:
       - Building: building.md
       - macOS: macos.md

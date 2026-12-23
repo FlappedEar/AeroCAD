@@ -1,5 +1,8 @@
 # Architecture
 
+This page describes the engine and the desktop application. The browser version puts the same `commands`
+layer behind a worker process and a gateway, see [AeroCAD Web](web/index.md).
+
 ```
 app (Qt Quick, QML)          UI: viewport, panels, menus. Calls commands only.
   |                           Also hosts the MCP access (local socket, operation log).
