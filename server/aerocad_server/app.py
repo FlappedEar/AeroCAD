@@ -17,7 +17,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from .actions import Action, Name, asset_name, check_upload
+from .actions import Action, Name, Vector, asset_name, check_upload
 from .auth import COOKIE, LIFETIME, Auth
 from .config import Settings
 from .errors import ApiError
@@ -60,10 +60,6 @@ class Command(_Body):
 
 class Save(_Body):
     expectedRevision: Annotated[int, Field(ge=0)]
-
-
-Coordinate = Annotated[float, Field(ge=-1e9, le=1e9, allow_inf_nan=False)]
-Vector = Annotated[list[Coordinate], Field(min_length=3, max_length=3)]
 
 
 class Pick(_Body):
@@ -326,6 +322,10 @@ def create_app(settings: Settings) -> FastAPI:
         if layout is None:
             return Response(status_code=304, headers=headers)
         return Response(mesh_answer(layout, payload), media_type="application/octet-stream", headers=headers)
+
+    @app.get("/api/v1/projects/{project}/parts/{part}/check")
+    async def check(project: str, part: int, revision: int):
+        return await finish(sessions.check(project, part, revision))
 
     @app.post("/api/v1/projects/{project}/measure")
     async def measure(project: str, body: Measure):

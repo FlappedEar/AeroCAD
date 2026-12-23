@@ -170,6 +170,12 @@ dd { text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-n
 .panel .wide { grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere; }
 .panel .check { display: flex; align-items: center; }
 .panel .check input { height: auto; }
+.panel fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.panel fieldset:disabled { opacity: 0.55; }
+.panel .said { position: sticky; top: -8px; z-index: 1; background: var(--surface); border-bottom: 1px solid var(--border); }
+.panel section > p { padding-top: 6px; }
+.panel .low { align-self: end; }
+.panel form > p { margin: 0; }
 .panel progress { width: 100%; accent-color: var(--accent); }
 .panel dl { padding: 4px 0 8px; }
 .panel section h2 { text-transform: none; }

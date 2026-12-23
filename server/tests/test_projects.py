@@ -713,3 +713,102 @@ def test_verify_finds_a_save_the_catalogue_lost(start, settings):
     code, result = check()
     assert code == 1 and result["opened"] == 1
     assert result["problems"] == [f"project {lost}: its last save, revision 1, is not in the catalogue"]
+
+
+def broken_box():
+    """10 x 20 x 30 with the top missing, one triangle turned over and one there twice."""
+    corners = [(x, y, z) for x in (0, 10) for y in (0, 20) for z in (0, 30)]
+    faces = [
+        (0, 2, 6),
+        (0, 6, 4),
+        (0, 4, 5),
+        (0, 5, 1),
+        (2, 3, 7),
+        (2, 7, 6),
+        (0, 1, 3),
+        (0, 3, 2),
+        (4, 6, 7),
+    ]
+    faces += [(4, 5, 7), (4, 6, 7)]  # the first of these should be (4, 7, 5)
+    body = b"".join(struct.pack("<12fH", 0, 0, 0, *(v for i in f for v in corners[i]), 0) for f in faces)
+    return bytes(80) + struct.pack("<I", len(faces)) + body
+
+
+def test_scan_tools_check_repair_scale_and_orient(api):
+    id = api.create()["id"]
+    asset = api.ok(api.upload(id, "box.stl", broken_box()))
+    part = api.ok(api.command(id, 0, action="import", asset=asset["id"]))["project"]["parts"][0]["id"]
+    revision = 1
+
+    def check(at=None):
+        return api.http.get(f"/api/v1/projects/{id}/parts/{part}/check", params={"revision": at or revision})
+
+    def run(action, **fields):
+        nonlocal revision
+        answer = api.ok(api.command(id, revision, action=action, part=part, **fields))
+        revision = answer["revision"]
+        return answer["result"], answer["project"]["parts"][0]["bounds"]
+
+    found = api.ok(check())
+    assert found["triangles"] == 11 and found["duplicateTriangles"] == 1 and not found["closed"]
+    assert found["inconsistentEdges"] > 0 and found["boundaryEdges"] > 0
+    assert api.get(id)["revision"] == 1
+
+    result, _ = run("repair", mergeDistance=0.0, maxHoleEdges=200)
+    assert result["filledHoles"] == 1 and result["flippedTriangles"] == 1 and result["removedDuplicates"] == 1
+    assert error(check(1)) == (409, "stale_revision")
+    found = api.ok(check())
+    assert found["closed"] and found["triangles"] == 12 and found["inconsistentEdges"] == 0
+    assert run("flip_normals")[0] == {}
+
+    result, bounds = run("convert_units", units="cm")
+    assert result == {"factor": 10} and bounds["size"] == pytest.approx([100, 200, 300])
+    result, bounds = run("calibrate", a=[0.0, 0.0, 0.0], b=[100.0, 0.0, 0.0], distance=1.0, units="in")
+    assert result["factor"] == pytest.approx(0.254) and bounds["size"] == pytest.approx([25.4, 50.8, 76.2])
+
+    # The side at X = 0 becomes the floor.
+    side = [[0.0, 0.0, 0.0], [0.0, 50.0, 0.0], [0.0, 0.0, 50.0], [0.0, 50.0, 50.0]]
+    result, bounds = run("align", points=side, target="xy")
+    assert result["fitRms"] == pytest.approx(0, abs=1e-6)
+    assert bounds["size"][2] == pytest.approx(25.4)
+    assert run("place", onFloor=True)[1]["min"][2] == pytest.approx(0, abs=1e-4)
+    bounds = run("place", onFloor=False)[1]
+    assert [a + b for a, b in zip(bounds["min"], bounds["max"], strict=True)] == pytest.approx(
+        [0, 0, 0], abs=1e-4
+    )
+
+    for _ in range(7):
+        revision = api.ok(api.command(id, revision, action="undo"))["revision"]
+    assert api.ok(check())["triangles"] == 11  # as it was imported
+
+
+def test_scan_tools_refuse_what_they_cannot_do(api):
+    id = api.create()["id"]
+    box = Path(__file__).parents[2] / "web/tests/box.brep"
+    asset = api.ok(api.upload(id, "box.brep", box.read_bytes()))
+    before = api.ok(api.command(id, 0, action="import", asset=asset["id"]))["project"]
+    part = before["parts"][0]["id"]
+
+    def refused(action, **fields):
+        return error(api.command(id, 1, action=action, part=part, **fields))
+
+    assert refused("repair") == (422, "command_failed")  # exact geometry
+    assert refused("flip_normals") == (422, "command_failed")
+    line = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]]
+    assert refused("align", points=line, target="xy") == (422, "command_failed")
+    here = [1.0, 1.0, 1.0]
+    assert refused("calibrate", a=here, b=here, distance=1.0) == (422, "command_failed")
+    for action, fields in (
+        ("repair", {"mergeDistance": -1.0}),
+        ("repair", {"maxHoleEdges": 1.5}),
+        ("convert_units", {"units": "km"}),
+        ("calibrate", {"a": here, "b": [1.0, 2.0], "distance": 1.0}),
+        ("calibrate", {"a": here, "b": here, "distance": 0.0}),
+        ("align", {"points": line[:2], "target": "xy"}),
+        ("align", {"points": line, "target": "zz"}),
+        ("place", {}),
+    ):
+        assert refused(action, **fields) == (422, "invalid_request"), (action, fields)
+    check = f"/api/v1/projects/{id}/parts"
+    assert error(api.http.get(f"{check}/999/check", params={"revision": 1}))[0] == 404
+    assert api.get(id) == before

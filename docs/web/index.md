@@ -21,6 +21,7 @@ The full plan with milestones M0 to M8 is [PLAN.md](https://github.com/FlappedEa
 | ViewCube, isolate, part actions | in review, see [Browser client](client.md) | CAD-319 |
 | Copies and recovery of unsaved changes | in review, see [Browser client](client.md) | CAD-320 |
 | Measure, section view | in review, see [Browser client](client.md) | CAD-321, CAD-322 |
+| Scan tools: check, repair, scale, orient | in review, see [Browser client](client.md) | CAD-323 |
 | Solver prototype | runs real OpenFOAM on the home server, see [Solver](solver.md) | CAD-312 |
 
 What each workflow still needs is in the [parity matrix](parity.md).
