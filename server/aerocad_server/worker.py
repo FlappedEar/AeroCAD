@@ -11,7 +11,7 @@ from pathlib import Path
 
 log = logging.getLogger("aerocad.worker")
 
-PROTOCOL = 1
+PROTOCOL = 2
 _PREFIX = struct.Struct("<IQ")
 _MAX_HEADER = 8 * 1024 * 1024
 

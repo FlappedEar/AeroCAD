@@ -117,7 +117,8 @@ of a running server, the first save on a restored copy. Docker is a stand-in the
 2026-12-23 on the server: preflight, first installation, update, self-test in the image, the other services unchanged.
 In the browser, with a scan of 3.2 million triangles: import, preview, rename, undo, redo, verified save (1.8 s) and
 reopening in a new browser, 60 frames per second. The server sends the whole mesh (58 MB) in 0.1 to 0.5 s; over a VPN
-with 0.5 MB/s the first picture takes 10 to 13 s and full detail about two minutes.
+with 0.5 MB/s the first picture takes 10 to 13 s and full detail about two minutes. These are figures from before the
+[mesh buffers were compressed](client.md#loading-time).
 
 Not checked on the server: a restart or crash while somebody works, and a rollback.
 

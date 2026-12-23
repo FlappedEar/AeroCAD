@@ -104,10 +104,12 @@ processes, density 1.205 kg/m³:
 | Coarse; started in the browser, browser closed and opened again | `20261223-202240-dome-scan` | finished, converged after 231 iterations in 8 s; 91 MB of memory, 17 MB of files; drag 0.809 N, lift 3.030 N |
 | Medium, cancelled after 2315 of 5000 iterations | `20261223-202301-dome-scan` | cancelled in 2.2 s, no final results; 223 MB of memory |
 | Medium, 500 iterations | `20261223-202527-dome-scan` | finished in 39 s; 233 MB of memory, 66 MB of files; drag 0.962 N, lift 3.093 N |
+| Fine, up to 800 iterations | `20261223-202527-dome-scan-2` | finished, settled after 468 iterations in 15 min 17 s; 1.4 million cells, 2.8 GB of memory, 803 MB of files; drag 0.598 N, lift 1.860 N; `checkMesh` reports one failed check |
 
 **Not checked yet:** a restart of the application during a run on the home server (done in the virtual machine only), a
-big scan, reaching the memory limit, and any comparison with measured forces. Coarse and medium differ by 19 % in drag,
-so the mesh still decides the result. These forces show that the chain works and are no validation; see
+big scan, reaching the memory limit, and any comparison with measured forces. The drag of the three meshes is
+0.81, 0.96 and 0.60 N, so the mesh still decides the result. These forces show that the chain works and are no
+validation; see
 [CFD validation](../cfd-validation.md).
 
 The browser test repeats the second row against an installed server:

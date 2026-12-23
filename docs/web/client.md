@@ -51,6 +51,22 @@ Small meshes are flat shaded so that facets stay visible; big scans and exact bo
 under the pointer is found by drawing a single pixel that holds the part and its distance, so the cost does not
 grow into a search through millions of triangles.
 
+## Loading time
+
+Meshes travel [compressed without loss](worker.md#mesh-buffers) and are unpacked by a small WebAssembly decoder that
+comes with Three.js. A scan of 3.2 million triangles, development build on one Mac, Chrome with an emulated link,
+2026-12-23, before → after:
+
+| Link | First picture | Preview (1.4 M triangles) | Full detail, after that |
+|---|---|---|---|
+| Size of the mesh | 6.8 → 2.1 MB | 24.5 → 7.1 MB | 57.6 → 16.2 MB |
+| 1 Gbit/s, 1 ms (LAN) | 0.41 → 0.39 s | 1.07 → 1.00 s | 1.09 → 0.97 s |
+| 200 Mbit/s, 5 ms (Wi-Fi) | 0.63 → 0.48 s | 2.0 → 1.3 s | 2.7 → 1.4 s |
+| 20 Mbit/s, 60 ms (VPN) | 3.7 → 1.8 s | 13.9 → 5.2 s | 23.5 → 7.3 s |
+
+`Preview` is the time since the page was opened. These links were emulated by the browser; the same is still to be
+measured on the home server.
+
 ## Development
 
 ```bash

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The gateway's API (docs/web/api.md).
+import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 
 export type Vec3 = [number, number, number];
 export type Bounds = { min: Vec3; max: Vec3; size: Vec3 };
@@ -100,6 +101,9 @@ export type MeshLayout = {
   vertexCount: number;
   triangleCount: number;
   segmentCount: number;
+  positionBytes: number;
+  indexBytes: number;
+  segmentBytes: number;
   origin: Vec3;
   sourceTriangles: number;
   reduced: boolean;
@@ -218,19 +222,27 @@ export async function fetchMesh(
   signal: AbortSignal,
 ): Promise<Mesh> {
   const response = await call("GET", `/projects/${id}/parts/${part}/mesh?revision=${revision}&lod=${lod}`, undefined, signal);
-  const buffer = await response.arrayBuffer();
-  const head = new DataView(buffer).getUint32(0, true);
-  const layout: MeshLayout = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, head)));
-  let offset = 4 + head;
-  const floats = (n: number) => {
-    const array = new Float32Array(buffer, offset, n);
-    offset += n * 4;
-    return array;
-  };
-  const positions = floats(layout.vertexCount * 3);
-  const indices = new Uint32Array(buffer, offset, layout.triangleCount * 3);
-  offset += indices.byteLength;
-  return { layout, positions, indices, segments: floats(layout.segmentCount * 6) };
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  await MeshoptDecoder.ready;
+  try {
+    const head = new DataView(bytes.buffer).getUint32(0, true);
+    const layout: MeshLayout = JSON.parse(new TextDecoder().decode(bytes.subarray(4, 4 + head)));
+    let offset = 4 + head;
+    const next = (size: number) => bytes.subarray(offset, (offset += size));
+    const floats = (points: number, size: number) => {
+      const target = new Float32Array(points * 3);
+      const source = next(size);
+      if (points) MeshoptDecoder.decodeVertexBuffer(new Uint8Array(target.buffer), points, 12, source);
+      return target;
+    };
+    const positions = floats(layout.vertexCount, layout.positionBytes);
+    const indices = new Uint32Array(layout.triangleCount * 3);
+    const source = next(layout.indexBytes);
+    if (indices.length) MeshoptDecoder.decodeIndexBuffer(new Uint8Array(indices.buffer), indices.length, 4, source);
+    return { layout, positions, indices, segments: floats(layout.segmentCount * 2, layout.segmentBytes) };
+  } catch {
+    throw new ApiError(200, "damaged_mesh", "The answer of the server is damaged. Reload the page");
+  }
 }
 
 export type ServerEvent = ({ type: "project" } & SessionStatus) | { type: "session_lost" };

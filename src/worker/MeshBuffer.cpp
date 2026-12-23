@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "MeshBuffer.hpp"
 
+#include <meshoptimizer.h>
+
 #include <bit>
 #include <cstdint>
 #include <cstdio>
-#include <cstring>
 
 namespace aerocad::worker {
 
@@ -13,12 +14,50 @@ namespace {
 static_assert(std::endian::native == std::endian::little, "mesh buffers are little-endian");
 static_assert(sizeof(core::TriangleMesh::Triangle) == 3 * sizeof(std::uint32_t));
 
-void putPoint(char*& out, const core::Vec3& p, const core::Vec3& origin)
+struct Point {
+    float x, y, z;
+};
+static_assert(sizeof(Point) == 12);
+
+std::vector<Point> relative(const std::vector<core::Vec3>& points, const core::Vec3& origin)
 {
-    const float v[3] = {static_cast<float>(p.x - origin.x), static_cast<float>(p.y - origin.y),
-                        static_cast<float>(p.z - origin.z)};
-    std::memcpy(out, v, sizeof v);
-    out += sizeof v;
+    std::vector<Point> out;
+    out.reserve(points.size());
+    for (const auto& p : points)
+        out.push_back({static_cast<float>(p.x - origin.x), static_cast<float>(p.y - origin.y),
+                       static_cast<float>(p.z - origin.z)});
+    return out;
+}
+
+/// Appends what `encode(destination, capacity)` writes and returns its size.
+template <typename Encode>
+std::size_t append(std::string& out, std::size_t bound, const Encode& encode)
+{
+    const std::size_t start = out.size();
+    out.resize(start + bound);
+    const std::size_t size = encode(reinterpret_cast<unsigned char*>(out.data()) + start, bound);
+    out.resize(start + size);
+    return size;
+}
+
+std::size_t appendPoints(std::string& out, const std::vector<Point>& points)
+{
+    if (points.empty())
+        return 0;
+    return append(out, meshopt_encodeVertexBufferBound(points.size(), sizeof(Point)),
+                  [&](unsigned char* to, std::size_t capacity) {
+                      return meshopt_encodeVertexBuffer(to, capacity, points.data(), points.size(), sizeof(Point));
+                  });
+}
+
+std::size_t appendTriangles(std::string& out, const std::vector<std::uint32_t>& indices, std::size_t vertexCount)
+{
+    if (indices.empty())
+        return 0;
+    return append(out, meshopt_encodeIndexBufferBound(indices.size(), vertexCount),
+                  [&](unsigned char* to, std::size_t capacity) {
+                      return meshopt_encodeIndexBuffer(to, capacity, indices.data(), indices.size());
+                  });
 }
 
 /// Two independent multiply-xor lanes over 64-bit words: a digest for change detection, not
@@ -61,25 +100,33 @@ MeshBuffer packMesh(const core::TriangleMesh& mesh, const std::vector<core::Vec3
         for (const auto& p : segments)
             box.extend(p);
     const core::Vec3 origin = box.isEmpty() ? core::Vec3{} : box.center();
-    const std::size_t segmentCount = segments.size() / 2;
+
+    std::vector<Point> positions = relative(mesh.vertices(), origin);
+    std::vector<std::uint32_t> indices(mesh.triangleCount() * 3);
+    if (!indices.empty()) {
+        // Neighbours next to each other: a scan gets 2 times smaller than in its own order. The
+        // slower meshopt_optimizeVertexCache saves only another 4 %.
+        constexpr unsigned int kCacheSize = 16;
+        meshopt_optimizeVertexCacheFifo(indices.data(), mesh.triangles().data()->data(), indices.size(),
+                                        positions.size(), kCacheSize);
+        std::vector<Point> ordered(positions.size());
+        ordered.resize(meshopt_optimizeVertexFetch(ordered.data(), indices.data(), indices.size(), positions.data(),
+                                                   positions.size(), sizeof(Point)));
+        positions = std::move(ordered);
+    } else {
+        positions.clear();
+    }
 
     MeshBuffer out;
-    out.layout = {{"vertexCount", mesh.vertexCount()},
+    out.layout = {{"vertexCount", positions.size()},
                   {"triangleCount", mesh.triangleCount()},
-                  {"segmentCount", segmentCount},
+                  {"segmentCount", segments.size() / 2},
                   {"origin", {origin.x, origin.y, origin.z}},
                   {"units", "mm"},
                   {"upAxis", "Z"}};
-    const std::size_t indexBytes = mesh.triangleCount() * sizeof(core::TriangleMesh::Triangle);
-    out.bytes.resize(mesh.vertexCount() * 12 + indexBytes + segmentCount * 24);
-    char* cursor = out.bytes.data();
-    for (const auto& p : mesh.vertices())
-        putPoint(cursor, p, origin);
-    if (indexBytes != 0)
-        std::memcpy(cursor, mesh.triangles().data(), indexBytes);
-    cursor += indexBytes;
-    for (std::size_t i = 0; i < segmentCount * 2; ++i)
-        putPoint(cursor, segments[i], origin);
+    out.layout["positionBytes"] = appendPoints(out.bytes, positions);
+    out.layout["indexBytes"] = appendTriangles(out.bytes, indices, positions.size());
+    out.layout["segmentBytes"] = appendPoints(out.bytes, relative(segments, origin));
     return out;
 }
 

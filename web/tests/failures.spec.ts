@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Whatever goes wrong, the last good save opens and the user is told what happened.
-import { createWithScan, expect, importFile, part, rename, save, saveState, shown, test } from "./server";
+import { createWithScan, expect, importFile, part, rename, save, saveState, SCAN, shown, test } from "./server";
 
 test("a second tab follows changes, and a conflicting edit is refused", async ({ app }) => {
   await createWithScan(app, "Two tabs");
@@ -155,7 +155,9 @@ test("going back to the project list keeps a typed name", async ({ app }) => {
   await part(app).dblclick();
   await typed.pressSequentially("Kept");
   await app.goBack();
-  await app.getByRole("link", { name: "Way back" }).click();
+  // Not by its name: an installed server may have more of that name.
+  const link = app.locator(`a[href="${new URL(address).hash}"]`);
+  await link.click();
   await expect(part(app)).toHaveText("Kept");
 
   // A name that needs a decision keeps the project open, with the button and with the link.
@@ -177,7 +179,20 @@ test("going back to the project list keeps a typed name", async ({ app }) => {
     await expect(part(app)).toHaveText(theirs);
   }
   await app.goBack();
-  await expect(app.getByRole("link", { name: "Way back" })).toBeVisible();
+  await expect(link).toBeVisible();
+});
+
+test("a damaged mesh is reported and not drawn", async ({ app }) => {
+  await app.route(/\/mesh\?/, async (route) => {
+    const answer = await route.fetch();
+    const body = await answer.body();
+    await route.fulfill({ response: answer, body: body.subarray(0, body.length - 100) });
+  });
+  await app.getByLabel("Name of the new project").fill("Damaged mesh");
+  await app.keyboard.press("Enter");
+  await importFile(app, SCAN);
+  await expect(app.getByRole("alert")).toContainText("dome_scan cannot be shown: The answer of the server is damaged");
+  await expect(part(app)).toBeVisible();
 });
 
 test("a save in one tab shows as saved in the other", async ({ app }) => {
