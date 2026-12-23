@@ -36,7 +36,7 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
 - Scan tools for the selected part: *Mesh* lists open boundaries, flipped, non-manifold, duplicate and degenerate
   geometry. *Repair* fixes it and fills holes up to a number of edges. *Units and scale* converts a file that was read
   in the wrong unit, or scales the part so that two picked points have their true distance. *Orient* turns a picked
-  flat area onto a world plane, puts the part on the floor or centres it. Every step can be undone; the uploaded file
+  flat area onto a world plane, puts the part on the floor or centres it. *Move and rotate* takes distances and an angle. Every step can be undone; the uploaded file
   stays as it is. Moving with a gizmo is not there yet.
 - Unsaved changes are copied within a minute and when the server stops or is updated. After a crash or a restart the
   last save opens and a message offers the copy: *Restore* continues with it as an unsaved change, *Discard* deletes

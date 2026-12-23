@@ -777,7 +777,13 @@ def test_scan_tools_check_repair_scale_and_orient(api):
         [0, 0, 0], abs=1e-4
     )
 
-    for _ in range(7):
+    # A quarter turn about its middle, which is the origin now.
+    before = bounds["size"]
+    bounds = run("move", translate=[1.0, 0.0, 100.0], axis="x", angle=90.0)[1]
+    assert bounds["size"] == pytest.approx([before[0], before[2], before[1]], abs=1e-3)
+    assert bounds["min"][2] + bounds["max"][2] == pytest.approx(200, abs=1e-3)
+
+    for _ in range(8):
         revision = api.ok(api.command(id, revision, action="undo"))["revision"]
     assert api.ok(check())["triangles"] == 11  # as it was imported
 
@@ -807,6 +813,9 @@ def test_scan_tools_refuse_what_they_cannot_do(api):
         ("align", {"points": line[:2], "target": "xy"}),
         ("align", {"points": line, "target": "zz"}),
         ("place", {}),
+        ("move", {}),
+        ("move", {"translate": here, "axis": [0.0, 0.0, 1.0]}),
+        ("move", {"translate": here, "angle": 1e6}),
     ):
         assert refused(action, **fields) == (422, "invalid_request"), (action, fields)
     check = f"/api/v1/projects/{id}/parts"

@@ -138,6 +138,16 @@ class Place(_Action):
     onFloor: bool
 
 
+class Move(_Action):
+    """Turns the part about its middle, then moves it."""
+
+    action: Literal["move"]
+    part: PartId
+    translate: Vector
+    axis: Literal["x", "y", "z"] = "z"
+    angle: Annotated[float, Field(ge=-360, le=360, allow_inf_nan=False)] = 0.0
+
+
 class Undo(_Action):
     action: Literal["undo"]
 
@@ -161,6 +171,7 @@ Action = Annotated[
     | Calibrate
     | Align
     | Place
+    | Move
     | Undo
     | Redo,
     Field(discriminator="action"),
@@ -203,6 +214,10 @@ def to_command(action: _Action, project: str, store: Store, state: dict) -> tupl
             return "part.align", {"id": action.part, **fields}
         case Place():
             return "part.place", {"id": action.part, "onFloor": action.onFloor}
+        case Move():
+            axis = [float(a == action.axis) for a in "xyz"]
+            fields = {"translate": action.translate, "axis": axis, "angle": action.angle}
+            return "part.transform", {"id": action.part, **fields}
         case Undo():
             return "edit.undo", {}
         case Redo():

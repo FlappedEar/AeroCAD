@@ -104,6 +104,7 @@ These actions change an imported part and refuse one that the timeline makes. `r
 | `calibrate` | points `a` and `b`, their true `distance`, `units` | `factor` |
 | `align` | 3 to 100 `points`, `target` (`xy`, `xz`, `yz`), `flip`, `keepPosition` | `fitRms`, distance of the points from a plane |
 | `place` | `onFloor` | |
+| `move` | `translate` (mm), `axis` (`x`, `y`, `z`) and `angle` (degrees) about the middle of the part | |
 
 `repair` and `flip_normals` also refuse exact CAD geometry.
 

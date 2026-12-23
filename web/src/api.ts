@@ -68,6 +68,7 @@ export type Command =
   | { action: "calibrate"; part: number; a: Vec3; b: Vec3; distance: number; units: string }
   | { action: "align"; part: number; points: Vec3[]; target: "xy" | "xz" | "yz"; flip: boolean; keepPosition: boolean }
   | { action: "place"; part: number; onFloor: boolean }
+  | { action: "move"; part: number; translate: Vec3; axis: "x" | "y" | "z"; angle: number }
   | { action: "undo" }
   | { action: "redo" };
 

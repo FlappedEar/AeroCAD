@@ -107,4 +107,14 @@ test("scales and orients a scan with picked points", async ({ app }) => {
   await orient.getByRole("button", { name: "Place on floor" }).click();
   await expect(panel.getByRole("status")).toHaveText("Centred, resting on the floor (Z = 0).");
   await expect(app.getByRole("button", { name: "Undo" })).toHaveAttribute("title", /Undo Place dome_scan/);
+
+  const move = panel.getByRole("region", { name: "Move and rotate" });
+  await move.getByRole("button", { name: "Move" }).click();
+  await expect(panel.getByRole("status")).toHaveText("Enter a distance or an angle.");
+  const [x, y] = (await app.getByTestId("size").textContent())!.split(" × ");
+  await move.getByLabel("Z (mm)").fill("12.5");
+  await move.getByLabel("Angle (°)").fill("90");
+  await move.getByRole("button", { name: "Move" }).click();
+  await expect(panel.getByRole("status")).toHaveText("Moved.");
+  await expect(app.getByTestId("size")).toHaveText(new RegExp(`^${y} × ${x} × `));
 });

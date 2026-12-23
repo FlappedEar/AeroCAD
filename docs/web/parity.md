@@ -19,7 +19,7 @@ State: **done** (browser test in `web/tests`), **planned** (milestone of [PLAN.m
 | Isolate, colour, duplicate, remove, place | `part.*` | context menu, isolation state in the saved view | M2 | done |
 | Picking | `view.pick`, `selection.pick_region` | ray casts, pick filters, snap to mesh (`AppController`, `PickFilter`) | M2-M3 | done for measuring; region picks planned |
 | Mesh checks and repair | `mesh.*`, `part.check/convert_units/face_orientation` | cached checks in the background, size and open-mesh warnings (`AppController`) | M3 | done, except size warnings and face orientation |
-| Align, calibrate, transform, scale | `part.align/calibrate/transform/scale` | gizmo, point picking (`TransformGizmo`, `ScanPanel`) | M3 | done with picked points (gizmo planned) |
+| Align, calibrate, transform, scale | `part.align/calibrate/transform/scale` | gizmo, point picking (`TransformGizmo`, `ScanPanel`) | M3 | done with picked points and numbers (gizmo, free scale factor planned) |
 | Region selection | `selection.*` | live brush preview, lasso capture (`AppController`, `SelectionToolbar`) | M3 | planned |
 | Surface fitting | `surface.fit_selection/fit_regions/offset/thicken` | background fit with staging, progress, cancel, stale results (`ScanController`) | M3 | planned |
 | Measure and inspect | `inspect.*`, `geometry.measure` | measure panel, section display, heat maps (`InspectGeometry`) | M3 | started: measure, section (kept dimensions, heat maps planned) |
