@@ -87,9 +87,9 @@ class Release:
 
 
 class Staging:
-    def __init__(self, root: Path, port: int):
+    def __init__(self, root: Path):
         need(root.is_absolute() and root.resolve() == root, f"{root} must be an absolute path without links")
-        self.root, self.port = root, port
+        self.root = root
         self.data, self.config = root / "data", root / "config"
         self.container = f"gmk-{PROJECT}"
         self.state_file = root / "state.json"
@@ -107,6 +107,7 @@ class Staging:
         """The choices of the last successful installation."""
         self.address = self.state.get("address", "127.0.0.1")
         self.login = self.state.get("login", True)
+        self.port = self.state.get("port", 8796)
 
     def record(self, action: str, commit: str, **changes):
         state = self.state | changes
@@ -272,6 +273,13 @@ class Staging:
 
     def deploy(self, bundle: Path, watch: list[str]):
         release = Release(bundle)
+        old = self.state["current"]
+        if old == release.commit:
+            # Otherwise its image would replace the one to go back to.
+            need(
+                self.release(old).manifest["layers"] == release.manifest["layers"],
+                f"{old[:7]} is installed from another build of the same commit. Make a new commit",
+            )
         self.preflight(release)
         before = {url: http_status(url) for url in watch}
         neighbours = self.neighbours()
@@ -293,7 +301,6 @@ class Staging:
                 for name in ("compose.yaml", "manifest.json"):
                     write(target / name, (release.folder / name).read_text(), 0o644)
             release = Release(target)
-            old = self.state["current"]
             if old:
                 self.need_readable_by(release)
                 self.need_opened_by(release, self.snapshot())
@@ -302,15 +309,14 @@ class Staging:
                 self.start(release)
             except (Problem, subprocess.TimeoutExpired) as e:
                 self.show_log()
-                if old and old != release.commit:
-                    say("The new version did not start. Going back")
+                if old:
+                    say("That did not start. Going back")
                     self.recall()
-                    self.start(self.release(old))
-                    raise Problem(f"{e}. The previous version {old[:7]} runs again") from e
+                    self.go_back(self.release(old), e)
                 self.compose(release, "down")
                 raise Problem(f"{e}. Nothing is running, the data is kept in {self.data}") from e
             previous = self.state["previous"] if old == release.commit else old
-            choices = {"address": self.address, "login": self.login}
+            choices = {"address": self.address, "login": self.login, "port": self.port}
             self.record("deploy", release.commit, current=release.commit, previous=previous, **choices)
             self.drop_old_releases()
         self.report_neighbours(before, neighbours)
@@ -329,10 +335,18 @@ class Staging:
                 self.start(previous)
             except (Problem, subprocess.TimeoutExpired) as e:
                 self.show_log()
-                self.start(current)
-                raise Problem(f"{e}. {current.commit[:7]} runs again") from e
+                self.go_back(current, e)
             self.record("rollback", previous.commit, current=previous.commit, previous=current.commit)
         say(f"Running: commit {previous.commit}, open {self.url()}")
+
+    def go_back(self, release: Release, cause: Exception):
+        """Starts what ran before, with the settings it had, and reports why."""
+        try:
+            self.start(release)
+        except (Problem, subprocess.TimeoutExpired) as e:
+            self.show_log()
+            raise Problem(f"{cause}. Going back to {release.commit[:7]} failed too: {e}") from cause
+        raise Problem(f"{cause}. {release.commit[:7]} runs again at {self.url()}") from cause
 
     def need_readable_by(self, release: Release):
         """An older program must not open newer data. Such a way back goes through a backup."""
@@ -501,8 +515,11 @@ class Staging:
                 ):
                     live.backup(copy)
                     copy.row_factory = sqlite3.Row
+                    projects = copy.execute("SELECT id FROM projects").fetchall()
                     saves = copy.execute("SELECT project, file FROM revisions").fetchall()
                     uploads = copy.execute("SELECT id, name FROM assets").fetchall()
+                for project in projects:  # also those without a save yet
+                    (draft / "projects" / project["id"]).mkdir(parents=True)
                 files = [Path("projects", r["project"], r["file"]) for r in saves]
                 files += [Path("assets", r["id"], r["name"]) for r in uploads]
                 for file in files:
@@ -609,7 +626,7 @@ def http_status(url: str) -> int | str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=Path("/srv/apps") / PROJECT)
-    parser.add_argument("--port", type=int, default=8796)
+    parser.add_argument("--port", type=int, help="port of the page, 8796 at first; remembered")
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("preflight", "deploy-staging"):
         sub = commands.add_parser(name)
@@ -628,7 +645,9 @@ def main() -> int:
     os.umask(0o022)
     try:
         need(os.geteuid() == 0, "Run this with sudo")
-        staging = Staging(args.root, args.port)
+        staging = Staging(args.root)
+        if args.port:
+            staging.port = args.port
         if getattr(args, "address", None):
             staging.listen_on(args.address)
         if getattr(args, "login", None):

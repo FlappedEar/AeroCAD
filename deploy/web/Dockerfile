@@ -56,6 +56,7 @@ COPY --from=engine /etc/ssl/certs /etc/ssl/certs
 RUN /app/venv/bin/pip install --no-cache-dir pytest httpx
 COPY server/tests /check/server/tests
 COPY tests/data/models /check/tests/data/models
+COPY deploy/web/aerocad_release.py /check/deploy/web/
 USER 10001:10001
 WORKDIR /check/server
 ENV AEROCAD_WORKER=/app/bin/aerocad-worker

@@ -34,12 +34,14 @@ deploy/web/ship <server> --address <address of the server> --watch http://<anoth
 5. Snapshot of the data; the new version has to open every saved project of that copy. Then start and wait
    until the container is healthy. The commit and the image of the running container are compared with the
    bundle.
-6. When the new version does not start, the previous one is started again.
+6. When that does not start, the version that ran before is started again with its address, port and login, also
+   when only one of these was to change. Only a first installation is taken down.
 7. Report whether watched addresses and other permanent containers are as before.
 
 Save open projects first: an update, a rollback and `set-password` restart the server, and unsaved changes end with it.
 
-Running it again with the same bundle keeps the container and the data; it only takes another snapshot.
+Running it again with the same bundle keeps the container and the data; it only takes another snapshot. Another
+build of the installed commit is refused, because its image would replace the one to go back to.
 
 ## Other commands
 
@@ -67,6 +69,9 @@ backups cannot be read. Backups are started by hand; there is no timer yet.
 | `releases/<commit>/` | Compose file and manifest of installed versions, the last three |
 | `snapshots/` | The last three snapshots. Saved files are hard links, so they cost no space and are **no** backup |
 | `state.json` | Current and previous version, history |
+
+A snapshot, and so every backup, also holds the empty folders of projects that were never saved. The check of a copy
+reports missing or changed files, projects that do not open, and a last save the catalogue does not know.
 
 A missing marker stops the start: an unmounted disk must not look like an empty installation.
 
@@ -98,6 +103,9 @@ logs of 3 × 10 MB. Every worker is limited to 6 GB and is the first to end when
 | `AEROCAD_REQUIRE_MARKER` | 1 | Refuse a data folder without the marker |
 
 ## What has been checked
+
+`server/tests/test_release.py` runs with every change: failed updates and changes of settings, going back, snapshots
+of a running server, the first save on a restored copy. Docker is a stand-in there; the engine is real.
 
 2026-12-23 on the server: preflight, first installation, update, self-test in the image, the other services unchanged.
 In the browser, with a scan of 3.2 million triangles: import, preview, rename, undo, redo, verified save (1.8 s) and

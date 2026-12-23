@@ -4,7 +4,8 @@
     python -m aerocad_server.verify <data folder>
 
 Every revision and upload must be there with its checksum, and the last save of every project must
-open in the engine with the number of parts and triangles the catalogue has.
+be in the catalogue and open in the engine with the number of parts and triangles recorded there.
+A project that was never saved has nothing to open and is no problem.
 """
 
 import asyncio
@@ -38,9 +39,17 @@ async def verify(settings: Settings, root: Path) -> dict:
         elif file_digest(path) != digest:
             problems.append(f"changed: {path.relative_to(root)}")
 
-    saved = db.execute(
-        "SELECT r.* FROM projects p JOIN revisions r ON r.project = p.id AND r.revision = p.saved"
-    ).fetchall()
+    saved = []
+    for row in db.execute(
+        "SELECT p.id, p.saved, r.* FROM projects p "
+        "LEFT JOIN revisions r ON r.project = p.id AND r.revision = p.saved WHERE p.saved IS NOT NULL"
+    ):
+        if row["file"] is None:
+            problems.append(
+                f"project {row['id']}: its last save, revision {row['saved']}, is not in the catalogue"
+            )
+        else:
+            saved.append(row)
     with tempfile.TemporaryDirectory() as scratch:
         for row in saved:
             worker = None
