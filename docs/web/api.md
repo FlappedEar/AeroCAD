@@ -17,6 +17,7 @@ explains the rules that a schema cannot express.
 | `POST /api/v1/projects/{id}/commands` | One action: `import`, `rename`, `set_visible`, `set_color`, `isolate`, `unisolate`, `duplicate`, `remove`, `undo`, `redo`. |
 | `POST /api/v1/projects/{id}/save` | Durable save. |
 | `GET /api/v1/projects/{id}/parts/{part}/mesh?revision=&lod=` | Binary mesh. |
+| `POST /api/v1/projects/{id}/measure` | Measures what one or two clicks hit, see [below](#measuring). |
 | `GET`, `POST /api/v1/projects/{id}/simulations` | State of the solver and all runs; start one (`202`). |
 | `GET /api/v1/projects/{id}/simulations/{run}` | One run with its results. |
 | `POST /api/v1/projects/{id}/simulations/{run}/cancel` | End it. |
@@ -70,6 +71,14 @@ The answer is `uint32` layout size, the layout as JSON (padded to 4 bytes), then
 triangles; `reduced` in the layout says whether detail is missing. The ETag is the digest of the geometry
 and the version of the format, so a rename or an undo to the same shape costs no transfer. A request for a revision in which the part had
 another shape gets `409`.
+
+## Measuring
+
+`{expectedRevision, picks: [pick, pick?]}`. A pick is a ray from the eye: `origin`, `direction`, `tolerance` (mm, how
+near to an edge or corner counts as on it) and `pick` (`auto`, `point` or `body`). The engine takes the first visible
+surface along the ray on the original geometry and answers like `inspect.measure` ([Inspect](../inspect.md)); `a.point`
+and `b.point` are the points that were hit. For two whole parts the answer also has `interference`. Measuring makes
+no revision.
 
 ## Simulations
 

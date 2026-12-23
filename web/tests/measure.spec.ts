@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Measuring: what a click hits is decided by the engine, on the original geometry.
+import type { Page } from "@playwright/test";
+import { createWithScan, expect, test } from "./server";
+
+/** Clicks relative to the middle of the view. */
+async function click(page: Page, dx: number, dy: number) {
+  const box = (await page.getByTestId("viewport").boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2 + dx, box.y + box.height / 2 + dy);
+}
+
+const value = async (page: Page, name: string) =>
+  Number((await page.getByLabel("Result").locator(`dt:text-is("${name}") + dd`).textContent())!.replace(/[^\d.-]/g, ""));
+
+test("measures points and the distance between them", async ({ app }) => {
+  await createWithScan(app, "Measure");
+  const view = app.getByTestId("viewport");
+  await expect(view).toHaveAttribute("data-loading", "0");
+  await app.getByRole("button", { name: "Top", exact: true }).first().click();
+  await app.keyboard.press("i");
+  const panel = app.getByRole("complementary", { name: "Measure" });
+  await expect(panel).toBeVisible();
+  await app.waitForTimeout(500); // the camera arrives
+
+  const answers: { point: number[] }[] = [];
+  app.on("response", async (r) => {
+    if (!r.url().endsWith("/measure") || !r.ok()) return;
+    const { a, b } = await r.json();
+    answers.push(a, ...(b ? [b] : []));
+  });
+  await click(app, 0, 0);
+  await expect(panel.getByRole("region", { name: "First" })).toContainText("dome_scan");
+  await expect(view.locator(".marks circle")).toHaveCount(1);
+  await click(app, 80, 0);
+  await expect(panel.getByRole("region", { name: "Second" })).toBeVisible();
+  await expect(view.locator(".marks circle")).toHaveCount(2);
+
+  // From the top, right is +X: the second click is at the same Y.
+  const [dx, dy, dz] = [await value(app, "ΔX"), await value(app, "ΔY"), await value(app, "ΔZ")];
+  expect(dx).toBeGreaterThan(1);
+  expect(Math.abs(dy)).toBeLessThan(dx / 20);
+  expect(await value(app, "Distance")).toBeCloseTo(Math.hypot(dx, dy, dz), 1);
+  const text = view.locator(".marks text");
+  await expect(text).toHaveText(`${(await value(app, "Distance")).toFixed(2)} mm`);
+
+  // The marks stay on the model while the view moves, and the clicks were not a selection.
+  const before = Number(await text.getAttribute("x"));
+  const box = (await view.boundingBox())!;
+  await app.mouse.move(box.x + 60, box.y + box.height - 80);
+  await app.mouse.down({ button: "middle" });
+  await app.mouse.move(box.x + 160, box.y + box.height - 80, { steps: 5 });
+  await app.mouse.up({ button: "middle" });
+  await expect.poll(async () => Number(await text.getAttribute("x"))).toBeGreaterThan(before + 90);
+  await expect(app.getByTestId("part")).not.toHaveClass(/selected/);
+
+  // Beside the model.
+  await app.mouse.click(box.x + 20, box.y + 20);
+  await expect(panel.getByRole("status")).toHaveText("There is no surface at this point");
+
+  // A change of the project ends the measurement: its value could be wrong now.
+  await app.getByTestId("part").getByRole("button", { name: "Hide dome_scan" }).click();
+  await expect(view.locator(".marks circle")).toHaveCount(0);
+  await expect(panel.getByLabel("Result")).toHaveCount(0);
+
+  await panel.getByRole("button", { name: "Close" }).click();
+  await expect(panel).toBeHidden();
+});
+
+test("a click hits the same point on a preview and on the full scan", async ({ app }) => {
+  await createWithScan(app, "Same point");
+  const id = app.url().split("/").pop()!;
+  const ask = (lod: number) =>
+    app.evaluate(
+      async ([id, lod]) => {
+        const { revision, parts } = await (await fetch(`/api/v1/projects/${id}`)).json();
+        await (await fetch(`/api/v1/projects/${id}/parts/${parts[0].id}/mesh?revision=${revision}&lod=${lod}`)).arrayBuffer();
+        const pick = { origin: [3, 4, 500], direction: [0, 0, -1], tolerance: 1, pick: "auto" };
+        const body = JSON.stringify({ expectedRevision: revision, picks: [pick] });
+        const headers = { "Content-Type": "application/json" };
+        return (await fetch(`/api/v1/projects/${id}/measure`, { method: "POST", headers, body })).json();
+      },
+      [id, lod] as const,
+    );
+  expect((await ask(2)).a.point).toEqual((await ask(0)).a.point);
+});

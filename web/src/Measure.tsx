@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Inspect > Measure, as in the desktop application: click one or two things in the view.
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { measure, type Measured, type Measurement, type Pick, type Project, type Vec3 } from "./api";
+import { Icon } from "./icons";
+import type { Marks, View } from "./view";
+
+const FILTERS = { auto: "Face, edge, corner or point", point: "Point", body: "Whole part" };
+const fixed = (value: number) =>
+  value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const mm = (value: number) => `${fixed(value)} mm`;
+
+function marks({ a, b, pointA, pointB, distance, thickness }: Measurement): Marks {
+  if (pointA && pointB) return { points: [pointA, pointB], line: { from: pointA, to: pointB, text: mm(distance!) } };
+  if (thickness) {
+    const { pointA: from, pointB: to, value } = thickness;
+    return { points: [from, to], line: { from, to, text: `t ${mm(value)}` } };
+  }
+  return { points: [a.point, ...(b ? [b.point] : [])] };
+}
+
+export function Measure({ project, view, onClose }: {
+  project: Project;
+  view: RefObject<View | null>;
+  onClose: () => void;
+}) {
+  const [filter, setFilter] = useState<Pick["pick"]>("auto");
+  const [picks, setPicks] = useState<Pick[]>([]);
+  const [result, setResult] = useState<Measurement | null>(null);
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  /** Only the answer to the newest click counts. */
+  const newest = useRef(0);
+
+  const clear = useCallback(() => {
+    ++newest.current;
+    setPicks([]);
+    setResult(null);
+    setMessage("");
+    setBusy(false);
+  }, []);
+
+  // Never an old value next to new geometry.
+  useEffect(clear, [project.revision, clear]);
+
+  useEffect(() => {
+    const scene = view.current;
+    if (!scene) return;
+    scene.onPoint = async (ray) => {
+      const next = [...(picks.length === 1 ? picks : []), { ...ray, pick: filter }];
+      const turn = ++newest.current;
+      setMessage("");
+      setBusy(true);
+      try {
+        const answer = await measure(project.id, project.revision, next);
+        if (turn !== newest.current) return;
+        setPicks(next);
+        setResult(answer);
+      } catch (e) {
+        if (turn === newest.current) setMessage((e as Error).message);
+      }
+      if (turn === newest.current) setBusy(false);
+    };
+    return () => void (scene.onPoint = null);
+  }, [view, picks, filter, project.id, project.revision]);
+
+  useEffect(() => {
+    const scene = view.current;
+    scene?.mark(result ? marks(result) : { points: [] });
+    return () => scene?.mark({ points: [] });
+  }, [view, result]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || (e.target instanceof HTMLElement && e.target.closest("input, dialog, [popover]"))) return;
+      if (picks.length) clear();
+      else onClose();
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, [picks, clear, onClose]);
+
+  const hint = !picks.length
+    ? "Click something in the view."
+    : picks.length === 1
+      ? "Click a second thing for the distance."
+      : "The next click starts again.";
+  return (
+    <aside className="panel" aria-label="Measure">
+      <header>
+        <h2>Measure</h2>
+        <button className="tool" aria-label="Close" onClick={onClose}><Icon name="close" /></button>
+      </header>
+      <form onSubmit={(e) => e.preventDefault()}>
+        <label className="wide">
+          Pick
+          <select value={filter} onChange={(e) => setFilter(e.target.value as Pick["pick"])}>
+            {Object.entries(FILTERS).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+          </select>
+        </label>
+      </form>
+      <p className={message ? "error" : "muted"} role="status">{busy ? "Measuring…" : message || hint}</p>
+      {result && <Result result={result} />}
+      {result && <button onClick={clear}>Clear</button>}
+      <p className="muted note">Measured on the original geometry, also while a preview is shown.</p>
+    </aside>
+  );
+}
+
+const Row = ({ name, value }: { name: string; value: string }) => <><dt>{name}</dt><dd>{value}</dd></>;
+
+function Result({ result }: { result: Measurement }) {
+  const { a, b, distance, delta, angle, thickness, interference, interferenceVolume } = result;
+  return (
+    <>
+      {distance !== undefined && (
+        <dl aria-label="Result">
+          <Row name="Distance" value={mm(distance)} />
+          {delta?.map((d, i) => <Row key={i} name={`Δ${"XYZ"[i]}`} value={mm(d)} />)}
+          {angle !== undefined && <Row name="Angle" value={`${fixed(angle)}°`} />}
+          {typeof interference === "boolean" && (
+            <Row name="Overlap" value={interference ? `${fixed(interferenceVolume ?? 0)} mm³` : "none"} />
+          )}
+        </dl>
+      )}
+      {thickness && <dl aria-label="Result"><Row name="Wall thickness" value={mm(thickness.value)} /></dl>}
+      <Selection name="First" item={a} />
+      {b && <Selection name="Second" item={b} />}
+    </>
+  );
+}
+
+const place = (p: Vec3) => p.map(fixed).join(", ");
+
+function Selection({ name, item }: { name: string; item: Measured }) {
+  const { kind, type, partName, point, radius, length, area, volume } = item;
+  return (
+    <section aria-label={name}>
+      <h2>{name}: {type && type !== kind ? `${kind} (${type})` : kind}</h2>
+      <dl>
+        <Row name="Part" value={partName} />
+        {kind === "point" && <Row name="X, Y, Z" value={place(point)} />}
+        {radius !== undefined && <Row name="Radius" value={mm(radius)} />}
+        {length !== undefined && <Row name="Length" value={mm(length)} />}
+        {area !== undefined && <Row name="Area" value={`${fixed(area)} mm²`} />}
+        {volume !== undefined && <Row name="Volume" value={`${fixed(volume)} mm³`} />}
+      </dl>
+    </section>
+  );
+}

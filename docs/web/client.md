@@ -26,6 +26,10 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
 - When every part is hidden the status bar says so and offers *Show all* (one undo step per part).
 - Wind tunnel (first version): start a run for the selected part, follow it, cancel it, read forces, mesh quality and
   the log. It goes on without the page. Charts and 3D fields are not there yet ([Solver](solver.md)).
+- Measure (I): one click gives position, length, area, radius and, on solids and closed meshes, the wall thickness; a
+  second one gives the distance, ΔX, ΔY, ΔZ and the angle. *Whole part* picks parts and tells whether two solids
+  overlap. Points are measured on the original scan, also while a preview is shown. A measurement is not saved and
+  disappears with any change of the project. Kept dimensions are not there yet.
 - Unsaved changes are copied within a minute and when the server stops or is updated. After a crash or a restart the
   last save opens and a message offers the copy: *Restore* continues with it as an unsaved change, *Discard* deletes
   it. Until then it is kept, also when the work goes on or is saved.
@@ -44,6 +48,7 @@ The same as in the desktop application ([UI](../ui.md)):
 | Wheel, trackpad pinch | Zoom towards the pointer |
 | Double click | Fit the part; on the background, fit all |
 | F6, F2, V, Delete | Fit all, rename, show or hide, delete |
+| I | Measure; Esc clears the measurement, then closes the panel |
 | Ctrl/Cmd + Z, Shift + Z or Y, S | Undo, redo, save |
 
 The **ViewCube** at the top right shows where the view looks from. A click on a face, an edge or a corner looks from
@@ -56,7 +61,9 @@ Parallel projection, other navigation schemes and touch gestures are not there y
 
 Parts up to 400 000 triangles arrive complete. A bigger scan appears first with at most 400 000 triangles
 and then with 1.5 million; *Show full detail* loads all of them. A reduced picture always says so.
-The reduction affects only the picture: triangle numbers of a reduced mesh are never sent back to the server.
+The reduction affects only the picture. A click for a tool is sent as a ray and the engine finds what it hits on the
+original geometry, so the same click gives the same point at every level of detail. On 3.2 million triangles the first
+click takes 2.1 s, because the engine builds a search index, and the next ones about 20 ms (one Mac, local server).
 
 Small meshes are flat shaded so that facets stay visible; big scans and exact bodies are smooth. What lies
 under the pointer is found by drawing a single pixel that holds the part and its distance, so the cost does not

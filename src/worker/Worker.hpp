@@ -14,7 +14,7 @@
 namespace aerocad::worker {
 
 /// Bumped when a request or response changes in a way an older gateway would misread.
-inline constexpr int kProtocolVersion = 2;
+inline constexpr int kProtocolVersion = 3;
 
 /// Answers the gateway's requests on one live Session, in order. Requests:
 ///
@@ -22,6 +22,7 @@ inline constexpr int kProtocolVersion = 2;
 ///   {id, op: "state"}                           project, history and parts with geometry digests
 ///   {id, op: "execute", name, params}           a command of the engine
 ///   {id, op: "mesh", part, maxTriangles}        one part as a MeshBuffer (0 = full detail)
+///   {id, op: "measure", picks: [pick, pick?]}   inspect.measure of what one or two rays hit
 ///
 /// Responses repeat `id` and carry `ok` plus `data` or `error`. A failing request leaves the
 /// session usable. Commands that run programs, reach the network, delete files or install
@@ -62,6 +63,8 @@ private:
     [[nodiscard]] const std::string& digestOf(const model::Part& part);
     [[nodiscard]] nlohmann::json state();
     [[nodiscard]] Frame mesh(const nlohmann::json& request);
+    [[nodiscard]] nlohmann::json pick(const nlohmann::json& ray);
+    [[nodiscard]] nlohmann::json measure(const nlohmann::json& picks);
 
     commands::Session m_session;
     std::map<model::PartId, Geometry> m_geometry;

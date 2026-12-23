@@ -15,6 +15,7 @@ import {
 } from "./api";
 import { bytes, number } from "./App";
 import { Icon } from "./icons";
+import { Measure } from "./Measure";
 import { Simulations } from "./Simulations";
 import { PartMenu, type MenuAt } from "./PartMenu";
 import type { View } from "./view";
@@ -47,7 +48,7 @@ export function Editor({ id, leave, onLoggedOut }: {
   const [connected, setConnected] = useState(true);
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState("");
-  const [tunnel, setTunnel] = useState(false);
+  const [panel, setPanel] = useState<"tunnel" | "measure" | null>(null);
   const [menu, setMenu] = useState<MenuAt | null>(null);
   const latest = useRef<Project | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
@@ -93,6 +94,8 @@ export function Editor({ id, leave, onLoggedOut }: {
     },
     [show, fail, reload],
   );
+
+  const close = useCallback(() => setPanel(null), []);
 
   const clearNotice = useCallback(() => setNotice(undecided.current), []);
 
@@ -241,6 +244,7 @@ export function Editor({ id, leave, onLoggedOut }: {
       else if (command || e.altKey) return;
       else if (e.key === "F6") view.current?.fit();
       else if (e.key === "F2" && part) setRenaming(part.id);
+      else if (key === "i") setPanel("measure");
       else if (key === "v" && part) void run({ action: "set_visible", part: part.id, visible: !part.visible });
       else if ((e.key === "Delete" || e.key === "Backspace") && part) void run({ action: "remove", part: part.id });
       else if (e.key === "Escape") setSelected(null);
@@ -259,6 +263,7 @@ export function Editor({ id, leave, onLoggedOut }: {
       </main>
     );
 
+  const toggle = (name: typeof panel) => setPanel(panel === name ? null : name);
   const drop = (e: DragEvent) => {
     e.preventDefault();
     const dropped = e.dataTransfer.files[0];
@@ -273,7 +278,7 @@ export function Editor({ id, leave, onLoggedOut }: {
   const menuPart = project.parts.find((p) => p.id === menu?.part);
   const { history } = project;
   return (
-    <div className={tunnel ? "editor with-panel" : "editor"} onDragOver={(e) => e.preventDefault()} onDrop={drop}>
+    <div className={panel ? "editor with-panel" : "editor"} onDragOver={(e) => e.preventDefault()} onDrop={drop}>
       <header className="toolbar">
         <a href="#/" className="tool" title="All projects"><Icon name="timeline-back" /></a>
         <h1>{project.name}</h1>
@@ -301,7 +306,10 @@ export function Editor({ id, leave, onLoggedOut }: {
         <button className="tool" aria-label="Fit all" title="Fit all (F6)" onClick={() => view.current?.fit()}>
           <Icon name="fit" />
         </button>
-        <button className="tool" aria-pressed={tunnel} onClick={() => setTunnel(!tunnel)}>
+        <button className="tool" aria-pressed={panel === "measure"} title="Measure (I)" onClick={() => toggle("measure")}>
+          <Icon name="measure" /> Measure
+        </button>
+        <button className="tool" aria-pressed={panel === "tunnel"} onClick={() => toggle("tunnel")}>
           <Icon name="wind-tunnel" /> Wind tunnel
         </button>
         <span className="spacer" />
@@ -366,7 +374,8 @@ export function Editor({ id, leave, onLoggedOut }: {
           setMenu(at);
         }}
         onError={(text) => setNotice({ text, kind: "error" })} />
-      {tunnel && <Simulations project={project} part={part} onClose={() => setTunnel(false)} onError={fail} />}
+      {panel === "tunnel" && <Simulations project={project} part={part} onClose={close} onError={fail} />}
+      {panel === "measure" && <Measure project={project} view={view} onClose={close} />}
 
       <div className="notices">
         {!connected && <p className="notice warning" role="status">Connection lost. Reconnecting…</p>}
