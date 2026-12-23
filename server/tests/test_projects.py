@@ -9,6 +9,7 @@ import struct
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -203,6 +204,92 @@ def test_server_stop_with_unsaved_changes_reports_the_loss(start):
     start.stop(api)
     after = start().get(state["id"])
     assert after["lostChanges"] and after["parts"] == [] and after["revision"] == 2
+
+
+def recover(api, project, action, copy, revision=None):
+    body = {"action": action, "copy": copy}
+    body["expectedRevision"] = api.get(project)["revision"] if revision is None else revision
+    return api.http.post(f"/api/v1/projects/{project}/recovery", json=body)
+
+
+def names(state):
+    return [p["name"] for p in state["parts"]]
+
+
+def test_unsaved_changes_are_copied_and_can_be_restored(start, settings):
+    api = start(autosave=0.2)
+    state = api.with_scan()
+    id, part = state["id"], state["parts"][0]["id"]
+    folder = settings.data / "autosave"
+
+    def rename(name):
+        revision = api.get(id)["revision"]
+        return api.ok(api.command(id, revision, action="rename", part=part, name=name))["revision"]
+
+    def copied(revision):
+        for _ in range(500):
+            if [p.name for p in folder.glob("*.copy.aerocad")] == [f"{id}.{revision:08d}.copy.aerocad"]:
+                return True
+            time.sleep(0.01)
+
+    assert copied(1)
+    api.ok(api.save(id, 1))
+    assert not list(folder.iterdir()), "a save contains everything"
+    first = rename("First")
+    assert copied(first) and api.get(id)["dirty"], "a copy is no save"
+    api.kill_worker(id)
+
+    after = api.get(id)
+    assert names(after) == ["dome_scan"] and after["lostChanges"]
+    assert after["recovery"]["revision"] == first
+    assert abs(after["recovery"]["copiedAt"] - time.time()) < 60
+    # Going on without a decision keeps it, also through a save and another crash.
+    second = rename("Second")
+    refused = recover(api, id, "restore", first)
+    assert error(refused) == (409, "unsaved_changes")
+    assert copied(second)
+    api.kill_worker(id)
+    assert api.get(id)["recovery"]["revision"] == second, "the newest first"
+    api.ok(api.save(id, api.get(id)["revision"]))
+    assert error(recover(api, id, "restore", 999)) == (404, "not_found")
+    assert error(recover(api, id, "restore", second, revision=1)) == (409, "stale_revision")
+    assert api.ok(recover(api, id, "discard", second))["recovery"]["revision"] == first
+
+    before = api.get(id)["revision"]
+    with api.events(id) as tab:
+        tab.receive_json()
+        restored = api.ok(recover(api, id, "restore", first))
+        event = tab.receive_json()
+    assert (event["revision"], event["dirty"], event["recovery"]) == (before + 1, True, None)
+    assert names(restored) == ["First"] and restored["revision"] == before + 1
+    assert restored["parts"][0]["geometry"] == state["parts"][0]["geometry"]
+    api.ok(api.save(id, restored["revision"]))
+    assert not list(folder.iterdir())
+    start.stop(api)
+    assert names(start().get(id)) == ["First"]
+
+
+def test_a_restored_copy_is_offered_again_until_it_is_safe(start, settings):
+    api = start(autosave=0)
+    state = api.with_scan()
+    id = state["id"]
+    start.stop(api)  # in an orderly way: copies first
+    api = start(autosave=0)
+    copy = api.get(id)["recovery"]["revision"]
+    assert api.get(id)["parts"] == [] and copy == 1
+    assert names(api.ok(recover(api, id, "restore", copy))) == ["dome_scan"]
+    api.kill_worker(id)
+    assert api.get(id)["recovery"]["revision"] == copy
+
+    # A copy that does not open is kept, and the project stays usable.
+    file = next((settings.data / "autosave").iterdir())
+    good = file.read_bytes()
+    file.write_bytes(good[:1000])
+    assert error(recover(api, id, "restore", copy)) == (422, "command_failed")
+    assert str(settings.data) not in recover(api, id, "restore", copy).text
+    assert api.get(id)["recovery"]["revision"] == copy and api.get(id)["parts"] == []
+    file.write_bytes(good)
+    assert names(api.ok(recover(api, id, "restore", copy))) == ["dome_scan"]
 
 
 def test_crash_during_save_keeps_the_previous_save(api, settings, monkeypatch):

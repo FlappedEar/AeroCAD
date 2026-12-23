@@ -10,7 +10,7 @@ State: **done** (browser test in `web/tests`), **planned** (milestone of [PLAN.m
 | Workflow | Commands | Logic only in Qt / QML today | Stage | State |
 |---|---|---|---|---|
 | Project new, open, save | `project.new/open/save/info` | file dialogs, recent list, dirty prompts, window title (`AppController`) | M1 | done (recent list by project list) |
-| Autosave and recovery | `project.save {copy}`, `project.open {recover}` | timer, lock file, recovery question (`AppController`) | M1 | planned |
+| Autosave and recovery | `project.save {copy}`, `project.open {recover}` | timer, lock file, recovery question (`AppController`) | M1 | done |
 | Import | `document.import` | worker-thread parsing, queue, progress, cancel, unit choice (`ScanController`) | M1 | done with upload progress (cancel, queue planned) |
 | Part list, rename, visibility | `document.parts/bounds`, `part.rename/set_visible` | in-place editing, row order (`PartsPanel`) | M2 | done |
 | Undo, redo | `edit.*` | merging of dialog steps, history ids (`AppController`) | M2 | done |

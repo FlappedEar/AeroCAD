@@ -26,6 +26,8 @@ export type SessionStatus = {
   saving: boolean;
   saveError: string;
   lostChanges: boolean;
+  /** A copy of unsaved changes from before a crash or restart. */
+  recovery: { revision: number; copiedAt: number } | null;
   savedRevision: number | null;
   savedAt: number | null;
 };
@@ -168,6 +170,9 @@ export const createProject = (name: string): Promise<Project> => json("POST", "/
 export const getProject = (id: string): Promise<Project> => json("GET", `/projects/${id}`);
 export const saveProject = (id: string, expectedRevision: number): Promise<Project> =>
   json("POST", `/projects/${id}/save`, { expectedRevision });
+
+export const recover = (id: string, action: "restore" | "discard", copy: number, expectedRevision: number): Promise<Project> =>
+  json("POST", `/projects/${id}/recovery`, { action, copy, expectedRevision });
 
 // crypto.randomUUID exists only on HTTPS and localhost.
 const newRequestId = () =>

@@ -19,6 +19,7 @@ The full plan with milestones M0 to M8 is [PLAN.md](https://github.com/FlappedEa
 | Staging container and release tool | in review, staging runs on the server, see [Staging deployment](deployment.md) | CAD-311 |
 | Mesh compression | in review, see [Loading time](client.md#loading-time) | CAD-318 |
 | ViewCube, isolate, part actions | in review, see [Browser client](client.md) | CAD-319 |
+| Copies and recovery of unsaved changes | in review, see [Browser client](client.md) | CAD-320 |
 | Solver prototype | runs real OpenFOAM on the home server, see [Solver](solver.md) | CAD-312 |
 
 What each workflow still needs is in the [parity matrix](parity.md).
@@ -56,4 +57,4 @@ solver      separate container with OpenFOAM, one job at a time. Shares only the
 - **Python for the gateway.** It moves bytes and keeps a catalogue; all geometry stays in C++. FastAPI
   brings request validation and a machine-readable contract. The cost is a second language next to C++.
 - **Saves are new files, verified before they count.** A fresh worker reopens each file before the
-  catalogue points to it ([how](api.md#saving)). Unsaved work is lost with its worker, and the browser says so.
+  catalogue points to it ([how](api.md#saving)). Unsaved work ends with its worker; the browser says so and offers the last [copy](api.md#recovery).

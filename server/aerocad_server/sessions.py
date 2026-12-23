@@ -2,6 +2,7 @@
 """Open projects. Each has one worker, one lock and one revision counter."""
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
@@ -15,7 +16,7 @@ from pathlib import Path
 from .actions import Import, _Action, to_command
 from .config import Settings
 from .errors import ApiError, not_found
-from .store import Store, file_digest
+from .store import Store, copy_revision, file_digest
 from .worker import PROTOCOL, Worker, WorkerFailed, WorkerLost
 
 log = logging.getLogger("aerocad.sessions")
@@ -64,6 +65,9 @@ class Session:
         self.saving = False
         self.save_error = ""
         self.lost_changes = False
+        self.recoveries: list[Path] = []  # unsaved changes of earlier sessions, oldest first
+        self.restored: Path | None = None  # the one this session went on with, until it is safe elsewhere
+        self.uncopied: float | None = None  # since when there are changes without a copy
         self.changed_at: dict[int, tuple[str, int]] = {}  # part -> geometry and its first revision
         self.last_used = time.monotonic()
         self.listeners: set[asyncio.Queue] = set()
@@ -82,6 +86,13 @@ class Session:
             for p in state["parts"]
         }
 
+    @property
+    def recovery(self) -> dict | None:
+        if not self.recoveries:
+            return None
+        newest = self.recoveries[-1]
+        return {"revision": copy_revision(newest), "copiedAt": newest.stat().st_mtime}
+
     def notify(self) -> None:
         event = {"type": "project", **self.status()}
         for queue in self.listeners:
@@ -94,6 +105,7 @@ class Session:
             "saving": self.saving,
             "saveError": self.save_error,
             "lostChanges": self.lost_changes,
+            "recovery": self.recovery,
             **self.saved,
         }
 
@@ -117,6 +129,13 @@ class Sessions:
         return await Worker.start(s.worker, self.scratch / name, s.worker_memory, s.command_timeout, runs)
 
     async def close(self) -> None:
+        async def copy(s: Session) -> None:
+            async with s.lock:
+                await self._copy(s)
+
+        copies = asyncio.gather(*(copy(s) for s in self.open.values()))
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(copies, 15)  # the container is killed soon after
         await asyncio.gather(*(s.worker.stop() for s in self.open.values() if s.worker))
         self.open.clear()
 
@@ -126,6 +145,71 @@ class Sessions:
             for s in list(self.open.values()):
                 if self._evictable(s) and time.monotonic() - s.last_used > IDLE_SECONDS:
                     await self._evict(s)
+
+    async def autosave(self) -> None:
+        """Copies unsaved changes, so that a crash costs a minute of work."""
+        if not self.settings.autosave:
+            return
+        while True:
+            await asyncio.sleep(min(5, self.settings.autosave))
+            for s in list(self.open.values()):
+                due = s.uncopied and time.monotonic() - s.uncopied >= self.settings.autosave
+                if due and not s.lock.locked():
+                    async with s.lock:
+                        await self._copy(s)
+
+    async def _copy(self, s: Session) -> None:
+        """Never fails: the copy before stays until there is a newer one. Holds s.lock."""
+        if not (s.uncopied and s.dirty and s.worker and s.worker.alive):
+            return
+        path = self.store.copy_path(s.project, s.revision)
+        try:
+            self.store.require_space(0, self.settings.min_free)
+            await s.worker.execute("project.save", {"path": str(path), "copy": True})
+        except (WorkerLost, WorkerFailed, ApiError, OSError) as e:
+            log.error("Unsaved changes of project %s cannot be copied: %s", s.project, e)
+            s.uncopied = time.monotonic()  # tried again after another interval
+            return
+        self.store.drop_copies(s.project, path)
+        self._forget_restored(s)
+        s.uncopied = None
+
+    def _forget_restored(self, s: Session) -> None:
+        if s.restored:
+            self.store.discard(s.restored)
+        s.restored = None
+
+    async def recover(self, project: str, action: str, copy: int, expected: int) -> dict:
+        async with self.locked(project) as s:
+            worker = await self.ready(s)
+            path = next((p for p in s.recoveries if copy_revision(p) == copy), None)
+            if path is None:
+                raise not_found("Copy")
+            if action == "discard":
+                self.store.discard(path)
+            else:
+                self.require_current(s, expected)
+                if s.dirty:
+                    raise ApiError(
+                        409, "unsaved_changes", "Save or undo your changes first: the copy would replace them"
+                    )
+                try:
+                    await worker.execute("project.open", {"path": str(path), "recover": True})
+                    state = await worker.request("state")
+                except WorkerFailed as e:
+                    message = self.public(f"The copy cannot be opened and was kept: {e}")
+                    raise ApiError(422, "command_failed", message) from e
+                except WorkerLost as e:
+                    raise self.lost(s, e) from e
+                s.revision += 1
+                self.store.set_revision(project, s.revision)
+                s.lost_changes = False
+                s.take_state(state)
+                s.restored = path
+                s.uncopied = time.monotonic()
+            s.recoveries.remove(path)
+            s.notify()
+            return self.view(s)
 
     def _evictable(self, s: Session) -> bool:
         """Never a session with unsaved changes, in use, or shown in a browser."""
@@ -208,6 +292,8 @@ class Sessions:
             raise ApiError(500, "open_failed", self.public(f"The project cannot be opened: {e}")) from e
         s.saved = {"savedRevision": row["saved"], "savedAt": saved["saved_at"] if saved else None}
         s.lost_changes = lost
+        s.recoveries = self.store.recoveries(s.project, row["saved"], lost)
+        s.restored = s.uncopied = None
         s.revision = s.clean = revision
         s.worker = worker
         s.save_error = ""
@@ -279,6 +365,7 @@ class Sessions:
             # source change). That is a new revision too, or other tabs would miss it.
             s.revision += 1
             s.lost_changes = False
+            s.uncopied = s.uncopied or time.monotonic()
             s.take_state(state)
             warnings = [self.public(w) for w in data.get("warnings", [])]
             result = {"warnings": warnings} if isinstance(action, Import) else {}
@@ -327,6 +414,9 @@ class Sessions:
                 )
                 s.clean = s.revision
                 s.saved = {"savedRevision": s.revision, "savedAt": saved_at}
+                self.store.drop_copies(project)
+                self._forget_restored(s)
+                s.uncopied = None
             except (WorkerLost, WorkerFailed, ApiError, OSError, sqlite3.Error) as e:
                 self.store.discard(path)
                 s.save_error = self.public(str(e))
