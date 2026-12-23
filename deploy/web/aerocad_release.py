@@ -93,7 +93,7 @@ class Staging:
         self.data, self.config = root / "data", root / "config"
         self.container = f"gmk-{PROJECT}"
         self.state_file = root / "state.json"
-        self.address = self.state.get("address", "127.0.0.1")
+        self.recall()
 
     # --- state ---------------------------------------------------------------------------
 
@@ -102,6 +102,11 @@ class Staging:
         if not self.state_file.is_file():
             return {"current": None, "previous": None, "history": []}
         return json.loads(self.state_file.read_text())
+
+    def recall(self):
+        """The choices of the last successful installation."""
+        self.address = self.state.get("address", "127.0.0.1")
+        self.login = self.state.get("login", True)
 
     def record(self, action: str, commit: str, **changes):
         state = self.state | changes
@@ -200,6 +205,7 @@ class Staging:
             "AEROCAD_IMAGE": release.image,
             "AEROCAD_CONTAINER": self.container,
             "AEROCAD_ADDRESS": self.address,
+            "AEROCAD_LOGIN": "1" if self.login else "0",
             "AEROCAD_PORT": str(self.port),
             "AEROCAD_ROOT": str(self.root),
         }
@@ -291,22 +297,21 @@ class Staging:
             if old:
                 self.need_readable_by(release)
                 self.need_opened_by(release, self.snapshot())
-            say(f"Starting on {self.address}")
+            say(f"Starting on {self.address}, {'with' if self.login else 'without'} a login")
             try:
                 self.start(release)
             except (Problem, subprocess.TimeoutExpired) as e:
                 self.show_log()
                 if old and old != release.commit:
                     say("The new version did not start. Going back")
-                    self.address = self.state.get("address", "127.0.0.1")
+                    self.recall()
                     self.start(self.release(old))
                     raise Problem(f"{e}. The previous version {old[:7]} runs again") from e
                 self.compose(release, "down")
                 raise Problem(f"{e}. Nothing is running, the data is kept in {self.data}") from e
             previous = self.state["previous"] if old == release.commit else old
-            self.record(
-                "deploy", release.commit, current=release.commit, previous=previous, address=self.address
-            )
+            choices = {"address": self.address, "login": self.login}
+            self.record("deploy", release.commit, current=release.commit, previous=previous, **choices)
             self.drop_old_releases()
         self.report_neighbours(before, neighbours)
         say(f"Running: commit {release.commit}, open {self.url()}")
@@ -375,6 +380,7 @@ class Staging:
             "image": info and info["Image"],
             "imageCommit": image and image["Config"]["Labels"].get("org.opencontainers.image.revision"),
             "address": self.url(),
+            "login": self.login,
             "answers": self.answers(),
             "snapshots": sorted(p.name for p in (self.root / "snapshots").glob("2*")),
             "lastActions": state["history"][-5:],
@@ -404,7 +410,13 @@ class Staging:
 
     def ensure_password(self, release: Release, change=False):
         file = self.config / "password"
-        if file.exists() and not change:
+        if not self.login and not change:
+            # The container mounts this file in any case. No password matches the placeholder.
+            if not file.exists():
+                write(file, "none\n", 0o640)
+                os.chown(file, 0, UID)
+            return
+        if file.exists() and file.read_text().startswith("scrypt$") and not change:
             return
         say("Choose the password for the AeroCAD page (at least 12 characters)")
         password = getpass.getpass("Password: ")
@@ -417,6 +429,7 @@ class Staging:
         os.chown(file, 0, UID)
 
     def set_password(self):
+        need(self.login, "This installation has no login. Turn it on with deploy-staging --login password")
         with self.lock():
             release = self.release(self.state["current"])
             self.ensure_password(release, change=True)
@@ -605,6 +618,7 @@ def main() -> int:
             "--watch", action="append", default=[], help="address of a service that must not change"
         )
         sub.add_argument("--address", help="address of this machine to listen on; remembered")
+        sub.add_argument("--login", choices=["password", "none"], help="whether the page asks; remembered")
     sub = commands.add_parser("backup")
     sub.add_argument("--repository", help="restic repository, needed the first time")
     sub.add_argument("--rclone-config", type=Path)
@@ -617,6 +631,8 @@ def main() -> int:
         staging = Staging(args.root, args.port)
         if getattr(args, "address", None):
             staging.listen_on(args.address)
+        if getattr(args, "login", None):
+            staging.login = args.login == "password"
         if args.command == "preflight":
             staging.preflight(Release(args.bundle.resolve()))
             say("Preflight passed. Nothing was changed")

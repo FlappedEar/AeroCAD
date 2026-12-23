@@ -57,7 +57,8 @@ another shape gets `409`.
 
 ## Access
 
-- One operator. The password hash (scrypt) is in a file outside the data folder; the cookie is
+- One operator. The login can be turned off for a private network (`AEROCAD_LOGIN=0`); the checks below stay.
+  The password hash (scrypt) is in a file outside the data folder; the cookie is
   `HttpOnly`, `SameSite=Strict` and, on HTTPS, `Secure`. Ten wrong passwords in a minute pause the login.
 - `Host` must be one of the configured addresses and every change must come from the same origin. This
   stops requests by other web pages and DNS rebinding.

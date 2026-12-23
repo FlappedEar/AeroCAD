@@ -116,7 +116,7 @@ async def finish(operation):
 
 def create_app(settings: Settings) -> FastAPI:
     store = Store(settings.data, settings.require_marker)
-    auth = Auth(settings.password_file, store)
+    auth = Auth(settings.password_file, store, settings.login)
     sessions = Sessions(settings, store)
 
     @asynccontextmanager
@@ -207,7 +207,7 @@ def create_app(settings: Settings) -> FastAPI:
 
     @app.get("/api/v1/projects")
     async def list_projects():
-        return {"projects": store.projects()}
+        return {"projects": store.projects(), "login": auth.required}
 
     @app.post("/api/v1/projects", status_code=201)
     async def create_project(body: NewProject):

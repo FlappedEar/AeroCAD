@@ -18,6 +18,7 @@ services:
       AEROCAD_BIND: 0.0.0.0
       AEROCAD_ORIGINS: http://localhost:${AEROCAD_PORT},http://127.0.0.1:${AEROCAD_PORT},http://${AEROCAD_ADDRESS}:${AEROCAD_PORT}
       AEROCAD_PASSWORD_FILE: /config/password
+      AEROCAD_LOGIN: "${AEROCAD_LOGIN:?}"
       AEROCAD_MAX_WORKERS: "3"
       AEROCAD_WORKER_MEMORY: "6442450944"
     volumes:

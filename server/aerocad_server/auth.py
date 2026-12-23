@@ -36,10 +36,11 @@ def check_password(password: str, stored: str) -> bool:
 
 
 class Auth:
-    def __init__(self, password_file: Path | None, store: Store):
-        if password_file is None or not password_file.is_file():
+    def __init__(self, password_file: Path | None, store: Store, required: bool = True):
+        self.required = required
+        if required and (password_file is None or not password_file.is_file()):
             raise RuntimeError("AEROCAD_PASSWORD_FILE must name the operator's password hash")
-        self._stored = password_file.read_text()
+        self._stored = password_file.read_text() if required else ""
         self._store = store
         self._failures: list[float] = []
 
@@ -62,6 +63,8 @@ class Auth:
         return token
 
     def valid(self, token: str | None) -> bool:
+        if not self.required:
+            return True
         if not token:
             return False
         row = self._store.db.execute(

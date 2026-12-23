@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import subprocess
 import sys
+from dataclasses import replace
 
 import pytest
-from conftest import PASSWORD
+from conftest import ORIGIN, PASSWORD
+from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from aerocad_server.app import create_app
 from aerocad_server.auth import check_password, hash_password
 from aerocad_server.store import FORMAT, MARKER
 
@@ -109,3 +112,18 @@ def test_a_new_password_logs_every_browser_out(start, settings):
     http = start(login=False).http
     http.cookies.set("aerocad_session", cookie)
     assert http.get("/api/v1/projects").status_code == 401
+
+
+def test_without_a_login_other_sites_are_still_refused(settings):
+    settings.password_file.unlink()
+    with pytest.raises(RuntimeError):
+        create_app(settings)
+    with TestClient(create_app(replace(settings, login=False)), base_url=ORIGIN) as http:
+        assert http.get("/api/v1/projects").json() == {"projects": [], "login": False}
+        new = {"json": {"name": "Car"}}
+        assert http.post("/api/v1/projects", **new).status_code == 403
+        assert (
+            http.post("/api/v1/projects", headers={"Origin": "http://evil.example"}, **new).status_code == 403
+        )
+        assert http.get("/api/v1/projects", headers={"Host": "evil.example"}).status_code == 421
+        assert http.post("/api/v1/projects", headers={"Origin": ORIGIN}, **new).status_code == 201

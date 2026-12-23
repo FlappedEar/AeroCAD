@@ -23,6 +23,8 @@ class Settings:
     # stops DNS rebinding and requests made by other sites.
     origins: tuple[str, ...] = ("http://localhost:8796", "http://127.0.0.1:8796")
     password_file: Path | None = None
+    # Off means that everybody who reaches the address works on all projects.
+    login: bool = True
     max_upload: int = 2 * GIB
     max_expanded: int = 8 * GIB
     min_free: int = 2 * GIB
@@ -51,6 +53,7 @@ class Settings:
             build=json.loads(build_file.read_text()) if build_file.is_file() else {},
             origins=_origins(env("AEROCAD_ORIGINS", "http://localhost:8796,http://127.0.0.1:8796")),
             password_file=Path(password) if password else None,
+            login=env("AEROCAD_LOGIN", "1") != "0",
             max_upload=int(env("AEROCAD_MAX_UPLOAD", 2 * GIB)),
             min_free=int(env("AEROCAD_MIN_FREE", 2 * GIB)),
             max_workers=int(env("AEROCAD_MAX_WORKERS", 4)),

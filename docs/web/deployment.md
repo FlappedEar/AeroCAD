@@ -6,8 +6,11 @@ folder and backup repository. There is no production deployment yet, and nothing
 Open `http://<address of the server>:8796` in the private network and log in. The address is given once with
 `--address` and remembered; it has to be a private one of that machine. Without it the page listens on loopback only.
 
-There is no HTTPS yet: the password and the models cross the private network unencrypted. Do not forward this port
-to the internet.
+The page asks for a password unless it was installed with `--login none`, which is remembered too. Then **everybody in
+that network** can open and change every project; requests started by other web sites are still refused.
+`--login password` turns the login on again.
+
+There is no HTTPS yet, so everything crosses the private network unencrypted. Do not forward this port to the internet.
 
 ## Install or update
 
@@ -27,7 +30,7 @@ deploy/web/ship <server> --address <address of the server> --watch http://<anoth
    folder, checksums of the bundle. Nothing is changed when it fails.
 2. Load the image and compare its layers with the manifest.
 3. Self-test in a throw-away container without network: import, rename, save, reopen, compare.
-4. First time only: ask for the password of the page. It is stored as a hash.
+4. The first time with a login: ask for the password of the page. It is stored as a hash.
 5. Snapshot of the data; the new version has to open every saved project of that copy. Then start and wait
    until the container is healthy. The commit and the image of the running container are compared with the
    bundle.
@@ -86,7 +89,8 @@ logs of 3 × 10 MB. Every worker is limited to 6 GB and is the first to end when
 |---|---|---|
 | `AEROCAD_ORIGINS` | localhost and 127.0.0.1 on 8796 | Addresses the browser may use, separated by commas |
 | `AEROCAD_DATA`, `AEROCAD_WORKER`, `AEROCAD_WEB` | `/data`, `/app/bin/aerocad-worker`, `/app/web` | Paths |
-| `AEROCAD_PASSWORD_FILE` | none, required | Password hash |
+| `AEROCAD_LOGIN` | 1 | 0 works without a password |
+| `AEROCAD_PASSWORD_FILE` | none, required with a login | Password hash |
 | `AEROCAD_BIND`, `AEROCAD_PORT` | `127.0.0.1`, `8796` | Listening address |
 | `AEROCAD_MAX_UPLOAD`, `AEROCAD_MIN_FREE` | 2 GiB, 2 GiB | Upload limit, free space that is never used |
 | `AEROCAD_MAX_WORKERS`, `AEROCAD_WORKER_MEMORY` | 4, 6 GiB | Open projects, memory of each |
