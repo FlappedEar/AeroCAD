@@ -30,8 +30,9 @@ deploy/web/ship <server> --watch http://<another service on the server>/
 2. Load the image and compare its layers with the manifest.
 3. Self-test in a throw-away container without network: import, rename, save, reopen, compare.
 4. First time only: ask for the password of the page. It is stored as a hash.
-5. Snapshot of the data; the new version has to open every saved project of that copy. Then start and wait until the container is healthy. The commit and the image of the
-   running container are compared with the bundle.
+5. Snapshot of the data; the new version has to open every saved project of that copy. Then start and wait
+   until the container is healthy. The commit and the image of the running container are compared with the
+   bundle.
 6. When the new version does not start, the previous one is started again.
 7. Report whether watched addresses and other permanent containers are as before.
 
@@ -101,6 +102,7 @@ logs of 3 × 10 MB. Every worker is limited to 6 GB and is the first to end when
 - install, repeat, update, rollback and return, with another container that was not touched;
 - refusals: port or container name taken, incomplete bundle, missing marker, older data format, two runs at once;
 - a version that does not become healthy: the previous one runs again;
+- copying and installing over SSH with `ship`, and a backup through rclone;
 - backup to a local restic repository, restore into a new folder, a damaged saved file and a damaged repository
   are both found;
 - all browser tests against the installed container, including a restart, a killed container and a killed worker.

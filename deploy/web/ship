@@ -11,5 +11,6 @@ shift
 commit=$(git rev-parse HEAD)
 bundle=build/bundle/$commit
 [ -f "$bundle/manifest.json" ] || { echo "No bundle for $commit. Run deploy/web/bundle first" >&2; exit 1; }
+ssh "$host" mkdir -p "aerocad-bundles/$commit"
 rsync -a --partial --progress "$bundle/" "$host:aerocad-bundles/$commit/"
 ssh -t "$host" sudo python3 "aerocad-bundles/$commit/aerocad_release.py" deploy-staging "aerocad-bundles/$commit" "$@"
