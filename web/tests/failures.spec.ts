@@ -59,6 +59,95 @@ test("a rename typed while another tab renames the part waits for a decision", a
   await expect(app.getByRole("alert")).toBeHidden();
 });
 
+test("saving while a name is typed saves that name", async ({ app }) => {
+  await createWithScan(app, "Save while typing");
+  const other = await app.context().newPage();
+  await other.goto(app.url());
+  const typed = app.getByLabel("Part name");
+  await part(app).click();
+  await app.keyboard.press("F2");
+  await typed.pressSequentially("Typed");
+  await save(app);
+  await expect(part(app)).toHaveText("Typed");
+  await expect(part(other)).toHaveText("Typed");
+  await app.reload();
+  await expect(part(app)).toHaveText("Typed");
+  await expect(saveState(app)).toHaveText(/^Saved /);
+
+  // Escape drops the draft, and the save after it does not bring it back.
+  await part(app).dblclick();
+  await typed.pressSequentially("Dropped");
+  await app.keyboard.press("Escape");
+  await app.keyboard.press("ControlOrMeta+s");
+  await expect(saveState(app)).toHaveText(/^Saved /);
+  await app.reload();
+  await expect(part(app)).toHaveText("Typed");
+
+  // Leaving with a draft asks first, although the project itself is saved.
+  await part(app).dblclick();
+  await typed.pressSequentially("Draft");
+  const question = app.waitForEvent("dialog");
+  await app.evaluate(() => void setTimeout(() => location.reload()));
+  const asked = await question;
+  expect(asked.type()).toBe("beforeunload");
+  await asked.dismiss();
+  await app.keyboard.press("Enter");
+  await expect(part(app)).toHaveText("Draft");
+});
+
+test("a save waits for a decision when another tab gave the part a name meanwhile", async ({ app }) => {
+  await createWithScan(app, "Undecided");
+  await save(app);
+  const other = await app.context().newPage();
+  await other.goto(app.url());
+  const alert = app.getByRole("alert");
+  const type = async (name: string) => {
+    await part(app).dblclick();
+    await app.getByLabel("Part name").pressSequentially(name);
+  };
+
+  await type("Mine");
+  await rename(other, "Theirs");
+  await expect(app.getByRole("button", { name: "Hide Theirs" })).toBeVisible();
+  await app.keyboard.press("ControlOrMeta+s");
+  await expect(alert).toContainText("Not saved yet");
+  await expect(alert).toContainText("now called “Theirs”");
+  await expect(saveState(app)).toHaveText("Unsaved changes");
+  // Something else in between does not lose the question.
+  await app.getByRole("button", { name: "Hide Theirs" }).click();
+  await expect(app.getByRole("button", { name: "Show Theirs" })).toBeVisible();
+  await app.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(alert).toContainText("Not saved yet");
+  await app.getByRole("button", { name: "Rename to “Mine”" }).click();
+  await expect(part(other)).toHaveText("Mine");
+  await save(app);
+  await expect(saveState(other)).toHaveText(/^Saved /);
+
+  await type("Mine again");
+  await rename(other, "Theirs again");
+  await expect(app.getByRole("button", { name: "Show Theirs again" })).toBeVisible();
+  await app.keyboard.press("ControlOrMeta+s");
+  await expect(alert).toContainText("Not saved yet");
+  await app.getByRole("button", { name: "Dismiss" }).click();
+  await save(app);
+  await app.reload();
+  await expect(part(app)).toHaveText("Theirs again");
+});
+
+test("a name the server did not take is offered again before saving", async ({ app }) => {
+  await createWithScan(app, "Refused name");
+  await save(app);
+  const json = { error: { code: "command_failed", message: "No such luck" } };
+  await app.route("**/commands", (route) => route.fulfill({ status: 422, json }), { times: 1 });
+  await part(app).dblclick();
+  await app.getByLabel("Part name").pressSequentially("Kept");
+  await app.keyboard.press("ControlOrMeta+s");
+  await expect(app.getByRole("alert")).toContainText("Not saved yet");
+  await app.getByRole("button", { name: "Rename to “Kept”" }).click();
+  await expect(part(app)).toHaveText("Kept");
+  await save(app);
+});
+
 test("a save in one tab shows as saved in the other", async ({ app }) => {
   await createWithScan(app, "Saved elsewhere");
   const other = await app.context().newPage();
