@@ -44,5 +44,8 @@ Start with the [overview of the path](manual/golden-path.md), or go straight to
 - **The program is hardware-agnostic**: it works on any scan, not only on one scanner's output.
   Real scans are never flat and never perfect; the tools are built for that.
 
+AeroCAD is moving to the browser. Until that version covers the golden path, this manual teaches the
+desktop program; the state of the browser version is under [AeroCAD Web](web/index.md).
+
 This site describes the program as it is on the `main` branch. The pages under *Reference* and
 *Developers* are the technical documentation the program is built from.

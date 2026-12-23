@@ -58,6 +58,16 @@ ctest --preset dev
 ./build/dev/bin/AeroCAD
 ```
 
+## Without Qt (engine, `aerocad-cmd`, `aerocad-worker`)
+
+```sh
+cmake -S . -B build/headless -G Ninja -DCMAKE_BUILD_TYPE=Release -DAEROCAD_BUILD_APP=OFF
+cmake --build build/headless
+ctest --test-dir build/headless --output-on-failure -LE "gui|openfoam" --parallel 4
+```
+
+This is the build the web server uses. It needs neither Qt nor a display.
+
 ## Tests
 
 - `ctest -LE gui` runs the unit tests only.

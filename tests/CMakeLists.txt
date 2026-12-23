@@ -58,6 +58,12 @@ if(AEROCAD_BUILD_APP)
     set_tests_properties(mcp_stdio_smoke_test PROPERTIES TIMEOUT 60)
 endif()
 
+if(TARGET aerocad_worker)
+    aerocad_add_test(test_worker
+        SOURCES worker/test_worker.cpp
+        LIBS AeroCAD::worker)
+endif()
+
 aerocad_add_test(test_cad
     SOURCES cad/test_design.cpp cad/test_sketch_solver.cpp
     LIBS AeroCAD::cad)
