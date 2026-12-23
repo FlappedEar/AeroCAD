@@ -365,33 +365,60 @@ class Staging:
             return json.loads((self.root / "jobs" / "solver.json").read_text())["run"]
         return ""
 
+    @contextlib.contextmanager
+    def no_new_run(self):
+        """Keeps the solver from taking a run. Yields the run that is going on, or nothing. The same lock is
+        held by solver.sh from before it takes a run until its result is written."""
+        path = self.root / "jobs" / "claim.lock"
+        with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o644)) as f:
+            os.chown(path, UID, UID)
+            for _ in range(50):
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if self.solver_run():
+                        break
+                    time.sleep(0.1)  # it is just looking, or about to name the run
+            else:
+                yield "that was just taken"
+                return
+            yield self.solver_run()
+
     def update_solver(self, release: Release):
         """A run keeps the solver it started with: nothing here interrupts one."""
         info = self.inspect("-solver")
-        busy = info and info["State"]["Status"] == "running" and self.solver_run()
+        up = info and info["State"]["Status"] == "running"
         if not self.solver:
             if info:
-                need(not busy, f"The simulation {busy} is running. Turn the solver off when it has ended")
-                self.compose(release, "--profile", "solver", "rm", "--stop", "--force", "solver")
+                with self.no_new_run() as busy:
+                    need(
+                        not (up and busy),
+                        f"The simulation {busy} is running. Turn the solver off when it has ended",
+                    )
+                    self.compose(release, "--profile", "solver", "rm", "--stop", "--force", "solver")
                 say("Solver removed. The simulations are kept")
             return
         folder = self.solver_folder(release)
         folder.mkdir(parents=True, exist_ok=True)
         write(folder / "solver.sh", (release.folder / "solver.sh").read_text(), 0o755)
         wanted = self.compose(release, "--profile", "solver", "config", "--hash", "solver").split()[-1]
-        if info and info["Config"]["Labels"].get("com.docker.compose.config-hash") == wanted:
-            if info["State"]["Status"] == "running":
-                say("Solver unchanged")
-                return
-        elif busy:
-            say(f"The simulation {busy} is running and keeps its solver. Run this again when it has ended")
+        if up and info["Config"]["Labels"].get("com.docker.compose.config-hash") == wanted:
+            say("Solver unchanged")
             return
-        say("Starting the solver. The first time, OpenFOAM is downloaded (about 0.5 GB)")
         try:
+            say("Getting OpenFOAM. The first time, about 0.5 GB are downloaded")
             self.compose(release, "--profile", "solver", "pull", "--quiet", "solver", timeout=3600)
-            self.compose(
-                release, "--profile", "solver", "up", "-d", "--no-deps", "--wait", "solver", timeout=300
-            )
+            # Only now, because a run can start while the image is downloaded.
+            with self.no_new_run() as busy:
+                if up and busy:
+                    say(
+                        f"The simulation {busy} is running and keeps its solver. Run this again when it has ended"
+                    )
+                    return
+                self.compose(
+                    release, "--profile", "solver", "up", "-d", "--no-deps", "--wait", "solver", timeout=300
+                )
         except (Problem, subprocess.TimeoutExpired) as e:
             self.show_log("-solver")
             raise Problem(f"AeroCAD runs, but its solver did not start: {e}") from e

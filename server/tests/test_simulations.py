@@ -2,7 +2,9 @@
 """Simulations: the server's side everywhere, and together with the real solver script on Linux.
 OpenFOAM is a stand-in here (openfoam.sh); docs/web/solver.md tells what was run with the real one."""
 
+import asyncio
 import contextlib
+import fcntl
 import json
 import os
 import shutil
@@ -11,12 +13,14 @@ import subprocess
 import sys
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 from conftest import REPO
 
-from aerocad_server.simulations import MAX_QUEUED
+from aerocad_server.errors import ApiError
+from aerocad_server.simulations import MAX_QUEUED, Simulations
 
 SCRIPT = REPO / "deploy/web/solver.sh"
 linux = pytest.mark.skipif(sys.platform != "linux", reason="the solver runs on Linux")
@@ -160,6 +164,45 @@ def test_a_waiting_run_can_be_cancelled_without_the_solver(server, jobs):
     assert (answer["solver"]["available"], answer["runs"][0]["state"]) == (False, "queued")
     cancelled = api.ok(api.http.post(f"/api/v1/projects/{state['id']}/simulations/{run}/cancel"))
     assert cancelled["state"] == "cancelled"
+
+
+def test_projects_share_the_places_in_the_queue(server, jobs, monkeypatch):
+    api = server()
+    one, two = api.with_scan("One"), api.with_scan("Two")
+    solver_answers(jobs)
+    for _ in range(MAX_QUEUED - 1):
+        api.ok(simulate(api, one))
+    ask, preparing = Simulations._ask, []
+
+    async def together(self, s, op, **fields):
+        if op == "prepareRun":
+            preparing.append(s.project)
+            for _ in range(100):  # until both are here, or the other one was refused
+                if len(preparing) == 2:
+                    break
+                await asyncio.sleep(0.01)
+        return await ask(self, s, op, **fields)
+
+    monkeypatch.setattr(Simulations, "_ask", together)
+    with ThreadPoolExecutor() as pool:
+        answers = list(pool.map(lambda state: simulate(api, state), (one, two)))
+    assert sorted(a.status_code for a in answers) == [202, 503]
+    assert code(next(a for a in answers if a.status_code == 503)) == (503, "queue_full")
+    assert len(list((jobs / "queue").iterdir())) == MAX_QUEUED
+
+    # A preparation that fails gives its place back.
+    next((jobs / "queue").iterdir()).unlink()
+
+    async def fail(self, s, op, **fields):
+        if op == "prepareRun":
+            raise ApiError(422, "command_failed", "No")
+        return await ask(self, s, op, **fields)
+
+    monkeypatch.setattr(Simulations, "_ask", fail)
+    assert [code(simulate(api, two)) for _ in range(2)] == [(422, "command_failed")] * 2
+    monkeypatch.setattr(Simulations, "_ask", ask)
+    api.ok(simulate(api, two))
+    assert code(simulate(api, one)) == (503, "queue_full")
 
 
 class Solver:
@@ -337,3 +380,60 @@ def test_the_solver_keeps_its_limits(server, jobs, solver):
         assert reason in view["message"]
         solver.process.send_signal(signal.SIGTERM)
         solver.process.wait(20)
+
+
+@linux
+def test_a_run_starts_only_after_that_is_on_the_disk(server, start, jobs, solver):
+    api = server()
+    state = api.with_scan()
+    api.ok(api.save(state["id"], state["revision"]))
+    (solver.openfoam / "endless").touch()
+    first, second = (api.ok(simulate(api, state, label=x))["id"] for x in "AB")
+    solving(jobs, state, first)
+    folder = jobs / state["id"] / second
+    blocker = folder / "solver.json.new"
+    blocker.mkdir()  # nothing can be written there, not even by root
+    api.ok(api.http.post(f"/api/v1/projects/{state['id']}/simulations/{first}/cancel"))
+    (solver.openfoam / "endless").unlink()
+
+    def refused():
+        return solver.output.read_text().count("cannot write solver.json")
+
+    def untouched():
+        time.sleep(1.5)
+        entries = [p.name.split(".")[2] for p in (jobs / "queue").iterdir()]
+        return entries == [second] and not (folder / "applications").exists()
+
+    wait(lambda: refused() == 1)
+    assert untouched() and solver.process.poll() is None
+    solver.kill()
+    start.stop(api)
+    api = server()
+    assert untouched()
+    solver.start()
+    wait(lambda: refused() == 2)
+    assert untouched() and state_of(api, state, second)["state"] == "queued"
+    solver.stop()
+    assert untouched()
+    solver.start()
+    blocker.rmdir()
+    wait(lambda: state_of(api, state, second)["state"] == "finished")
+    assert (folder / "applications").read_text().split().count("simpleFoam") == 1
+    assert not list((jobs / "queue").iterdir())
+
+
+@linux
+def test_no_run_is_taken_while_the_solver_is_replaced(server, jobs, solver):
+    api = server()
+    state = api.with_scan()
+    wait((jobs / "claim.lock").exists)
+    with (jobs / "claim.lock").open() as replacing:
+        fcntl.flock(replacing, fcntl.LOCK_EX)
+        run = api.ok(simulate(api, state))["id"]
+        time.sleep(2.5)
+        assert state_of(api, state, run)["state"] == "queued"
+        assert api.ok(api.http.get(f"/api/v1/projects/{state['id']}/simulations"))["solver"]["available"]
+    wait(lambda: solver.output.read_text().count("started") == 1)
+    with (jobs / "claim.lock").open() as f, pytest.raises(BlockingIOError):
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    wait(lambda: state_of(api, state, run)["state"] == "finished")

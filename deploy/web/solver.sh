@@ -8,6 +8,8 @@
 #   <project>/<run>/aerocad.cancelled  written by the app: the user wants to stop
 #   <project>/<run>/solver.json        written here: what happened to the run
 #   solver.json                        written here every few seconds: the service is alive
+#   claim.lock                         locked here while a run is taken and solved, and by the release
+#                                      tool while it replaces this service: never both
 set -uo pipefail
 jobs=${AEROCAD_JOBS:-/jobs}
 bashrc=${AEROCAD_OPENFOAM_BASHRC:-/usr/lib/openfoam/openfoam2506/etc/bashrc}
@@ -18,6 +20,18 @@ alive_every=5
 
 put() { # <file> <text>, all or nothing
   printf '%s\n' "$2" > "$1.new" && mv -f "$1.new" "$1"
+}
+# What became of a run has to last before anything else happens, also through a power cut. Tried
+# until it is on the disk; fails only when the service is to stop.
+record() { # <folder> <text>
+  local file=$1/solver.json said=''
+  until { printf '%s\n' "$2" > "$file.new" && sync "$file.new" && mv -fT "$file.new" "$file" && sync "$1"; } 2> /dev/null; do
+    [ -n "$said" ] || say "$(basename "$1"): cannot write solver.json, trying again"
+    said=1
+    [ -n "$stopping" ] && return 1
+    alive 2> /dev/null
+    nap 1
+  done
 }
 say() { echo "$(date -u +%FT%TZ) $*"; }
 free() { df --output=avail -B1 "$jobs" | tail -1; }
@@ -38,7 +52,7 @@ alive() {
   put "$jobs/solver.json" "{\"openfoam\":\"$version\",\"run\":\"$current\"}" && last_alive=$((SECONDS + 1))
 }
 # In the background, so that a signal is handled at once; without the lock, or it would outlive this script.
-nap() { sleep "$1" 9>&- & wait $!; }
+nap() { sleep "$1" 8<&- 9>&- & wait $!; }
 trap 'stopping=1' TERM INT
 
 # The final word on a run. Only `finished` means that there are results.
@@ -46,8 +60,8 @@ report() { # <folder> <state> <reason>
   local ended disk
   ended=$(date +%s)
   disk=$(du -sb "$1" 2> /dev/null | cut -f1)
-  put "$1/solver.json" "{\"state\":\"$2\",\"reason\":\"$3\",\"openfoam\":\"$version\",\"processes\":${processes:-0},\
-\"started\":${started:-null},\"ended\":$ended,\"peakMemoryBytes\":${peak:-0},\"diskBytes\":${disk:-0}}"
+  record "$1" "{\"state\":\"$2\",\"reason\":\"$3\",\"openfoam\":\"$version\",\"processes\":${processes:-0},\
+\"started\":${started:-null},\"ended\":$ended,\"peakMemoryBytes\":${peak:-0},\"diskBytes\":${disk:-0}}" || return
   say "$(basename "$1"): $2${3:+, $3}"
 }
 
@@ -71,12 +85,13 @@ solve() { # <folder>
     report "$folder" failed "The run wants $processes processes, $max_processes are allowed"; return
   fi
   if [ "$(free)" -lt "$min_free" ]; then report "$folder" failed "Not enough free space on the server"; return; fi
-  put "$folder/solver.json" "{\"state\":\"running\",\"openfoam\":\"$version\",\"processes\":$processes,\"started\":$started}"
-  rm -f "$entry" # from here on the run is never started again
+  # From here on the run is never started again. Without this on the disk it must not start at all.
+  record "$folder" "{\"state\":\"running\",\"openfoam\":\"$version\",\"processes\":$processes,\"started\":$started}" || return
+  rm -f "$entry"
   say "$(basename "$folder"): started with $processes processes"
   # The same command as the desktop's local engine. The kernel ends it before this script when memory runs out.
   setsid /bin/bash -c "echo 500 > /proc/self/oom_score_adj; cd '$folder' && . '$bashrc' && exec ./Allrun" \
-    > "$folder/log.aerocad" 2>&1 9>&- < /dev/null &
+    > "$folder/log.aerocad" 2>&1 8<&- 9>&- < /dev/null &
   pid=$!
   while kill -0 "$pid" 2> /dev/null; do
     alive
@@ -108,12 +123,14 @@ for file in "$jobs"/*/*/solver.json; do
   processes=$(sed -n 's/.*"processes":\([0-9]*\).*/\1/p' "$file")
   report "$(dirname "$file")" interrupted "The solver restarted while this run was going on"
 done
+[ -e "$jobs/claim.lock" ] || : > "$jobs/claim.lock"
+exec 8< "$jobs/claim.lock"
 say "OpenFOAM $version, waiting for runs in $jobs"
 
 while [ -z "$stopping" ]; do
   alive
   entry=$(find "$jobs/queue" -maxdepth 1 -type f -name '*.*.*' | sort | head -1)
-  if [ -z "$entry" ]; then nap 1; continue; fi
+  if [ -z "$entry" ] || ! flock -n 8; then nap 1; continue; fi
   name=$(basename "$entry")
   if [[ $name =~ ^[0-9]{20}\.([a-z0-9]{20})\.([A-Za-z0-9_-]{1,120})$ ]]; then
     folder="$jobs/${BASH_REMATCH[1]}/${BASH_REMATCH[2]}"
@@ -122,9 +139,12 @@ while [ -z "$stopping" ]; do
       current=${BASH_REMATCH[2]} last_alive=0
       solve "$folder"
       current='' pid='' last_alive=0
+      # Nothing about it is on the disk, so nothing was started: it stays in the queue.
+      if [ ! -e "$folder/solver.json" ]; then flock -u 8; continue; fi
     fi
   else say "Ignored: $name"
   fi
   rm -f "$entry"
+  flock -u 8
 done
 say "Stopped"

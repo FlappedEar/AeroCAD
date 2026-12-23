@@ -60,6 +60,7 @@ class Simulations:
     def __init__(self, settings: Settings, store: Store, sessions: Sessions):
         self.settings, self.store, self.sessions = settings, store, sessions
         self.jobs = settings.jobs
+        self._preparing = 0  # runs of all projects that have a place in the queue but no entry yet
         if self.jobs:
             (self.jobs / "queue").mkdir(parents=True, exist_ok=True)
             self._reconcile()
@@ -202,34 +203,42 @@ class Simulations:
             part = next((p for p in s.state["parts"] if p["id"] == body.part), None)
             if part is None:
                 raise not_found("Part")
-            if sum(1 for _ in (self.jobs / "queue").iterdir()) >= MAX_QUEUED:
+            if sum(1 for _ in (self.jobs / "queue").iterdir()) + self._preparing >= MAX_QUEUED:
                 raise ApiError(503, "queue_full", "Too many simulations are waiting. Try again later")
             self.store.require_space(0, self.settings.min_free)
-            given = {**chosen, "processes": self.settings.solver_processes}
-            native = await self._ask(s, "prepareRun", params={"id": body.part, **given})
-            folder = self.jobs / project / native["id"]
-            request = {
-                "request": body.requestId,
-                "payload": payload,
-                "project": project,
-                "revision": s.revision,
-                "part": body.part,
-                "partName": part["name"],
-                "geometry": part["geometry"],
-                "settings": given,
-                "submitted": time.time_ns(),
-                "app": self.settings.build,
-            }
-            draft = folder / "request.json.new"
-            with draft.open("w") as f:
-                json.dump(request, f)
-                f.flush()
-                os.fsync(f.fileno())
-            draft.rename(folder / "request.json")
-            fsync_dir(folder)
-            self._enqueue(folder, request)
-            warnings = [self.sessions.public(w) for w in native.get("warnings", [])]
-            return {**self._view(folder, native), "warnings": warnings}
+            self._preparing += 1
+            try:
+                return await self._prepare(s, project, body, chosen, payload, part)
+            finally:
+                self._preparing -= 1
+
+    async def _prepare(self, s, project: str, body: NewRun, chosen: dict, payload: str, part: dict) -> dict:
+        """Lets the engine write the case, then hands it over."""
+        given = {**chosen, "processes": self.settings.solver_processes}
+        native = await self._ask(s, "prepareRun", params={"id": body.part, **given})
+        folder = self.jobs / project / native["id"]
+        request = {
+            "request": body.requestId,
+            "payload": payload,
+            "project": project,
+            "revision": s.revision,
+            "part": body.part,
+            "partName": part["name"],
+            "geometry": part["geometry"],
+            "settings": given,
+            "submitted": time.time_ns(),
+            "app": self.settings.build,
+        }
+        draft = folder / "request.json.new"
+        with draft.open("w") as f:
+            json.dump(request, f)
+            f.flush()
+            os.fsync(f.fileno())
+        draft.rename(folder / "request.json")
+        fsync_dir(folder)
+        self._enqueue(folder, request)
+        warnings = [self.sessions.public(w) for w in native.get("warnings", [])]
+        return {**self._view(folder, native), "warnings": warnings}
 
     async def cancel(self, project: str, run: str) -> dict:
         folder = self._folder(project, run)

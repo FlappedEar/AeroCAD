@@ -20,7 +20,7 @@ script only starts `Allrun` of a prepared case, watches it and records what beca
 
 | State | Meaning |
 |---|---|
-| `queued` | Handed over, waits for its turn. At most 5 wait |
+| `queued` | Handed over, waits for its turn. At most 5 wait, of all projects together |
 | `running` | OpenFOAM works on it; step, iteration and forces are shown |
 | `stopping` | Cancelled in the browser, OpenFOAM is ending |
 | `finished` | `Allrun` ended with code 0 and reported all steps. Only this state has final results |
@@ -34,7 +34,7 @@ and build of the application are stored with the run.
 
 ## Files
 
-Every file has one writer, so neither side waits for a lock of the other.
+Every file has one writer, so app and solver never wait for each other.
 
 | File in `/jobs` | Written by | Content |
 |---|---|---|
@@ -44,9 +44,12 @@ Every file has one writer, so neither side waits for a lock of the other.
 | `<project>/<run>/aerocad.cancelled` | app | The user wants the run to end |
 | `<project>/<run>/solver.json` | solver | State, reason, OpenFOAM version, processes, start, end, peak memory, disk use |
 | `solver.json` | solver | Rewritten every few seconds: the service is alive, and what it works on |
+| `claim.lock` | nobody, it is only locked | Held by the solver from before it takes a run until its result is written, and by the release tool while it replaces the solver |
 
-The solver writes its first report before it removes the entry from the queue, and never starts a run that has a
-report. So a crash at any moment leads to one start or to `interrupted`, not to two starts.
+The solver writes its first report before it starts OpenFOAM and before it removes the entry from the queue, and never
+starts a run that has a report. So a crash at any moment leads to one start or to `interrupted`, not to two starts. A
+report counts only when it is on the disk (`sync`, rename, `sync` of the folder). While it cannot be written, nothing
+starts: the run stays in the queue, the solver's log says so once, and it is tried again every second.
 
 ## Limits
 
@@ -65,6 +68,8 @@ deploy/web/ship <server> --solver on      # or --solver off, which keeps the run
 
 An update leaves the solver alone unless its script, its settings or its image changed. If one of these changed while
 a run is going on, that run keeps the solver it started with, and the tool says so. Repeat the update afterwards.
+The tool downloads the image first and then takes `claim.lock`, so a run cannot start between its last look and the
+replacement: it waits in the queue for the new solver.
 `--solver off` is refused during a run. `status` shows the solver and the current run.
 
 Runs are **not** part of snapshots and backups, because they can be computed again from the project. They are not
@@ -73,8 +78,8 @@ deleted automatically either: a coarse run of a small part takes about 17 MB, bi
 ## What has been checked
 
 `server/tests/test_simulations.py` runs the real script with a stand-in for OpenFOAM on Linux, with every change:
-queue, repeated requests, cancel, failure, stop, kill, limits, crashes between two steps. This says nothing about
-OpenFOAM itself.
+queue, repeated requests, cancel, failure, stop, kill, limits, crashes between two steps, reports that cannot be
+written, replacement. This says nothing about OpenFOAM itself.
 
 2026-12-23, **real OpenFOAM v2506** in a local virtual machine (8 CPUs, 9 GB), installed with the release tool. The
 part was the repository's test scan `dome_scan.stl` (9,375 triangles), 20 m/s, air towards +Y, without ground:
@@ -89,9 +94,21 @@ part was the repository's test scan `dome_scan.stl` (9,375 triangles), 20 m/s, a
 | Solver killed during a run | `…195838…` | interrupted after the start |
 | Application updated twice during a medium run | `…195931…` | the solver was not touched; finished after 3000 iterations in 193 s, 233 MB of memory, 72 MB of files |
 
-The virtual machine used the arm64 variant of the pinned image. **Not checked yet:** the amd64 variant on the server,
-a fine mesh or a big scan, reaching the memory limit, and any comparison with measured forces. The forces above are
-no validation; see [CFD validation](../cfd-validation.md).
+The virtual machine used the arm64 variant of the pinned image.
+
+2026-12-23, on the **home server** (native amd64 variant), application `0aa162b`, same part, speed and direction, 4
+processes, density 1.205 kg/m³:
+
+| Check | Run | Result |
+|---|---|---|
+| Coarse; started in the browser, browser closed and opened again | `20261223-202240-dome-scan` | finished, converged after 231 iterations in 8 s; 91 MB of memory, 17 MB of files; drag 0.809 N, lift 3.030 N |
+| Medium, cancelled after 2315 of 5000 iterations | `20261223-202301-dome-scan` | cancelled in 2.2 s, no final results; 223 MB of memory |
+| Medium, 500 iterations | `20261223-202527-dome-scan` | finished in 39 s; 233 MB of memory, 66 MB of files; drag 0.962 N, lift 3.093 N |
+
+**Not checked yet:** a restart of the application during a run on the home server (done in the virtual machine only), a
+big scan, reaching the memory limit, and any comparison with measured forces. Coarse and medium differ by 19 % in drag,
+so the mesh still decides the result. These forces show that the chain works and are no validation; see
+[CFD validation](../cfd-validation.md).
 
 The browser test repeats the second row against an installed server:
 `AEROCAD_URL=… AEROCAD_SOLVER=1 AEROCAD_RESTART='<command>' npx playwright test simulation`.

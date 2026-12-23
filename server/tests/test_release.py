@@ -3,6 +3,7 @@
 of the data are checked by the real verify and the real engine."""
 
 import contextlib
+import fcntl
 import importlib.util
 import itertools
 import json
@@ -27,7 +28,7 @@ SERVER = str(Path(aerocad_server.__file__).parents[1])
 
 DOCKER = """\
 #!{python}
-import json, os, subprocess, sys
+import fcntl, json, os, subprocess, sys
 from pathlib import Path
 
 here = Path(__file__).parent
@@ -41,7 +42,17 @@ if args[0] == "compose":
         wanted = os.environ["AEROCAD_SOLVER"]
         if "config" in args:
             print("solver", wanted)
+        elif "pull" in args and (here / "on_pull").exists():
+            # The solver takes a run while the image is downloaded.
+            jobs = Path(os.environ["AEROCAD_ROOT"]) / "jobs"
+            (jobs / "solver.json").write_text((here / "on_pull").read_text())
         elif "up" in args:
+            with (Path(os.environ["AEROCAD_ROOT"]) / "jobs/claim.lock").open() as f:
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    sys.exit("the solver could take a run while it is replaced")
+                except BlockingIOError:
+                    pass
             starts = json.loads(solver.read_text())["starts"] if solver.exists() else 0
             solver.write_text(json.dumps({{"hash": wanted, "starts": starts + 1}}))
         elif "rm" in args:
@@ -289,3 +300,26 @@ def test_an_update_never_interrupts_a_simulation(docker, deploy, root, capsys):
     assert starts() == 2
     deploy(ONE, solver=False, solver_script="two")
     assert not (docker / "solver.json").exists() and (root / "jobs/queue").parent.is_dir()
+
+
+def test_a_run_that_starts_during_the_download_keeps_its_solver(docker, deploy, root, capsys):
+    def starts():
+        return json.loads((docker / "solver.json").read_text())["starts"]
+
+    deploy(ONE, solver=True)
+    idle, busy = (json.dumps({"openfoam": "v2506", "run": x}) for x in ("", "20261223-120000-wing"))
+    (root / "jobs/solver.json").write_text(idle)
+    (docker / "on_pull").write_text(busy)
+    deploy(ONE, solver_script="two")
+    assert starts() == 1 and "wing is running and keeps its solver" in capsys.readouterr().out
+
+    # It has taken a run but not named it yet.
+    (docker / "on_pull").write_text(idle)
+    with (root / "jobs/claim.lock").open() as taken:
+        fcntl.flock(taken, fcntl.LOCK_EX)
+        deploy(ONE, solver_script="two")
+        assert starts() == 1 and "just taken is running" in capsys.readouterr().out
+        with pytest.raises(tool.Problem, match="Turn the solver off when it has ended"):
+            deploy(ONE, solver=False)
+    deploy(ONE, solver=True, solver_script="two")
+    assert starts() == 2
