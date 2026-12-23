@@ -1,0 +1,389 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Open projects. Each has one worker, one lock and one revision counter."""
+
+import asyncio
+import hashlib
+import json
+import logging
+import re
+import shutil
+import sqlite3
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from .actions import Import, _Action, to_command
+from .config import Settings
+from .errors import ApiError, not_found
+from .store import Store, file_digest
+from .worker import Worker, WorkerFailed, WorkerLost
+
+log = logging.getLogger("aerocad.sessions")
+
+# Triangles of a scan sent for each level of detail; 0 is everything.
+LEVELS = {0: 0, 1: 1_500_000, 2: 400_000}
+IDLE_SECONDS = 1800
+
+
+def _public_part(part: dict) -> dict:
+    """Without server paths: only the name of the file a part came from."""
+    return {
+        "id": part["id"],
+        "name": part["name"],
+        "kind": part["kind"],
+        "visible": part["visible"],
+        "color": part["color"],
+        "vertices": part["vertices"],
+        "triangles": part["triangles"],
+        "exact": part["hasBrep"],
+        "bounds": part["bounds"],
+        "geometry": part["geometry"],
+        "file": Path(part["source"]).name if part["source"].startswith("/") else "",
+    }
+
+
+def _identity(state: dict) -> list:
+    """What must survive a save. Bodies of the timeline are rebuilt on opening, so their
+    triangles may differ; imported geometry must be bit for bit the same."""
+    return [
+        [p["id"], p["name"], p["kind"], p["visible"], p["color"]]
+        + ([p["triangles"], p["geometry"]] if p["kind"] == "imported" else [])
+        for p in state["parts"]
+    ]
+
+
+class Session:
+    def __init__(self, project: str):
+        self.project = project
+        self.lock = asyncio.Lock()
+        self.worker: Worker | None = None
+        self.state: dict = {}
+        self.revision = 0
+        self.clean = 0
+        self.saved: dict = {"savedRevision": None, "savedAt": None}
+        self.saving = False
+        self.save_error = ""
+        self.lost_changes = False
+        self.changed_at: dict[int, tuple[str, int]] = {}  # part -> geometry and its first revision
+        self.last_used = time.monotonic()
+        self.listeners: set[asyncio.Queue] = set()
+        self.watch: asyncio.Task | None = None  # referenced, or it could be collected
+
+    @property
+    def dirty(self) -> bool:
+        return self.revision != self.clean
+
+    def take_state(self, state: dict) -> None:
+        self.state = state
+        self.changed_at = {
+            p["id"]: known
+            if (known := self.changed_at.get(p["id"])) and known[0] == p["geometry"]
+            else (p["geometry"], self.revision)
+            for p in state["parts"]
+        }
+
+    def notify(self) -> None:
+        event = {"type": "project", **self.status()}
+        for queue in self.listeners:
+            queue.put_nowait(event)
+
+    def status(self) -> dict:
+        return {
+            "revision": self.revision,
+            "dirty": self.dirty,
+            "saving": self.saving,
+            "saveError": self.save_error,
+            "lostChanges": self.lost_changes,
+            **self.saved,
+        }
+
+
+class Sessions:
+    def __init__(self, settings: Settings, store: Store):
+        self.settings = settings
+        self.store = store
+        self.open: dict[str, Session] = {}
+        # Sessions with a process, from before it starts until it has ended: at most max_workers.
+        self._running: set[Session] = set()
+        self._paths = re.compile(re.escape(str(settings.data)) + r"/(?:[^/\s]+/)*")
+        self.scratch = settings.data / "scratch"
+        shutil.rmtree(self.scratch, ignore_errors=True)
+        self.scratch.mkdir()
+        self._probe: tuple[float, dict] | None = None
+
+    async def _start_worker(self, name: str) -> Worker:
+        s = self.settings
+        return await Worker.start(s.worker, self.scratch / name, s.worker_memory, s.command_timeout)
+
+    async def close(self) -> None:
+        await asyncio.gather(*(s.worker.stop() for s in self.open.values() if s.worker))
+        self.open.clear()
+
+    async def evict_idle(self) -> None:
+        while True:
+            await asyncio.sleep(60)
+            for s in list(self.open.values()):
+                if self._evictable(s) and time.monotonic() - s.last_used > IDLE_SECONDS:
+                    await self._evict(s)
+
+    def _evictable(self, s: Session) -> bool:
+        """Never a session with unsaved changes, in use, or shown in a browser."""
+        return not s.dirty and not s.lock.locked() and not s.listeners
+
+    async def _evict(self, s: Session) -> None:
+        self.open.pop(s.project, None)
+        if s.worker:
+            await s.worker.stop()
+        self._running.discard(s)
+
+    def _public(self, message: str) -> str:
+        """The engine's message with file names instead of server paths."""
+        return self._paths.sub("", message)
+
+    def _session(self, project: str) -> Session:
+        self.store.project(project)  # 404 for unknown projects
+        session = self.open.get(project)
+        if session is None:
+            session = self.open[project] = Session(project)
+        session.last_used = time.monotonic()
+        return session
+
+    @asynccontextmanager
+    async def _locked(self, project: str):
+        """The project's session, held for one operation."""
+        while True:
+            s = self._session(project)
+            async with s.lock:
+                if self.open.get(project) is s:  # else put away while this one waited
+                    yield s
+                    return
+
+    async def _reserve(self, s: Session) -> None:
+        """A place for the process of `s`, taken before anything is awaited: projects opened at
+        the same time must not all see the last free place."""
+        if len(self._running) < self.settings.max_workers:
+            self._running.add(s)
+            return
+        idle = [o for o in self._running if self._evictable(o)]
+        if not idle:
+            raise ApiError(503, "too_many_projects", "Too many projects are open. Save and close one first")
+        oldest = min(idle, key=lambda o: o.last_used)
+        self._running.remove(oldest)
+        self._running.add(s)
+        await self._evict(oldest)
+
+    async def _ready(self, s: Session) -> Worker:
+        """The session's live worker; opens the saved revision when there is none. Holds s.lock."""
+        if s.worker and s.worker.alive:
+            return s.worker
+        if s.watch:  # the previous process keeps its place until it has ended
+            await asyncio.wait([s.watch])
+        try:
+            await self._reserve(s)
+            return await self._open(s)
+        except BaseException:
+            self._running.discard(s)
+            raise
+
+    async def _open(self, s: Session) -> Worker:
+        row = self.store.project(s.project)
+        saved = self.store.revision(s.project, row["saved"]) if row["saved"] is not None else None
+        try:
+            worker = await self._start_worker(s.project)
+            try:
+                if saved:
+                    path = self.store.revision_path(s.project, saved["file"])
+                    await worker.execute("project.open", {"path": str(path)})
+                state = await worker.request("state")
+                last = max(row["revision"], s.revision)
+                lost = last != row["clean"]
+                revision = self.store.start_after_loss(s.project, last) if lost else last
+            except BaseException:
+                worker.kill()
+                await worker.ended()
+                raise
+        except (WorkerFailed, WorkerLost) as e:
+            raise ApiError(500, "open_failed", self._public(f"The project cannot be opened: {e}")) from e
+        s.saved = {"savedRevision": row["saved"], "savedAt": saved["saved_at"] if saved else None}
+        s.lost_changes = lost
+        s.revision = s.clean = revision
+        s.worker = worker
+        s.save_error = ""
+        s.changed_at = {}
+        s.take_state(state)
+        s.watch = asyncio.create_task(self._watch(s, worker))
+        return worker
+
+    async def _watch(self, s: Session, worker: Worker) -> None:
+        await worker.ended()
+        self._running.discard(s)
+        if s.worker is worker and self.open.get(s.project) is s:
+            log.warning("Worker of project %s ended", s.project)
+            for queue in s.listeners:
+                queue.put_nowait({"type": "session_lost"})
+
+    def _lost(self, s: Session, e: WorkerLost) -> ApiError:
+        s.worker = None
+        return ApiError(503, "session_lost", f"{e}. Changes since the last save are lost")
+
+    # --- operations ----------------------------------------------------------------------
+
+    def view(self, s: Session) -> dict:
+        row = self.store.project(s.project)
+        history = s.state["history"]
+        return {
+            "id": s.project,
+            "name": row["name"],
+            **s.status(),
+            "units": "mm",
+            "upAxis": "Z",
+            "bounds": s.state["bounds"],
+            "parts": [_public_part(p) for p in s.state["parts"]],
+            "history": history,
+            "viewers": len(s.listeners),
+        }
+
+    async def get(self, project: str) -> dict:
+        async with self._locked(project) as s:
+            await self._ready(s)
+            return self.view(s)
+
+    async def run(self, project: str, action: _Action, expected: int, request: str) -> dict:
+        payload = hashlib.sha256(
+            json.dumps([expected, action.model_dump()], sort_keys=True).encode()
+        ).hexdigest()
+        async with self._locked(project) as s:
+            worker = await self._ready(s)
+            if (answer := self.store.answered(project, request, payload)) is not None:
+                return answer
+            self._require_current(s, expected)
+            command, params = to_command(action, project, self.store)
+            before = s.state
+            try:
+                try:
+                    data = await worker.execute(command, params)
+                    failure = None
+                except WorkerFailed as e:
+                    data, failure = {}, e
+                state = await worker.request("state")
+            except WorkerLost as e:
+                raise self._lost(s, e) from e
+            message = self._public(str(failure))
+            # state["project"] is left out: a refused import marks the document as modified.
+            if failure and all(state[k] == before[k] for k in ("parts", "history", "bounds")):
+                raise ApiError(422, "command_failed", message)
+            # A command can fail after changing the document (the timeline could not follow a
+            # source change). That is a new revision too, or other tabs would miss it.
+            s.revision += 1
+            s.lost_changes = False
+            s.take_state(state)
+            warnings = [self._public(w) for w in data.get("warnings", [])]
+            result = {"warnings": warnings} if isinstance(action, Import) else {}
+            answer = {"revision": s.revision, "result": result, "project": self.view(s)}
+            try:
+                self.store.record_answer(project, request, payload, s.revision, answer)
+            except sqlite3.Error as e:
+                # The change is applied; a repeat fails the revision check, so it cannot run twice.
+                log.error("Cannot record revision %s of %s: %s", s.revision, project, e)
+            s.notify()
+            if failure:
+                raise ApiError(422, "command_failed", message, revision=s.revision)
+            return answer
+
+    def _require_current(self, s: Session, expected: int) -> None:
+        if expected != s.revision:
+            raise ApiError(
+                409,
+                "stale_revision",
+                "The project was changed in another window. The current state was loaded",
+                revision=s.revision,
+            )
+
+    async def save(self, project: str, expected: int) -> dict:
+        async with self._locked(project) as s:
+            worker = await self._ready(s)
+            self._require_current(s, expected)
+            row = self.store.project(project)
+            if not s.dirty and row["saved"] is not None:
+                return self.view(s)
+            s.saving, s.save_error = True, ""
+            s.notify()
+            path = self.store.new_revision_path(project, s.revision)
+            try:
+                last = self.store.revision(project, row["saved"]) if row["saved"] is not None else None
+                self.store.require_space(2 * last["bytes"] if last else 0, self.settings.min_free)
+                await worker.execute("project.save", {"path": str(path)})
+                await self._verify(path, s.state)
+                digest = await asyncio.to_thread(file_digest, path)
+                summary = {
+                    "parts": len(s.state["parts"]),
+                    "triangles": sum(p["triangles"] for p in s.state["parts"]),
+                }
+                saved_at = self.store.commit_save(
+                    project, s.revision, path, digest, summary, self.settings.keep_revisions
+                )
+                s.clean = s.revision
+                s.saved = {"savedRevision": s.revision, "savedAt": saved_at}
+            except (WorkerLost, WorkerFailed, ApiError, OSError, sqlite3.Error) as e:
+                self.store.discard(path)
+                s.save_error = self._public(str(e))
+                if isinstance(e, WorkerLost):  # the project's own; the checker's is an ApiError
+                    raise self._lost(s, e) from e
+                if isinstance(e, ApiError):
+                    raise
+                log.error("Saving project %s failed: %s", project, e)
+                raise ApiError(
+                    500, "save_failed", f"Not saved: {s.save_error}. The previous save is unchanged"
+                ) from e
+            finally:
+                s.saving = False
+                s.notify()
+            return self.view(s)
+
+    async def _verify(self, path: Path, state: dict) -> None:
+        """Opens the new file in a fresh worker before it replaces the previous save."""
+        try:
+            checker = await self._start_worker(f"verify-{path.stem}")
+            try:
+                await checker.execute("project.open", {"path": str(path)})
+                reopened = await checker.request("state")
+            finally:
+                await checker.stop()
+        except (WorkerFailed, WorkerLost) as e:
+            raise ApiError(
+                500, "save_failed", self._public(f"Not saved: the new file does not open ({e})")
+            ) from e
+        if _identity(reopened) != _identity(state):
+            raise ApiError(500, "save_failed", "Not saved: the new file does not match the project")
+
+    async def mesh(
+        self, project: str, part: int, revision: int, level: int, known: str
+    ) -> tuple[str, dict, bytes] | tuple[str, None, None]:
+        """The mesh as ETag, layout and buffer; only the ETag when the browser has it (`known`)."""
+        async with self._locked(project) as s:
+            worker = await self._ready(s)
+            if part not in s.changed_at:
+                raise not_found("Part")
+            geometry, since = s.changed_at[part]
+            if not since <= revision <= s.revision:
+                raise ApiError(409, "stale_revision", "The part has changed", revision=s.revision)
+            tag = f'"{geometry}-{level}"'
+            if known == tag:
+                return tag, None, None
+            try:
+                layout, payload = await worker.request_with_payload(
+                    "mesh", part=part, maxTriangles=LEVELS[level]
+                )
+            except WorkerLost as e:
+                raise self._lost(s, e) from e
+            layout["level"] = level
+            return tag, layout, payload
+
+    async def probe(self) -> dict:
+        """Starts a worker and asks for its versions, at most once a minute."""
+        now = time.monotonic()
+        if self._probe is None or now - self._probe[0] > 60:
+            worker = await self._start_worker("probe")
+            await worker.stop()
+            self._probe = (now, worker.identity)
+        return self._probe[1]

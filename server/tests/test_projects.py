@@ -1,0 +1,479 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+import asyncio
+import errno
+import json
+import os
+import sqlite3
+import struct
+import subprocess
+import threading
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from conftest import SCAN
+
+from aerocad_server import selftest
+from aerocad_server.errors import ApiError
+from aerocad_server.sessions import Sessions
+from aerocad_server.store import Store
+
+
+def read_mesh(response):
+    size = struct.unpack_from("<I", response.content)[0]
+    return json.loads(response.content[4 : 4 + size]), response.content[4 + size :]
+
+
+def error(response):
+    return response.status_code, response.json()["error"]["code"]
+
+
+def test_import_rename_undo_redo_save_and_reopen_after_restart(start):
+    api = start()
+    state = api.with_scan()
+    id, part = state["id"], state["parts"][0]
+    assert part["name"] == "dome_scan" and part["file"] == "dome_scan.stl"
+    assert part["triangles"] == struct.unpack_from("<I", SCAN.read_bytes(), 80)[0]
+    assert state["units"] == "mm" and state["upAxis"] == "Z"
+    assert state["dirty"] and state["savedRevision"] is None
+
+    renamed = api.ok(api.command(id, 1, action="rename", part=part["id"], name="Front bumper"))["project"]
+    undone = api.ok(api.command(id, 2, action="undo"))["project"]
+    redone = api.ok(api.command(id, 3, action="redo"))["project"]
+    names = [s["parts"][0]["name"] for s in (renamed, undone, redone)]
+    assert names == ["Front bumper", "dome_scan", "Front bumper"]
+
+    saved = api.ok(api.save(id, 4))
+    assert not saved["dirty"] and saved["savedRevision"] == 4
+    start.stop(api)
+
+    reopened = start().get(id)
+    for key in ("revision", "parts", "bounds", "savedRevision", "savedAt", "lostChanges"):
+        assert reopened[key] == saved[key], key
+
+
+def test_saved_file_opens_in_the_engine_without_the_server(start, settings):
+    api = start()
+    state = api.with_scan()
+    api.ok(api.save(state["id"], 1))
+    file = next((settings.data / "projects" / state["id"]).iterdir())
+    requests = b""
+    for i, r in enumerate(
+        [{"op": "execute", "name": "project.open", "params": {"path": str(file)}}, {"op": "state"}], 1
+    ):
+        body = json.dumps({"id": i, **r}).encode()
+        requests += struct.pack("<IQ", len(body), 0) + body
+    out = subprocess.run([settings.worker], input=requests, capture_output=True, check=True).stdout
+    size = struct.unpack_from("<IQ", out)[0]
+    size2 = struct.unpack_from("<IQ", out, 12 + size)[0]
+    native = json.loads(out[24 + size : 24 + size + size2])["data"]
+    assert native["parts"][0]["geometry"] == state["parts"][0]["geometry"]
+    assert native["bounds"] == state["bounds"]
+
+
+def test_no_server_path_reaches_the_browser(api, settings):
+    state = api.with_scan()
+    api.ok(api.save(state["id"], 1))
+    broken = api.ok(api.upload(state["id"], "broken.step", b"not a step file"))
+    failed = api.command(state["id"], 1, action="import", asset=broken["id"])
+    for text in (json.dumps(api.get(state["id"])), failed.text, api.http.get("/api/v1/projects").text):
+        assert str(settings.data) not in text
+
+
+def test_conflicting_edits_from_two_tabs(api):
+    state = api.with_scan()
+    id, part = state["id"], state["parts"][0]["id"]
+    api.ok(api.command(id, 1, action="rename", part=part, name="From tab A"))
+    assert error(api.command(id, 1, action="rename", part=part, name="From tab B")) == (409, "stale_revision")
+    assert error(api.save(id, 1)) == (409, "stale_revision")
+    assert api.get(id)["parts"][0]["name"] == "From tab A"
+
+
+def test_simultaneous_edits_apply_exactly_one(api):
+    state = api.with_scan()
+    id, part = state["id"], state["parts"][0]["id"]
+    answers = []
+    threads = [
+        threading.Thread(
+            target=lambda n=n: answers.append(
+                api.command(id, 1, action="rename", part=part, name=f"Tab {n}").status_code
+            )
+        )
+        for n in range(6)
+    ]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert sorted(answers) == [200] + [409] * 5
+    assert api.get(id)["revision"] == 2
+
+
+def test_repeated_request_is_applied_once(api):
+    state = api.with_scan()
+    id, part = state["id"], state["parts"][0]["id"]
+    first = api.command(id, 1, "request-0001", action="rename", part=part, name="Once")
+    again = api.command(id, 1, "request-0001", action="rename", part=part, name="Once")
+    assert api.ok(first) == api.ok(again)
+    assert api.get(id)["revision"] == 2
+    other = api.command(id, 1, "request-0001", action="rename", part=part, name="Twice")
+    assert error(other) == (422, "request_reused")
+
+
+def test_projects_are_isolated(api):
+    a, b = api.with_scan("A"), api.with_scan("B")
+    foreign = api.ok(api.upload(a["id"]))["id"]
+    assert error(api.command(b["id"], 1, action="import", asset=foreign)) == (404, "not_found")
+    api.ok(api.command(a["id"], 1, action="rename", part=a["parts"][0]["id"], name="Only in A"))
+    assert api.get(b["id"])["parts"][0]["name"] == "dome_scan"
+    api.kill_worker(a["id"])
+    assert api.get(b["id"])["dirty"], "the other project keeps its session"
+
+
+@pytest.mark.parametrize(
+    ("name", "data", "status"),
+    [
+        ("scan.exe", b"MZ", 415),
+        ("scan", b"x", 415),
+        (".stl", b"x", 415),
+        ("empty.stl", b"", 422),
+        ("broken.3mf", b"not a zip", 422),
+    ],
+)
+def test_unusable_uploads_are_refused(api, settings, name, data, status):
+    id = api.create()["id"]
+    assert api.upload(id, name, data).status_code == status
+    assert not list((settings.data / "uploads").iterdir())
+    assert not list((settings.data / "assets").iterdir())
+
+
+@pytest.mark.parametrize(
+    ("name", "data"),
+    [
+        ("text.stl", b"this is not a mesh"),
+        ("short.stl", b"\0" * 80 + struct.pack("<I", 1000) + b"\0" * 50),
+        ("huge.stl", b"\0" * 80 + b"\xff\xff\xff\xff" + b"\0" * 50),
+        ("broken.step", b"ISO-10303-21; nonsense"),
+    ],
+)
+def test_corrupt_import_changes_nothing(api, name, data):
+    state = api.with_scan()
+    id = state["id"]
+    asset = api.ok(api.upload(id, name, data))
+    assert error(api.command(id, 1, action="import", asset=asset["id"])) == (422, "command_failed")
+    after = api.get(id)
+    assert after["revision"] == 1 and after["parts"] == state["parts"]
+
+
+def test_upload_names_cannot_leave_the_folder(api, settings):
+    id = api.create()["id"]
+    asset = api.ok(api.upload(id, "../../..\\etc/évil\n name.STL"))
+    assert asset["name"] == "évil name.stl"
+    assert [p.name for p in (settings.data / "assets" / asset["id"]).iterdir()] == ["évil name.stl"]
+
+
+def test_upload_limit(start):
+    api = start(max_upload=1000)
+    id = api.create()["id"]
+    assert error(api.upload(id)) == (413, "too_large")
+    chunks = (b"x" * 600 for _ in range(2))  # no Content-Length: counted while reading
+    assert error(api.upload(id, data=chunks)) == (413, "too_large")
+
+
+def test_worker_crash_keeps_the_last_save_and_reports_the_loss(api):
+    state = api.with_scan()
+    id, part = state["id"], state["parts"][0]["id"]
+    api.ok(api.save(id, 1))
+    api.ok(api.command(id, 1, "request-lost", action="rename", part=part, name="Unsaved"))
+    api.kill_worker(id)
+    after = api.get(id)
+    assert after["parts"][0]["name"] == "dome_scan"
+    assert after["lostChanges"] and not after["dirty"]
+    assert after["revision"] == 3, "a tab still at revision 2 must get a conflict"
+    assert error(api.command(id, 2, action="undo")) == (409, "stale_revision")
+    # The browser repeats a request it got no answer for: its change is gone, so no old answer.
+    lost = api.command(id, 1, "request-lost", action="rename", part=part, name="Unsaved")
+    assert error(lost) == (409, "stale_revision")
+
+
+def test_server_stop_with_unsaved_changes_reports_the_loss(start):
+    api = start()
+    state = api.with_scan()
+    start.stop(api)
+    after = start().get(state["id"])
+    assert after["lostChanges"] and after["parts"] == [] and after["revision"] == 2
+
+
+def test_crash_during_save_keeps_the_previous_save(api, settings, monkeypatch):
+    state = api.with_scan()
+    id, part = state["id"], state["parts"][0]["id"]
+    api.ok(api.save(id, 1))
+    api.ok(api.command(id, 1, action="rename", part=part, name="Second"))
+    session = api.http.app.state.sessions.open[id]
+    execute = session.worker.execute
+
+    async def die(command, params):
+        if command == "project.save":
+            session.worker.kill()
+        return await execute(command, params)
+
+    monkeypatch.setattr(session.worker, "execute", die)
+    assert error(api.save(id, 2)) == (503, "session_lost")
+    after = api.get(id)
+    assert after["savedRevision"] == 1 and after["parts"][0]["name"] == "dome_scan"
+    assert len(list((settings.data / "projects" / id).iterdir())) == 1
+
+
+def test_damaged_new_file_never_replaces_the_previous_save(api, settings, monkeypatch):
+    state = api.with_scan()
+    id, part = state["id"], state["parts"][0]["id"]
+    api.ok(api.save(id, 1))
+    api.ok(api.command(id, 1, action="rename", part=part, name="Second"))
+    worker = api.http.app.state.sessions.open[id].worker
+    execute = worker.execute
+
+    async def damage(command, params):
+        answer = await execute(command, params)
+        if command == "project.save":
+            os.truncate(params["path"], 200)
+        return answer
+
+    monkeypatch.setattr(worker, "execute", damage)
+    assert error(api.save(id, 2)) == (500, "save_failed")
+    after = api.get(id)
+    assert after["dirty"] and after["savedRevision"] == 1 and after["saveError"]
+    assert after["parts"][0]["name"] == "Second", "the unsaved work is still there"
+    monkeypatch.undo()
+    assert api.ok(api.save(id, 2))["savedRevision"] == 2
+
+
+def test_full_disk_refuses_save_and_upload_but_keeps_the_session(api, settings, monkeypatch):
+    state = api.with_scan()
+    id = state["id"]
+    api.ok(api.save(id, 1))
+    api.ok(api.command(id, 1, action="rename", part=state["parts"][0]["id"], name="Second"))
+    monkeypatch.setattr(api.http.app.state.store, "free", lambda: -1)
+    assert error(api.save(id, 2)) == (507, "storage_full")
+    assert error(api.upload(id)) == (507, "storage_full")
+    monkeypatch.undo()
+    assert api.ok(api.save(id, 2))["savedRevision"] == 2
+
+
+def test_leftovers_of_a_crash_are_not_taken_for_saves(start, settings):
+    api = start()
+    id = api.with_scan()["id"]
+    api.ok(api.save(id, 1))
+    start.stop(api)
+    folder = settings.data / "projects" / id
+    (folder / "00000002-aa.aerocad").write_text("written, but the catalogue was not updated")
+    (folder / "00000003-bb.aerocad.tmp-1").write_text("half")
+    (settings.data / "uploads" / "half").write_text("half")
+    (settings.data / "assets" / "unknown").mkdir()
+    assert start().get(id)["savedRevision"] == 1
+    assert len(list(folder.iterdir())) == 1
+    assert [p.name for p in (settings.data / "orphans").iterdir()] == [f"{id}-00000002-aa.aerocad"]
+    assert not list((settings.data / "uploads").iterdir())
+
+
+def test_old_revisions_are_dropped(start, settings):
+    api = start(keep_revisions=2)
+    state = api.with_scan()
+    id, part = state["id"], state["parts"][0]["id"]
+    for revision in range(1, 5):
+        api.ok(api.save(id, revision))
+        api.ok(api.command(id, revision, action="rename", part=part, name=f"Name {revision}"))
+    assert len(list((settings.data / "projects" / id).iterdir())) == 2
+
+
+def test_a_failed_cleanup_never_costs_the_new_save(start, settings, monkeypatch):
+    api = start(keep_revisions=1)
+    state = api.with_scan()
+    id, part = state["id"], state["parts"][0]["id"]
+    api.ok(api.save(id, 1))
+    [old] = (settings.data / "projects" / id).iterdir()
+    api.ok(api.command(id, 1, action="rename", part=part, name="Second"))
+
+    unlink = Path.unlink
+
+    def broken(path, missing_ok=False):
+        if path == old:
+            raise OSError(errno.EIO, "Input/output error")
+        unlink(path, missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", broken)
+    saved = api.ok(api.save(id, 2))
+    assert (saved["savedRevision"], saved["dirty"], saved["saveError"]) == (2, False, "")
+    monkeypatch.undo()
+    start.stop(api)
+
+    api = start(keep_revisions=1)
+    reopened = api.get(id)
+    assert [p["name"] for p in reopened["parts"]] == ["Second"]
+    assert reopened["lostChanges"] is False
+    assert [p.name for p in (settings.data / "orphans").iterdir()] == [f"{id}-{old.name}"]
+    api.ok(api.command(id, 2, action="rename", part=part, name="Third"))
+    assert api.ok(api.save(id, 3))["savedRevision"] == 3
+    assert len(list((settings.data / "projects" / id).iterdir())) == 1
+
+
+def test_a_file_that_cannot_be_moved_does_not_stop_the_start(start, settings, monkeypatch):
+    api = start()
+    id = api.create()["id"]
+    start.stop(api)
+    (settings.data / "projects" / id / "00000002-aa.aerocad").write_text("x")
+    (settings.data / "uploads" / "half").write_text("x")
+
+    def broken(path, *args, **kwargs):
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(Path, "unlink", broken)
+    monkeypatch.setattr(Path, "rename", broken)
+    assert start().get(id)["parts"] == []
+
+
+def test_a_refused_catalogue_commit_keeps_the_previous_save(start, settings):
+    api = start()
+    state = api.with_scan()
+    id, part = state["id"], state["parts"][0]["id"]
+    api.ok(api.save(id, 1))
+    before = list((settings.data / "projects" / id).iterdir())
+    api.ok(api.command(id, 1, action="rename", part=part, name="Second"))
+
+    class FullDisk:
+        def __init__(self, db):
+            self._db = db
+
+        def __getattr__(self, name):
+            return getattr(self._db, name)
+
+        def execute(self, sql, *args):
+            if sql == "COMMIT":
+                raise sqlite3.OperationalError("database or disk is full")
+            return self._db.execute(sql, *args)
+
+    store = api.http.app.state.sessions.store
+    store.db = FullDisk(store.db)
+    assert error(api.save(id, 2)) == (500, "save_failed")
+    store.db = store.db._db
+    assert list((settings.data / "projects" / id).iterdir()) == before
+    assert api.get(id)["savedRevision"] == 1
+    assert api.ok(api.save(id, 2))["savedRevision"] == 2
+
+
+@pytest.mark.parametrize("limit", [1, 2])
+def test_projects_opened_at_once_respect_the_limit(settings, limit):
+    async def run():
+        store = Store(settings.data)
+        sessions = Sessions(replace(settings, max_workers=limit), store)
+        start, workers, starting, peak = sessions._start_worker, [], 0, 0
+
+        async def counted(name):
+            nonlocal starting, peak
+            starting += 1
+            peak = max(peak, starting + sum(w.alive for w in workers))
+            try:
+                workers.append(await start(name))
+            finally:
+                starting -= 1
+            return workers[-1]
+
+        sessions._start_worker = counted
+        projects = [store.create_project(f"Project {i}") for i in range(5)]
+        try:
+            opened = await asyncio.gather(*(sessions.get(p) for p in projects), return_exceptions=True)
+            refused = [e.body["error"]["code"] for e in opened if isinstance(e, ApiError)]
+            assert refused == ["too_many_projects"] * (5 - limit)
+            # One after another they all open: idle ones make room, and only after they ended.
+            for project in projects:
+                assert (await sessions.get(project))["parts"] == []
+            assert peak == limit
+        finally:
+            await sessions.close()
+            store.close()
+
+    asyncio.run(run())
+
+
+def test_a_failed_open_and_a_crash_free_their_place(start, settings):
+    api = start(max_workers=1)
+    broken = api.with_scan("Broken")["id"]
+    api.ok(api.save(broken, 1))
+    start.stop(api)
+    [file] = (settings.data / "projects" / broken).iterdir()
+    file.write_bytes(b"damaged")
+
+    api = start(max_workers=1)
+    assert error(api.http.get(f"/api/v1/projects/{broken}")) == (500, "open_failed")
+    unsaved = api.with_scan("Crashes unsaved")["id"]
+    api.kill_worker(unsaved)
+    assert api.create("Next")["parts"] == []
+
+
+def test_busy_pool_evicts_only_saved_projects(start):
+    api = start(max_workers=1)
+    first = api.with_scan("Unsaved")
+    refused = api.http.post("/api/v1/projects", json={"name": "Second"})
+    assert error(refused) == (503, "too_many_projects")
+    api.ok(api.save(first["id"], 1))
+    assert api.create("Third")["parts"] == []
+    assert api.get(first["id"])["parts"] == first["parts"]
+
+
+def test_mesh_levels_caching_and_stale_revisions(api):
+    state = api.with_scan()
+    id, part = state["id"], state["parts"][0]
+    url = f"/api/v1/projects/{id}/parts/{part['id']}/mesh"
+    full = api.http.get(url, params={"revision": 1})
+    layout, payload = read_mesh(full)
+    assert layout["triangleCount"] == part["triangles"] and not layout["reduced"]
+    assert (
+        len(payload)
+        == 12 * layout["vertexCount"] + 12 * layout["triangleCount"] + 24 * layout["segmentCount"]
+    )
+    assert (len(full.content) - len(payload)) % 4 == 0, "the buffer is aligned for typed arrays"
+
+    tag = {"If-None-Match": full.headers["etag"]}
+    assert api.http.get(url, params={"revision": 1}, headers=tag).status_code == 304
+    # A rename does not touch the geometry: the mesh of revision 1 is still right.
+    api.ok(api.command(id, 1, action="rename", part=part["id"], name="New"))
+    assert api.http.get(url, params={"revision": 1}, headers=tag).status_code == 304
+    assert error(api.http.get(url, params={"revision": 3})) == (409, "stale_revision")
+    assert error(api.http.get(url, params={"revision": 2, "lod": 9})) == (422, "invalid_request")
+    api.ok(api.command(id, 2, action="undo"))
+    api.ok(api.command(id, 3, action="undo"))
+    assert error(api.http.get(url, params={"revision": 4})) == (404, "not_found")
+
+
+def test_events_tell_other_tabs(api):
+    state = api.with_scan()
+    id = state["id"]
+    with api.events(id) as tab:
+        assert tab.receive_json()["revision"] == 1
+        api.ok(api.command(id, 1, action="rename", part=state["parts"][0]["id"], name="New"))
+        assert tab.receive_json()["revision"] == 2
+        api.ok(api.save(id, 2))
+        saving, saved = tab.receive_json(), tab.receive_json()
+        assert (saving["saving"], saving["savedRevision"], saving["savedAt"]) == (True, None, None)
+        # The revision stays the same, so the event itself must say what was saved and when.
+        assert (saved["saving"], saved["dirty"], saved["savedRevision"]) == (False, False, 2)
+        assert saved["savedAt"] == api.get(id)["savedAt"] is not None
+        api.kill_worker(id)
+        assert tab.receive_json() == {"type": "session_lost"}
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        {"action": "execute", "name": "project.save", "params": {"path": "/etc/passwd"}},
+        {"action": "import", "path": "/etc/passwd"},
+        {"action": "import", "asset": "../../../etc/passwd"},
+        {"action": "rename", "part": 1, "name": "x", "extra": 1},
+        {"action": "rename", "part": 1, "name": ""},
+    ],
+)
+def test_only_listed_actions_are_accepted(api, command):
+    id = api.create()["id"]
+    assert error(api.command(id, 0, **command)) == (422, "invalid_request")
+
+
+def test_selftest(settings):
+    result = asyncio.run(selftest.run(settings, SCAN))
+    assert result["ok"] and result["triangles"] > 0

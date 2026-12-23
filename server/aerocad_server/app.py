@@ -1,0 +1,328 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""HTTP and WebSocket interface (docs/web/api.md). The contract is served at /api/openapi.json."""
+
+import asyncio
+import hashlib
+import json
+import logging
+import os
+import sqlite3
+import struct
+from contextlib import asynccontextmanager
+from typing import Annotated
+from urllib.parse import urlsplit
+
+from fastapi import FastAPI, Query, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+from .actions import Action, Name, asset_name, check_upload
+from .auth import COOKIE, LIFETIME, Auth
+from .config import Settings
+from .errors import ApiError
+from .sessions import LEVELS, Sessions
+from .store import FORMAT, MARKER, Store, new_id
+from .worker import WorkerFailed, WorkerLost
+
+log = logging.getLogger("aerocad")
+
+MAX_JSON = 1024 * 1024
+OPEN_PATHS = {"/api/health", "/api/ready", "/api/v1/login"}
+HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "X-Frame-Options": "DENY",
+    "Content-Security-Policy": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' "
+    "'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+}
+
+
+class _Body(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class Login(_Body):
+    password: Annotated[str, StringConstraints(max_length=1000)]
+
+
+class NewProject(_Body):
+    name: Name
+
+
+class Command(_Body):
+    expectedRevision: Annotated[int, Field(ge=0)]
+    requestId: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9-]{8,64}$")]
+    command: Action
+
+
+class Save(_Body):
+    expectedRevision: Annotated[int, Field(ge=0)]
+
+
+def _error(status: int, code: str, message: str) -> JSONResponse:
+    return JSONResponse(ApiError(status, code, message).body, status)
+
+
+class Guard:
+    """Runs before every route: address, origin and login."""
+
+    def __init__(self, app, settings: Settings, auth: Auth):
+        self.app, self.auth = app, auth
+        self.origins = set(settings.origins)
+        self.hosts = {urlsplit(o).netloc for o in settings.origins}
+
+    def refusal(self, scope) -> JSONResponse | None:
+        request = Request(scope) if scope["type"] == "http" else WebSocket(scope, None, None)
+        path = scope["path"]
+        if request.headers.get("host") not in self.hosts:
+            return _error(421, "wrong_host", "Unknown address")
+        changes = scope["type"] == "websocket" or scope["method"] not in ("GET", "HEAD")
+        if changes and request.headers.get("origin") not in self.origins:
+            return _error(403, "wrong_origin", "Request from another site")
+        private = path.startswith("/api/") and path not in OPEN_PATHS
+        if private and not self.auth.valid(request.cookies.get(COOKIE)):
+            return _error(401, "login_required", "Log in first")
+        return None
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] not in ("http", "websocket"):
+            return await self.app(scope, receive, send)
+        refused = self.refusal(scope)
+        if scope["type"] == "websocket":
+            if refused:
+                await receive()
+                return await send({"type": "websocket.close", "code": 1008})
+            return await self.app(scope, receive, send)
+        if refused:
+            return await refused(scope, receive, send)
+
+        async def with_headers(message):
+            if message["type"] == "http.response.start":
+                message["headers"] = [
+                    *message["headers"],
+                    *((k.lower().encode(), v.encode()) for k, v in HEADERS.items()),
+                ]
+            await send(message)
+
+        await self.app(scope, receive, with_headers)
+
+
+async def finish(operation):
+    """Runs an operation to its end even when the browser goes away in the middle: the change is
+    then applied and recorded, and a repeated request gets its answer."""
+    return await asyncio.shield(asyncio.ensure_future(operation))
+
+
+def create_app(settings: Settings) -> FastAPI:
+    store = Store(settings.data, settings.require_marker)
+    auth = Auth(settings.password_file, store)
+    sessions = Sessions(settings, store)
+
+    @asynccontextmanager
+    async def lifespan(_):
+        evictor = asyncio.create_task(sessions.evict_idle())
+        yield
+        evictor.cancel()
+        await sessions.close()
+        store.close()
+
+    app = FastAPI(
+        title="AeroCAD Web",
+        version="1",
+        lifespan=lifespan,
+        openapi_url="/api/openapi.json",
+        docs_url=None,
+        redoc_url=None,
+        max_body_size=MAX_JSON,
+    )
+    app.state.sessions, app.state.store = sessions, store
+    app.add_middleware(Guard, settings=settings, auth=auth)
+
+    @app.exception_handler(ApiError)
+    async def api_error(_, e: ApiError):
+        return JSONResponse(e.body, e.status)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid(_, e: RequestValidationError):
+        where = "; ".join(f"{'.'.join(str(x) for x in i['loc'][1:])}: {i['msg']}" for i in e.errors()[:5])
+        return _error(422, "invalid_request", where)
+
+    # --- service -------------------------------------------------------------------------
+
+    @app.get("/api/health")
+    async def health():
+        return {"status": "ok"}
+
+    @app.get("/api/ready")
+    async def ready(request: Request):
+        """Details only for the operator: anyone on the network may ask."""
+        problems, versions = [], {}
+        try:
+            if settings.require_marker and not (settings.data / MARKER).is_file():
+                raise OSError("the data disk is missing")
+            check = settings.data / "uploads" / f"ready-{new_id()}"
+            check.write_bytes(b"ok")
+            check.unlink()
+            store.db.execute("SELECT count(*) FROM projects").fetchone()
+        except (OSError, sqlite3.Error) as e:
+            problems.append(f"storage: {e}")
+        else:
+            if store.free() < settings.min_free:
+                problems.append("storage: little free space")
+        try:
+            versions = await sessions.probe()
+        except (WorkerFailed, WorkerLost, OSError) as e:
+            problems.append(f"worker: {e}")
+        body: dict = {"status": "unavailable" if problems else "ready"}
+        if auth.valid(request.cookies.get(COOKIE)):
+            body |= {
+                "problems": problems,
+                "build": settings.build,
+                "worker": versions,
+                "catalogueFormat": FORMAT,
+                "openProjects": sum(1 for s in sessions.open.values() if s.worker),
+                "unsavedProjects": sum(1 for s in sessions.open.values() if s.dirty),
+                "freeBytes": store.free(),
+            }
+        return JSONResponse(body, 503 if problems else 200)
+
+    @app.post("/api/v1/login")
+    async def login(body: Login):
+        token = auth.login(body.password)
+        response = JSONResponse({"ok": True})
+        response.set_cookie(
+            COOKIE, token, max_age=LIFETIME, httponly=True, samesite="strict", secure=settings.secure_cookie
+        )
+        return response
+
+    @app.post("/api/v1/logout")
+    async def logout(request: Request):
+        auth.logout(request.cookies.get(COOKIE))
+        response = JSONResponse({"ok": True})
+        response.delete_cookie(COOKIE)
+        return response
+
+    # --- projects ------------------------------------------------------------------------
+
+    @app.get("/api/v1/projects")
+    async def list_projects():
+        return {"projects": store.projects()}
+
+    @app.post("/api/v1/projects", status_code=201)
+    async def create_project(body: NewProject):
+        store.require_space(0, settings.min_free)
+        return await finish(sessions.get(store.create_project(body.name)))
+
+    @app.get("/api/v1/projects/{project}")
+    async def get_project(project: str):
+        return await finish(sessions.get(project))
+
+    # Counts the size itself, to answer with the limit and to watch the free space.
+    @app.post("/api/v1/projects/{project}/assets", status_code=201, max_body_size=2**62)
+    async def upload(project: str, request: Request, name: Annotated[str, Query(max_length=1000)]):
+        store.project(project)
+        name = asset_name(name)
+        declared = int(request.headers.get("content-length") or 0)
+        too_large = ApiError(
+            413, "too_large", f"Files up to {settings.max_upload // 1024**2} MB are accepted"
+        )
+        if declared > settings.max_upload:
+            raise too_large
+        store.require_space(declared, settings.min_free)
+        path = settings.data / "uploads" / new_id()
+        digest, size = hashlib.sha256(), 0
+        try:
+            with path.open("xb") as f:
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    if size > settings.max_upload:
+                        raise too_large
+                    digest.update(chunk)
+                    f.write(chunk)
+                    if size % (64 * 1024 * 1024) < len(chunk):
+                        store.require_space(0, settings.min_free)
+                f.flush()
+                await asyncio.to_thread(os.fsync, f.fileno())
+            if size == 0:
+                raise ApiError(422, "invalid_file", "The file is empty")
+            if declared and size != declared:
+                raise ApiError(400, "incomplete_upload", "The upload was interrupted")
+            check_upload(path, name, settings)
+            return store.add_asset(project, path, name, size, digest.hexdigest())
+        except OSError as e:
+            log.error("Upload failed: %s", e)
+            raise ApiError(507, "storage_full", "The server could not store the file") from e
+        finally:
+            path.unlink(missing_ok=True)
+
+    @app.post("/api/v1/projects/{project}/commands")
+    async def command(project: str, body: Command):
+        return await finish(sessions.run(project, body.command, body.expectedRevision, body.requestId))
+
+    @app.post("/api/v1/projects/{project}/save")
+    async def save(project: str, body: Save):
+        return await finish(sessions.save(project, body.expectedRevision))
+
+    @app.get("/api/v1/projects/{project}/parts/{part}/mesh")
+    async def mesh(project: str, part: int, revision: int, request: Request, lod: int = 0):
+        """uint32 layout size, layout (JSON padded with spaces to 4 bytes), mesh buffer."""
+        if lod not in LEVELS:
+            raise ApiError(422, "invalid_request", f"lod is one of {sorted(LEVELS)}")
+        known = request.headers.get("if-none-match", "")
+        tag, layout, payload = await finish(sessions.mesh(project, part, revision, lod, known))
+        headers = {"ETag": tag, "Cache-Control": "private, no-cache"}
+        if layout is None:
+            return Response(status_code=304, headers=headers)
+        head = json.dumps(layout).encode()
+        head += b" " * (-len(head) % 4)
+        return Response(
+            struct.pack("<I", len(head)) + head + payload,
+            media_type="application/octet-stream",
+            headers=headers,
+        )
+
+    @app.websocket("/api/v1/events")
+    async def events(socket: WebSocket, project: str):
+        """Tells that something changed; the browser then fetches the project. The first message
+        is the state at the time of connecting, so nothing is missed in between."""
+        await socket.accept()
+        try:
+            await sessions.get(project)
+        except ApiError as e:
+            return await socket.close(1008, e.body["error"]["code"])
+        session, queue = sessions.open[project], asyncio.Queue()
+        session.listeners.add(queue)
+        queue.put_nowait({"type": "project", **session.status()})
+
+        async def push():
+            while True:
+                await socket.send_json(await queue.get())
+
+        sender = asyncio.create_task(push())
+        try:
+            while True:
+                await socket.receive_text()
+        except WebSocketDisconnect:
+            pass
+        finally:
+            sender.cancel()
+            session.listeners.discard(queue)
+
+    # --- the web client ------------------------------------------------------------------
+
+    if settings.web:
+        web = settings.web.resolve()
+
+        @app.get("/{path:path}", include_in_schema=False)
+        async def client(path: str):
+            if path.startswith("api/"):
+                raise ApiError(404, "not_found", "Not found")
+            file = (web / path).resolve()
+            if not file.is_relative_to(web) or not file.is_file():
+                file = web / "index.html"
+            hashed = file.parent.name == "assets"  # Vite puts a content hash in these names
+            cache = "public, max-age=31536000, immutable" if hashed else "no-cache"
+            return FileResponse(file, headers={"Cache-Control": cache})
+
+    return app

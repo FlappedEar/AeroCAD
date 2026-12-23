@@ -1,0 +1,89 @@
+# AeroCAD Web: gateway API
+
+The gateway ([server/](https://github.com/FlappedEar/AeroCAD/tree/main/server)) is the only program the
+browser talks to. The machine-readable contract is served at `/api/openapi.json` after login. This page
+explains the rules that a schema cannot express.
+
+## Routes
+
+| Route | Purpose |
+|---|---|
+| `GET /api/health` | The process answers. No login. |
+| `GET /api/ready` | Data disk writable, catalogue readable, free space, a worker starts. Without login only `ready` or `unavailable` (503); with login also versions, commit, open and unsaved projects. |
+| `POST /api/v1/login`, `/logout` | Password to cookie and back. |
+| `GET`, `POST /api/v1/projects` | List, create. |
+| `GET /api/v1/projects/{id}` | Parts, bounds, units, history, revision, save state. |
+| `POST /api/v1/projects/{id}/assets?name=` | Upload a file as the raw request body. |
+| `POST /api/v1/projects/{id}/commands` | One action: `import`, `rename`, `set_visible`, `undo`, `redo`. |
+| `POST /api/v1/projects/{id}/save` | Durable save. |
+| `GET /api/v1/projects/{id}/parts/{part}/mesh?revision=&lod=` | Binary mesh. |
+| `WS /api/v1/events?project=` | Tells that something changed: revision, unsaved changes, and the last save with its time. |
+
+Errors are `{"error": {"code", "message", ...}}`. `code` is stable, `message` is for people. Server paths
+never appear in answers.
+
+## Revisions and conflicts
+
+Every accepted change gives the project a new **revision**. A change or save names the revision it was
+made against (`expectedRevision`). If the project has moved on, the answer is `409 stale_revision` with the
+current revision and nothing happens; the browser loads the new state.
+
+Every change also carries a `requestId` chosen by the browser. Repeating a request (after a lost
+connection) returns the first answer and does not apply the change twice. The same ID with other content
+is refused (`422 request_reused`).
+
+## Saving
+
+1. The worker writes a **new** file next to the earlier ones.
+2. A second, fresh worker opens that file. Parts, names, visibility, colours and the digest of all
+   imported geometry must match the session. Bodies made by features are rebuilt on opening, so only their
+   identity is compared.
+3. The catalogue switches to the new file in one transaction.
+
+A failure at any step leaves the previous save in place and the unsaved work in the session. The last 20
+saves are kept. Older files are deleted after the switch; when that fails, the new save still counts, the
+server logs a warning, and the next start moves the file to `orphans/`.
+
+At most `AEROCAD_MAX_WORKERS` projects (4) are open at once, also when several are opened at the same
+moment. The one unused for longest makes room; projects with unsaved changes or shown in a browser never
+do, and then the answer is `503 too_many_projects`. The check of a save runs in one more, short-lived process.
+
+Changes since the last save live only in the worker. When it crashes or the service restarts they are
+gone: the project reopens from the last save under a new revision with `lostChanges: true`, and tabs that
+still show the lost work get a conflict instead of writing over it.
+
+## Meshes
+
+The answer is `uint32` layout size, the layout as JSON (padded to 4 bytes), then the buffer described in
+[Project worker](worker.md). `lod` 0 is the full mesh, 1 up to 1.5 million and 2 up to 400 000
+triangles; `reduced` in the layout says whether detail is missing. The ETag is the digest of the geometry,
+so a rename or an undo to the same shape costs no transfer. A request for a revision in which the part had
+another shape gets `409`.
+
+## Access
+
+- One operator. The password hash (scrypt) is in a file outside the data folder; the cookie is
+  `HttpOnly`, `SameSite=Strict` and, on HTTPS, `Secure`. Ten wrong passwords in a minute pause the login.
+- `Host` must be one of the configured addresses and every change must come from the same origin. This
+  stops requests by other web pages and DNS rebinding.
+- The browser names projects, parts and uploads by ID. There is no action that takes a path or an engine
+  command.
+- Uploads: known file types, 2 GB each, never filling the disk below the reserve. A 3MF archive that
+  expands to more than 8 GB is refused.
+- Each worker has a memory limit and a clean environment.
+
+## Development
+
+```bash
+cmake -S . -B build/headless -G Ninja -DCMAKE_BUILD_TYPE=Release -DAEROCAD_BUILD_APP=OFF
+cmake --build build/headless
+python3 -m venv build/venv && build/venv/bin/pip install -e "server[test]"
+cd server && ../build/venv/bin/python -m pytest && ../build/venv/bin/ruff check . && ../build/venv/bin/ruff format --check .
+```
+
+The tests run the real worker (`AEROCAD_WORKER` names another one). They cover conflicts, repeated
+requests, corrupt files, worker crashes, interrupted and damaged saves, a full disk, isolation between
+projects and denied access.
+
+`server/requirements.lock` pins what the image installs, with hashes. Update it with
+`pip-compile --generate-hashes --strip-extras -o requirements.lock pyproject.toml` on Linux.

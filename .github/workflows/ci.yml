@@ -82,3 +82,38 @@ jobs:
       - name: ccache stats
         if: always()
         run: ccache --show-stats
+
+  web:
+    name: AeroCAD Web (gateway)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install dependencies
+        run: |
+          echo 'Acquire::Retries "5"; Acquire::http::Timeout "30"; Acquire::https::Timeout "30";' | sudo tee /etc/apt/apt.conf.d/80-ci-retries
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build ccache \
+            libocct-data-exchange-dev libocct-modeling-algorithms-dev libocct-foundation-dev \
+            libocct-modeling-data-dev libocct-ocaf-dev libocct-visualization-dev libtbb-dev \
+            nlohmann-json3-dev libpugixml-dev
+      - uses: ./.github/actions/ccache
+        with:
+          key: web
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: server/pyproject.toml
+      - name: Build the worker without Qt
+        run: |
+          cmake -S . -B build/headless -G Ninja -DCMAKE_BUILD_TYPE=Release -DAEROCAD_BUILD_APP=OFF \
+            -DAEROCAD_BUILD_TESTS=OFF -DAEROCAD_WARNINGS_AS_ERRORS=ON \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          cmake --build build/headless --target aerocad_worker
+      - name: Gateway
+        working-directory: server
+        run: |
+          pip install -e ".[test]"
+          ruff check . && ruff format --check .
+          python -m pytest

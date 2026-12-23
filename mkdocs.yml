@@ -83,6 +83,7 @@ nav:
   - AeroCAD Web:
       - Overview and architecture: web/index.md
       - Project worker: web/worker.md
+      - Gateway API: web/api.md
       - Parity matrix: web/parity.md
   - Developers:
       - Building: building.md
