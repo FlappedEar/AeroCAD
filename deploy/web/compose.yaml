@@ -11,12 +11,12 @@ services:
     user: "10001:10001"
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    # Only this machine; other computers come through an SSH tunnel until HTTPS is in place.
-    ports: ["127.0.0.1:${AEROCAD_PORT:?}:8796"]
+    # One address: loopback, or the one in the private network given with --address.
+    ports: ["${AEROCAD_ADDRESS:?}:${AEROCAD_PORT:?}:8796"]
     networks: [aerocad]
     environment:
       AEROCAD_BIND: 0.0.0.0
-      AEROCAD_ORIGINS: http://localhost:${AEROCAD_PORT},http://127.0.0.1:${AEROCAD_PORT}
+      AEROCAD_ORIGINS: http://localhost:${AEROCAD_PORT},http://127.0.0.1:${AEROCAD_PORT},http://${AEROCAD_ADDRESS}:${AEROCAD_PORT}
       AEROCAD_PASSWORD_FILE: /config/password
       AEROCAD_MAX_WORKERS: "3"
       AEROCAD_WORKER_MEMORY: "6442450944"

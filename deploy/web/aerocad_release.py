@@ -8,8 +8,10 @@ own folder and its own backup repository, and nothing else. See docs/web/deploym
 
 import argparse
 import contextlib
+import errno
 import fcntl
 import getpass
+import ipaddress
 import json
 import os
 import re
@@ -91,6 +93,7 @@ class Staging:
         self.data, self.config = root / "data", root / "config"
         self.container = f"gmk-{PROJECT}"
         self.state_file = root / "state.json"
+        self.address = self.state.get("address", "127.0.0.1")
 
     # --- state ---------------------------------------------------------------------------
 
@@ -134,6 +137,15 @@ class Staging:
 
     # --- checks --------------------------------------------------------------------------
 
+    def listen_on(self, address: str):
+        """One address of the private network. Never every interface, never a public address."""
+        try:
+            ip = ipaddress.IPv4Address(address)
+        except ValueError:
+            raise Problem(f"{address} is not an IPv4 address") from None
+        need(ip.is_private and not ip.is_unspecified, f"{address} is not an address of a private network")
+        self.address = address
+
     def preflight(self, release: Release):
         need(os.uname().machine == "x86_64" or os.environ.get("AEROCAD_REHEARSAL"), "The image is for x86_64")
         for tool in ("docker",):
@@ -149,8 +161,9 @@ class Staging:
         with socket.socket() as probe:
             probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
-                probe.bind(("127.0.0.1", self.port))
-            except OSError:
+                probe.bind((self.address, self.port))
+            except OSError as e:
+                need(e.errno != errno.EADDRNOTAVAIL, f"This machine does not have the address {self.address}")
                 need(ours, f"Port {self.port} is used by something else")
 
         info = json.loads(run("docker", "info", "--format", "{{json .}}"))
@@ -186,6 +199,7 @@ class Staging:
             "HOME": os.environ.get("HOME", "/root"),
             "AEROCAD_IMAGE": release.image,
             "AEROCAD_CONTAINER": self.container,
+            "AEROCAD_ADDRESS": self.address,
             "AEROCAD_PORT": str(self.port),
             "AEROCAD_ROOT": str(self.root),
         }
@@ -203,10 +217,17 @@ class Staging:
         need(info["Image"] == self.check_image(release), "The running container uses another image")
         need(self.answers(), "The page does not answer")
 
+    def url(self) -> str:
+        """Where the running container listens; an older release may know only loopback."""
+        info = self.inspect()
+        bindings = info["HostConfig"]["PortBindings"] if info else {}
+        address = bindings["8796/tcp"][0]["HostIp"] if bindings else self.address
+        return f"http://{address}:{self.port}"
+
     def answers(self) -> bool:
         with contextlib.suppress(OSError, urllib.error.URLError):
             for path in ("/api/ready", "/"):
-                with urllib.request.urlopen(f"http://127.0.0.1:{self.port}{path}", timeout=20) as answer:
+                with urllib.request.urlopen(self.url() + path, timeout=20) as answer:
                     if answer.status != 200:
                         return False
             return True
@@ -270,22 +291,25 @@ class Staging:
             if old:
                 self.need_readable_by(release)
                 self.need_opened_by(release, self.snapshot())
-            say("Starting")
+            say(f"Starting on {self.address}")
             try:
                 self.start(release)
             except (Problem, subprocess.TimeoutExpired) as e:
                 self.show_log()
                 if old and old != release.commit:
                     say("The new version did not start. Going back")
+                    self.address = self.state.get("address", "127.0.0.1")
                     self.start(self.release(old))
                     raise Problem(f"{e}. The previous version {old[:7]} runs again") from e
                 self.compose(release, "down")
                 raise Problem(f"{e}. Nothing is running, the data is kept in {self.data}") from e
             previous = self.state["previous"] if old == release.commit else old
-            self.record("deploy", release.commit, current=release.commit, previous=previous)
+            self.record(
+                "deploy", release.commit, current=release.commit, previous=previous, address=self.address
+            )
             self.drop_old_releases()
         self.report_neighbours(before, neighbours)
-        say(f"Running: commit {release.commit}, http://127.0.0.1:{self.port} on this machine only")
+        say(f"Running: commit {release.commit}, open {self.url()}")
 
     def rollback(self):
         with self.lock():
@@ -303,7 +327,7 @@ class Staging:
                 self.start(current)
                 raise Problem(f"{e}. {current.commit[:7]} runs again") from e
             self.record("rollback", previous.commit, current=previous.commit, previous=current.commit)
-        say(f"Running: commit {previous.commit}")
+        say(f"Running: commit {previous.commit}, open {self.url()}")
 
     def need_readable_by(self, release: Release):
         """An older program must not open newer data. Such a way back goes through a backup."""
@@ -350,7 +374,7 @@ class Staging:
             "restarts": info and info["RestartCount"],
             "image": info and info["Image"],
             "imageCommit": image and image["Config"]["Labels"].get("org.opencontainers.image.revision"),
-            "address": f"http://127.0.0.1:{self.port}",
+            "address": self.url(),
             "answers": self.answers(),
             "snapshots": sorted(p.name for p in (self.root / "snapshots").glob("2*")),
             "lastActions": state["history"][-5:],
@@ -580,6 +604,7 @@ def main() -> int:
         sub.add_argument(
             "--watch", action="append", default=[], help="address of a service that must not change"
         )
+        sub.add_argument("--address", help="address of this machine to listen on; remembered")
     sub = commands.add_parser("backup")
     sub.add_argument("--repository", help="restic repository, needed the first time")
     sub.add_argument("--rclone-config", type=Path)
@@ -590,6 +615,8 @@ def main() -> int:
     try:
         need(os.geteuid() == 0, "Run this with sudo")
         staging = Staging(args.root, args.port)
+        if getattr(args, "address", None):
+            staging.listen_on(args.address)
         if args.command == "preflight":
             staging.preflight(Release(args.bundle.resolve()))
             say("Preflight passed. Nothing was changed")

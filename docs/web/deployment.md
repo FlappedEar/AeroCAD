@@ -3,13 +3,11 @@
 One container, `gmk-aerocad-staging` (Compose project `aerocad-staging`, service `app`), with its own network,
 folder and backup repository. There is no production deployment yet, and nothing here touches other services.
 
-It listens on the server's loopback address only. Reach it through an SSH tunnel until login over private HTTPS
-has been set up:
+Open `http://<address of the server>:8796` in the private network and log in. The address is given once with
+`--address` and remembered; it has to be a private one of that machine. Without it the page listens on loopback only.
 
-```bash
-ssh -N -L 8796:127.0.0.1:8796 <server>
-# then open http://localhost:8796
-```
+There is no HTTPS yet: the password and the models cross the private network unencrypted. Do not forward this port
+to the internet.
 
 ## Install or update
 
@@ -17,7 +15,7 @@ On the development machine, from a clean commit:
 
 ```bash
 deploy/web/bundle                 # builds linux/amd64, runs the tests inside the image, writes build/bundle/<commit>
-deploy/web/ship <server> --watch http://<another service on the server>/
+deploy/web/ship <server> --address <address of the server> --watch http://<another service on the server>/
 ```
 
 `bundle` needs Docker with buildx. `DOCKER="colima ssh -p <profile> -- docker"` uses the one inside a Colima machine.
@@ -97,7 +95,10 @@ logs of 3 × 10 MB. Every worker is limited to 6 GB and is the first to end when
 
 ## What has been checked
 
-2026-12-23, in a local Linux virtual machine (arm64, the amd64 image emulated), **not on the server yet**:
+2026-12-23 on the server: preflight, first installation, self-test in the image, the other services unchanged.
+Browser tests, a rollback and a large scan are still to be checked there.
+
+2026-12-23, in a local Linux virtual machine (arm64, the amd64 image emulated):
 
 - install, repeat, update, rollback and return, with another container that was not touched;
 - refusals: port or container name taken, incomplete bundle, missing marker, older data format, two runs at once;
