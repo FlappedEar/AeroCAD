@@ -8,10 +8,14 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
 ## What works
 
 - Log in, create and open projects.
-- Import by button or by dropping a file on the window. STL, OBJ and PLY files carry no unit, so the import asks.
+- Import by button or by dropping a file on the window. STL, OBJ, PLY and BREP files
+  carry no unit, so the import asks.
 - Parts with visibility and names, triangle count, size in mm, source file.
 - Undo, redo, save with a visible state. Leaving with unsaved changes asks first.
-- Other tabs follow every change. A change made against an old state is refused, and the current state is shown.
+- Other tabs follow every change and every save. A change made against an old state is refused, and the current
+  state is shown.
+- When another tab renames a part while its name is being typed here, the other name stays, and a message offers
+  to use the typed one.
 - After a crash of the modelling process the last save is loaded and the loss is announced.
 
 ## Navigation

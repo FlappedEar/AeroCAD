@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { createWithScan, expect, importFile, newSession, part, rename, save, saveState, shown, test } from "./server";
+import path from "node:path";
+import { BOX, createWithScan, expect, importFile, newSession, part, rename, save, saveState, SCAN, shown, test } from "./server";
 
 test("import, inspect, rename, undo, redo, save, restart and reopen", async ({ browser, server, app }) => {
   await createWithScan(app, "Journey");
@@ -115,6 +116,30 @@ test("hidden parts disappear, and keys typed into a name stay there", async ({ a
   await app.getByLabel("Part name").fill("never");
   await app.keyboard.press("Escape");
   await expect(part(app)).toHaveText("v shaped");
+});
+
+test("a file without a unit asks for it", async ({ app }) => {
+  await app.getByLabel("Name of the new project").fill("Inches");
+  await app.keyboard.press("Enter");
+  const choose = async (file: string) => {
+    const chooser = app.waitForEvent("filechooser");
+    await app.getByRole("button", { name: "Import" }).click();
+    await (await chooser).setFiles(file);
+  };
+  const dialog = app.getByRole("dialog");
+  const unit = dialog.getByLabel("Unit of the file");
+  await choose(BOX);
+  await unit.selectOption("Inches");
+  await dialog.getByRole("button", { name: "Import" }).click();
+  await part(app).click();
+  await expect(app.getByTestId("size")).toHaveText("254 × 101.6 × 50.8 mm"); // 10 × 4 × 2 in
+
+  for (const [file, asks] of [["dome.stl", true], ["dome.obj", true], ["dome.step", false], ["dome.3mf", false]] as const) {
+    await choose(path.join(path.dirname(SCAN), file));
+    await expect(dialog).toContainText(file);
+    await expect(unit).toHaveCount(asks ? 1 : 0);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+  }
 });
 
 test("a big scan is shown reduced, says so, and can be shown in full", async ({ app }) => {

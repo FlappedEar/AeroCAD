@@ -20,6 +20,64 @@ test("a second tab follows changes, and a conflicting edit is refused", async ({
   await expect(stale.getByRole("alert")).toContainText("changed in another window");
   await expect(part(stale)).toHaveText("From the first tab");
   await expect(part(app)).toHaveText("From the first tab");
+  await stale.getByRole("button", { name: "Dismiss" }).click();
+  await expect(stale.getByRole("alert")).toBeHidden();
+  await expect(part(app)).toHaveText("From the first tab");
+});
+
+test("a rename typed while another tab renames the part waits for a decision", async ({ app }) => {
+  await createWithScan(app, "Two names");
+  const other = await app.context().newPage();
+  await other.goto(app.url());
+  await expect(part(other)).toHaveText("dome_scan");
+
+  const typed = app.getByLabel("Part name");
+  await part(app).dblclick();
+  await typed.pressSequentially("Mine");
+  await rename(other, "Theirs");
+  await expect(part(other)).toHaveText("Theirs");
+  // The other change has reached this tab: what the row offers follows the new name.
+  await expect(app.getByRole("button", { name: "Hide Theirs" })).toBeVisible();
+  await expect(typed).toHaveValue("Mine");
+  await app.keyboard.press("Enter");
+  await expect(app.getByRole("alert")).toContainText("changed in another window and is now called “Theirs”");
+  await expect(part(app)).toHaveText("Theirs");
+  await expect(part(other)).toHaveText("Theirs");
+
+  await app.getByRole("button", { name: "Rename to “Mine”" }).click();
+  await expect(part(app)).toHaveText("Mine");
+  await expect(part(other)).toHaveText("Mine");
+  await expect(app.getByRole("alert")).toBeHidden();
+
+  // A change of something else does not get in the way.
+  await part(app).dblclick();
+  await typed.pressSequentially("Final");
+  await other.getByRole("button", { name: "Hide Mine" }).click();
+  await expect(app.getByRole("button", { name: "Show Mine" })).toBeVisible();
+  await app.keyboard.press("Enter");
+  await expect(part(other)).toHaveText("Final");
+  await expect(app.getByRole("alert")).toBeHidden();
+});
+
+test("a save in one tab shows as saved in the other", async ({ app }) => {
+  await createWithScan(app, "Saved elsewhere");
+  const other = await app.context().newPage();
+  await other.goto(app.url());
+  const button = other.getByRole("button", { name: "Save", exact: true });
+  await expect(saveState(other)).toHaveText("Unsaved changes");
+  await expect(button).toBeEnabled();
+  await save(app);
+  const first = await saveState(app).innerText();
+  await expect(saveState(other)).toHaveText(first);
+  await expect(button).toBeDisabled();
+
+  await rename(other, "Again");
+  await expect(saveState(app)).toHaveText("Unsaved changes");
+  await app.waitForTimeout(1100); // the time shown has whole seconds
+  await save(other);
+  const second = await saveState(other).innerText();
+  expect(second).not.toBe(first);
+  await expect(saveState(app)).toHaveText(second);
 });
 
 test("a corrupt file is refused and nothing changes", async ({ app }) => {

@@ -19,12 +19,12 @@ import { Viewport } from "./Viewport";
 
 const ACCEPT = ".stl,.obj,.ply,.3mf,.step,.stp,.iges,.igs,.brep";
 /** These files carry no unit. */
-const UNITLESS = /\.(stl|obj|ply)$/i;
+const UNITLESS = /\.(stl|obj|ply|brep)$/i;
 const UNITS = { mm: "Millimetres", cm: "Centimetres", m: "Metres", in: "Inches", ft: "Feet", um: "Micrometres" };
 const MAC = navigator.platform.startsWith("Mac");
 const keys = (key: string) => (MAC ? `⌘${key}` : `Ctrl+${key}`);
 
-type Notice = { text: string; kind: "error" | "warning" };
+type Notice = { text: string; kind: "error" | "warning"; offer?: { label: string; accept: () => void } };
 
 const length = (mm: number) => mm.toLocaleString("en-US", { maximumFractionDigits: 2 });
 const size = ({ size: [x, y, z] }: Bounds) => `${length(x)} × ${length(y)} × ${length(z)} mm`;
@@ -86,6 +86,37 @@ export function Editor({ id, onLoggedOut }: { id: string; onLoggedOut: () => voi
         const { project, result } = await runCommand(id, current.revision, command);
         if (result.warnings?.length) setNotice({ text: result.warnings.join(" "), kind: "warning" });
         return project;
+      });
+    },
+    [id, change],
+  );
+
+  /** `from` is the name the user saw when they began to type. When somebody else has given the part
+   *  another name since, that one stays until the user decides. */
+  const rename = useCallback(
+    (part: number, from: string, name: string) => {
+      setNotice(null);
+      return change(async (current) => {
+        const taken = (now: Project) => {
+          const given = now.parts.find((p) => p.id === part)?.name;
+          if (given === undefined || given === from || given === name) return false;
+          setNotice({
+            text: `Not renamed: the part was changed in another window and is now called “${given}”.`,
+            kind: "warning",
+            offer: { label: `Rename to “${name}”`, accept: () => void rename(part, given, name) },
+          });
+          return true;
+        };
+        if (taken(current)) return current;
+        try {
+          return (await runCommand(id, current.revision, { action: "rename", part, name })).project;
+        } catch (e) {
+          // The other change can be on its way to this tab.
+          if (!(e instanceof ApiError && e.code === "stale_revision")) throw e;
+          const now = await getProject(id);
+          if (taken(now)) return now;
+          throw e;
+        }
       });
     },
     [id, change],
@@ -228,9 +259,9 @@ export function Editor({ id, onLoggedOut }: { id: string; onLoggedOut: () => voi
               renaming={p.id === renaming}
               onSelect={() => setSelected(p.id)}
               onRename={() => setRenaming(p.id)}
-              onNamed={(name) => {
+              onNamed={(from, name) => {
                 setRenaming(null);
-                if (name && name !== p.name) void run({ action: "rename", part: p.id, name });
+                if (name && name !== from) void rename(p.id, from, name);
               }}
               onToggle={() => run({ action: "set_visible", part: p.id, visible: !p.visible })}
             />
@@ -266,6 +297,7 @@ export function Editor({ id, onLoggedOut }: { id: string; onLoggedOut: () => voi
         {notice && (
           <p className={`notice ${notice.kind}`} role="alert">
             {notice.text}
+            {notice.offer && <button onClick={notice.offer.accept}>{notice.offer.label}</button>}
             <button className="tool" aria-label="Dismiss" onClick={() => setNotice(null)}><Icon name="close" /></button>
           </p>
         )}
@@ -314,11 +346,12 @@ function PartRow(props: {
   renaming: boolean;
   onSelect: () => void;
   onRename: () => void;
-  onNamed: (name: string | null) => void;
+  onNamed: (from: string, name: string | null) => void;
   onToggle: () => void;
 }) {
   const { part } = props;
   const cancelled = useRef(false);
+  const before = useRef(part.name); // the name when typing began; events can change part.name meanwhile
   return (
     <li className={props.selected ? "selected" : ""} data-testid="part">
       <button
@@ -338,13 +371,14 @@ function PartRow(props: {
           autoFocus
           onFocus={(e) => {
             cancelled.current = false;
+            before.current = part.name;
             e.target.select();
           }}
           onKeyDown={(e) => {
             if (e.key === "Escape") cancelled.current = true;
             if (e.key === "Escape" || e.key === "Enter") e.currentTarget.blur();
           }}
-          onBlur={(e) => props.onNamed(cancelled.current ? null : e.target.value.trim())}
+          onBlur={(e) => props.onNamed(before.current, cancelled.current ? null : e.target.value.trim())}
         />
       ) : (
         <button className="name" aria-pressed={props.selected} title="Rename: F2 or double click"
