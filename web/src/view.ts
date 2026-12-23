@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The 3D view: millimetres, Z up, front view looks along +Y. Navigation follows the desktop
-// application (docs/ui.md): right drag orbits about the point under the pointer, Shift+right or
-// middle drag pans, the wheel zooms towards the pointer, a double click fits.
+// application (docs/ui.md): drags orbit about the point under the pointer or pan (navigation.ts), the
+// wheel zooms towards the pointer, a double click fits. One finger orbits, two pan and zoom.
 
 import * as THREE from "three";
 import { toCreasedNormals } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Bounds, Mesh, Plane, Ray, Vec3 } from "./api";
+import { dragMove, type Move, type Scheme } from "./navigation";
 
 const ORBIT_PER_PIXEL = THREE.MathUtils.degToRad(0.3);
+const ZOOM_PER_PIXEL = 1.005;
 const ANIMATION_MS = 250;
 const FOV = 40;
 const UP = new THREE.Vector3(0, 0, 1);
@@ -40,12 +42,18 @@ export class View {
   onMenu: (part: number, x: number, y: number) => void = () => {};
   /** Called after every frame with the camera's rotation, for the axis triad. */
   onFrame: (rotation: THREE.Quaternion) => void = () => {};
+  scheme: Scheme = "fusion";
 
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
   private readonly pickScene = new THREE.Scene();
   private readonly pickTarget = new THREE.WebGLRenderTarget(1, 1, { type: THREE.FloatType });
+  /** Where the view looks from, in both projections. */
   private readonly camera = new THREE.PerspectiveCamera(FOV);
+  private readonly parallel = new THREE.OrthographicCamera();
+  private orthographic = false;
+  /** The parallel projection shows things as big as the perspective one at this distance. */
+  private size = 300;
   private readonly parts = new Map<number, Shown>();
   private grid: THREE.Group | null = null;
   private bounds = new THREE.Sphere(new THREE.Vector3(), 100);
@@ -55,6 +63,8 @@ export class View {
   private hovered: number | null = null;
   private frame = 0;
   private animation = 0;
+  /** Where the running animation ends. */
+  private goal: { rotation: THREE.Quaternion; target: THREE.Vector3; distance: number } | null = null;
   private colors!: Colors;
   private readonly stop = new AbortController();
   /** What every material is clipped by: the section, or nothing. */
@@ -88,7 +98,7 @@ export class View {
   dispose() {
     this.stop.abort();
     cancelAnimationFrame(this.frame);
-    cancelAnimationFrame(this.animation);
+    this.halt();
     for (const id of [...this.parts.keys()]) this.removePart(id);
     this.showCut(null);
     this.renderer.dispose();
@@ -298,7 +308,8 @@ export class View {
     const target = sphere(bounds) ?? this.bounds;
     const vertical = THREE.MathUtils.degToRad(FOV) / 2;
     const half = Math.min(vertical, Math.atan(Math.tan(vertical) * this.camera.aspect));
-    this.moveTo(from ? facing(from) : this.camera.quaternion, target.center, (target.radius / Math.sin(half)) * 1.05);
+    const rotation = from ? facing(from) : (this.goal?.rotation ?? this.camera.quaternion);
+    this.moveTo(rotation, target.center, (target.radius / Math.sin(half)) * 1.05);
   }
 
   /** The start view, or the standard view of a side, edge or corner of the ViewCube. */
@@ -306,35 +317,59 @@ export class View {
     this.fit(null, from);
   }
 
+  /** Changes the projection and keeps the size of the model. */
+  project(orthographic: boolean) {
+    if (this.orthographic === orthographic) return;
+    const { position, quaternion } = this.camera;
+    if (orthographic) this.size = this.depth();
+    else position.addScaledVector(forward(quaternion), this.toMiddle() - this.size);
+    this.orthographic = orthographic;
+    this.requestFrame();
+  }
+
   /** Turns by quarter turns: `right` shows more of the model's right side, `up` more of its top. */
   turn(right: number, up: number) {
     const quarter = Math.PI / 2;
-    const turn = this.turning(right * quarter, -up * quarter);
-    const depth = this.depth();
-    // About the middle of the picture at the depth of the model.
-    const target = forward(this.camera.quaternion).multiplyScalar(depth).add(this.camera.position);
-    this.moveTo(turn.multiply(this.camera.quaternion), target, depth);
+    // A second turn starts from where the first one ends.
+    const { rotation, target, distance } = this.goal ?? this.aim();
+    this.moveTo(this.turning(rotation, right * quarter, -up * quarter).multiply(rotation), target, distance);
   }
 
   /** A drag on the ViewCube, in pixels. */
   drag(dx: number, dy: number) {
-    cancelAnimationFrame(this.animation);
+    this.halt();
     this.orbit(dx, dy, this.bounds.center);
   }
 
-  /** Distance to the middle of the model along the view. */
+  /** Distance to the middle of the model along the view; negative when it is behind the eye. */
+  private toMiddle() {
+    return this.bounds.center.clone().sub(this.camera.position).dot(forward(this.camera.quaternion));
+  }
+
   private depth() {
-    const depth = this.bounds.center.clone().sub(this.camera.position).dot(forward(this.camera.quaternion));
-    return Math.max(depth, this.bounds.radius * 0.1);
+    return Math.max(this.toMiddle(), this.bounds.radius * 0.1);
+  }
+
+  /** What the view turns about: the middle of the picture at the depth of the model. */
+  private aim() {
+    const rotation = this.camera.quaternion.clone();
+    const depth = this.depth();
+    const target = forward(rotation).multiplyScalar(depth).add(this.camera.position);
+    return { rotation, target, depth, distance: this.orthographic ? this.size : depth };
+  }
+
+  private halt() {
+    cancelAnimationFrame(this.animation);
+    this.goal = null;
   }
 
   /** Swings the camera about the model instead of taking the straight way through it. */
   private moveTo(rotation: THREE.Quaternion, target: THREE.Vector3, distance: number) {
-    cancelAnimationFrame(this.animation);
+    this.halt();
     const { position, quaternion } = this.camera;
-    const start = { rotation: quaternion.clone(), distance: this.depth(), target: position.clone() };
-    start.target.addScaledVector(forward(start.rotation), start.distance);
-    const end = { rotation: rotation.clone(), target: target.clone() };
+    const start = this.aim();
+    const end = { rotation: rotation.clone(), target: target.clone(), distance };
+    this.goal = end;
     this.focus = distance;
     const from = performance.now();
     const step = () => {
@@ -343,16 +378,17 @@ export class View {
       quaternion.slerpQuaternions(start.rotation, end.rotation, s);
       position
         .lerpVectors(start.target, end.target, s)
-        .addScaledVector(forward(quaternion), -THREE.MathUtils.lerp(start.distance, distance, s));
+        .addScaledVector(forward(quaternion), -THREE.MathUtils.lerp(start.depth, distance, s));
+      this.size = THREE.MathUtils.lerp(start.distance, distance, s);
       this.requestFrame();
       if (t < 1) this.animation = requestAnimationFrame(step);
+      else this.goal = null;
     };
     step();
   }
 
   /** The rotation of the camera for a turn about the vertical and then up or down, in radians. */
-  private turning(yaw: number, pitch: number) {
-    const { quaternion } = this.camera;
+  private turning(quaternion: THREE.Quaternion, yaw: number, pitch: number) {
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(quaternion);
     // Upside down, a drag to the right must still turn the model to the right.
     const upright = new THREE.Vector3(0, 1, 0).applyQuaternion(quaternion).z >= -1e-6 ? 1 : -1;
@@ -363,7 +399,7 @@ export class View {
 
   private orbit(dx: number, dy: number, pivot: THREE.Vector3) {
     const { position, quaternion } = this.camera;
-    const turn = this.turning(-dx * ORBIT_PER_PIXEL, -dy * ORBIT_PER_PIXEL);
+    const turn = this.turning(quaternion, -dx * ORBIT_PER_PIXEL, -dy * ORBIT_PER_PIXEL);
     position.sub(pivot).applyQuaternion(turn).add(pivot);
     quaternion.premultiply(turn).normalize();
     this.requestFrame();
@@ -377,9 +413,11 @@ export class View {
     this.requestFrame();
   }
 
-  private zoom(delta: number, pivot: THREE.Vector3) {
-    cancelAnimationFrame(this.animation);
-    this.camera.position.sub(pivot).multiplyScalar(1.0015 ** delta).add(pivot);
+  /** The pivot stays where it is on the screen; a factor below 1 brings it nearer. */
+  private zoom(factor: number, pivot: THREE.Vector3) {
+    this.halt();
+    this.camera.position.sub(pivot).multiplyScalar(factor).add(pivot);
+    this.size *= factor;
     this.focus = Math.max(pivot.distanceTo(this.camera.position), 0.01);
     this.requestFrame();
   }
@@ -389,13 +427,26 @@ export class View {
   /** Draws one pixel with the part and its distance, which costs one frame at most, however many
       triangles there are. */
   private drawPick(x: number, y: number) {
-    this.clip();
-    this.camera.setViewOffset(this.host.clientWidth, this.host.clientHeight, x, y, 1, 1);
+    const camera = this.clip();
+    camera.setViewOffset(this.host.clientWidth, this.host.clientHeight, x, y, 1, 1);
     this.renderer.setRenderTarget(this.pickTarget);
     this.renderer.clear();
-    this.renderer.render(this.pickScene, this.camera);
+    this.renderer.render(this.pickScene, camera);
     this.renderer.setRenderTarget(null);
-    this.camera.clearViewOffset();
+    camera.clearViewOffset();
+  }
+
+  /** The line of sight through a pixel. */
+  private sight(x: number, y: number) {
+    const { clientWidth: width, clientHeight: height } = this.host;
+    const { position, quaternion } = this.camera;
+    if (this.orthographic) {
+      const scale = this.perPixel(this.size);
+      const aside = new THREE.Vector3((x - width / 2) * scale, (height / 2 - y) * scale, 0).applyQuaternion(quaternion);
+      return { origin: aside.add(position), direction: forward(quaternion) };
+    }
+    const direction = new THREE.Vector3((x / width) * 2 - 1, 1 - (y / height) * 2, 0.5).unproject(this.camera).sub(position);
+    return { origin: position.clone(), direction: direction.normalize() };
   }
 
   /** The visible part and point under a pixel. */
@@ -404,24 +455,25 @@ export class View {
     const pixel = new Float32Array(4);
     this.renderer.readRenderTargetPixels(this.pickTarget, 0, 0, 1, 1, pixel);
     const [part = 0, depth = 0] = pixel;
-    const { clientWidth: width, clientHeight: height } = this.host;
-    const ray = new THREE.Vector3((x / width) * 2 - 1, 1 - (y / height) * 2, 0.5)
-      .unproject(this.camera)
-      .sub(this.camera.position)
-      .normalize();
-    const along = part ? depth / ray.dot(forward(this.camera.quaternion)) : this.focus;
-    return { part: part || null, point: ray.multiplyScalar(along).add(this.camera.position) };
+    const { origin, direction } = this.sight(x, y);
+    const nothing = this.orthographic ? this.depth() : this.focus;
+    const along = part ? depth / direction.dot(forward(this.camera.quaternion)) : nothing;
+    return { part: part || null, point: origin.addScaledVector(direction, along) };
   }
 
   private ray(x: number, y: number): Ray {
     const { point } = this.pick(x, y);
-    const toPoint = point.sub(this.camera.position);
-    const tolerance = Math.max(SNAP_PIXELS * this.perPixel(toPoint.dot(forward(this.camera.quaternion))), 1e-6);
-    return { origin: this.camera.position.toArray(), direction: toPoint.normalize().toArray(), tolerance };
+    const depth = point.sub(this.camera.position).dot(forward(this.camera.quaternion));
+    const tolerance = Math.max(SNAP_PIXELS * this.perPixel(depth), 1e-6);
+    const { origin, direction } = this.sight(x, y);
+    // A parallel view also shows what is beside and behind the eye.
+    if (this.orthographic) origin.addScaledVector(direction, this.parallel.near);
+    return { origin: origin.toArray(), direction: direction.toArray(), tolerance };
   }
 
   /** Millimetres that one pixel covers at a depth. */
   private perPixel(depth: number) {
+    if (this.orthographic) depth = this.size;
     return (2 * depth * Math.tan(THREE.MathUtils.degToRad(FOV) / 2)) / this.host.clientHeight;
   }
 
@@ -456,7 +508,15 @@ export class View {
   private listen() {
     const element = this.renderer.domElement;
     const options = { signal: this.stop.signal };
-    let drag: { button: number; x: number; y: number; pivot: THREE.Vector3 | null } | null = null;
+    type Drag = { button: number; x: number; y: number; pivot: THREE.Vector3 | null; move: Move | null };
+    let drag: Drag | null = null;
+    /** Two fingers: their middle and distance, and the point between them. */
+    let pinch: { x: number; y: number; apart: number; pivot: THREE.Vector3 } | null = null;
+    const fingers = new Map<number, [number, number]>();
+    const between = () => {
+      const [[ax, ay], [bx, by]] = [...fingers.values()] as [[number, number], [number, number]];
+      return { x: (ax + bx) / 2, y: (ay + by) / 2, apart: Math.max(Math.hypot(ax - bx, ay - by), 1) };
+    };
     let wheel: { x: number; y: number; time: number; pivot: THREE.Vector3 } | null = null;
     const at = (e: MouseEvent): [number, number] => {
       const box = element.getBoundingClientRect();
@@ -467,10 +527,20 @@ export class View {
     element.addEventListener(
       "pointerdown",
       (e) => {
-        if (drag) return;
+        const touch = e.pointerType === "touch";
+        if (touch) {
+          fingers.set(e.pointerId, at(e));
+          if (fingers.size === 2) {
+            const { x, y, apart } = between();
+            this.halt();
+            pinch = { x, y, apart, pivot: this.pick(x, y).point };
+            drag = null;
+          }
+        }
+        if (drag || fingers.size > 1) return;
         element.setPointerCapture(e.pointerId);
         this.track(null);
-        drag = { button: e.button, x: e.clientX, y: e.clientY, pivot: null };
+        drag = { button: e.button, x: e.clientX, y: e.clientY, pivot: null, move: touch ? "orbit" : null };
         if (e.button === 1) e.preventDefault(); // no autoscroll
       },
       options,
@@ -478,28 +548,39 @@ export class View {
     element.addEventListener(
       "pointermove",
       (e) => {
+        if (fingers.has(e.pointerId)) fingers.set(e.pointerId, at(e));
+        if (pinch && fingers.size === 2) {
+          const now = between();
+          this.zoom(pinch.apart / now.apart, pinch.pivot);
+          this.pan(now.x - pinch.x, now.y - pinch.y, pinch.pivot);
+          Object.assign(pinch, now);
+          return;
+        }
         if (!drag) return e.pointerType === "touch" ? undefined : this.track(at(e));
         const dx = e.clientX - drag.x;
         const dy = e.clientY - drag.y;
         if (!drag.pivot) {
           if (Math.hypot(dx, dy) < 4) return;
+          drag.move ??= dragMove(this.scheme, drag.button, e);
           // Only now: a click must not stop the camera half way to a view.
-          if (drag.button !== 0) cancelAnimationFrame(this.animation);
+          if (drag.move) this.halt();
           const [x, y] = at(e);
           drag.pivot = this.pick(x - dx, y - dy).point;
         }
         drag.x = e.clientX;
         drag.y = e.clientY;
-        if (drag.button === 0) return;
-        const orbits = (drag.button === 2) !== e.shiftKey;
-        if (orbits) this.orbit(dx, dy, drag.pivot);
-        else this.pan(dx, dy, drag.pivot);
+        if (drag.move === "orbit") this.orbit(dx, dy, drag.pivot);
+        else if (drag.move === "pan") this.pan(dx, dy, drag.pivot);
+        else if (drag.move === "zoom") this.zoom(ZOOM_PER_PIXEL ** dy, drag.pivot);
       },
       options,
     );
     element.addEventListener(
       "pointerup",
       (e) => {
+        fingers.delete(e.pointerId);
+        // The finger that stays does nothing until it is lifted too: it would turn the view by accident.
+        if (!fingers.size) pinch = null;
         if (drag?.button !== e.button) return;
         const { pivot } = drag;
         drag = null;
@@ -511,7 +592,12 @@ export class View {
       },
       options,
     );
-    element.addEventListener("pointercancel", () => (drag = null), options);
+    const cancel = (e: PointerEvent) => {
+      fingers.delete(e.pointerId);
+      if (!fingers.size) pinch = null;
+      drag = null;
+    };
+    element.addEventListener("pointercancel", cancel, options);
     element.addEventListener("pointerleave", () => this.track(null), options);
     element.addEventListener(
       "wheel",
@@ -523,7 +609,7 @@ export class View {
         if (!same || !wheel) wheel = { x, y, time: 0, pivot: this.pick(x, y).point };
         wheel.time = e.timeStamp;
         const pixels = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * 40 : e.deltaY;
-        this.zoom(e.ctrlKey ? pixels * 8 : pixels * 1.2, wheel.pivot); // ctrlKey: trackpad pinch
+        this.zoom(1.0015 ** (e.ctrlKey ? pixels * 8 : pixels * 1.2), wheel.pivot); // ctrlKey: trackpad pinch
       },
       { ...options, passive: false },
     );
@@ -549,14 +635,24 @@ export class View {
     this.draw(); // now, or the resized canvas is empty for one frame
   }
 
-  /** The clipping range follows the model, so depth stays precise for a bolt and for a car. */
-  private clip() {
-    const depth = this.bounds.center.clone().sub(this.camera.position).dot(forward(this.camera.quaternion));
+  /** The camera to draw with. Its range follows the model, so depth stays precise for a bolt and for a car. */
+  private clip(): THREE.PerspectiveCamera | THREE.OrthographicCamera {
+    const depth = this.toMiddle();
     const reach = this.bounds.radius * 4; // the grid
     this.camera.far = Math.max(depth + reach, 1);
     this.camera.near = Math.max((depth - reach) * 0.98, this.camera.far * 1e-4);
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
+    if (!this.orthographic) return this.camera;
+    const { clientWidth: width, clientHeight: height } = this.host;
+    const scale = this.perPixel(this.size) / 2;
+    const [right, top] = [width * scale, height * scale];
+    Object.assign(this.parallel, { left: -right, right, top, bottom: -top, near: depth - reach, far: depth + reach });
+    this.parallel.position.copy(this.camera.position);
+    this.parallel.quaternion.copy(this.camera.quaternion);
+    this.parallel.updateProjectionMatrix();
+    this.parallel.updateMatrixWorld();
+    return this.parallel;
   }
 
   private requestFrame() {
@@ -565,16 +661,16 @@ export class View {
   }
 
   /** In front of the model and always the same size, so a measurement inside a part stays readable. */
-  private drawMarks() {
+  private drawMarks(camera: THREE.Camera & { near: number }) {
     const { points, line } = this.marked;
     if (!points.length && !line && !this.marks.childElementCount) return;
     const { clientWidth: width, clientHeight: height } = this.host;
-    const seen = (p: Vec3) => new THREE.Vector3(...p).applyMatrix4(this.camera.matrixWorldInverse);
+    const seen = (p: Vec3) => new THREE.Vector3(...p).applyMatrix4(camera.matrixWorldInverse);
     const pixel = (p: THREE.Vector3) => {
-      const { x, y } = p.clone().applyMatrix4(this.camera.projectionMatrix);
+      const { x, y } = p.clone().applyMatrix4(camera.projectionMatrix);
       return [((x + 1) / 2) * width, ((1 - y) / 2) * height] as const;
     };
-    const limit = -this.camera.near;
+    const limit = -camera.near;
     const shapes: SVGElement[] = [];
     if (line) {
       const ends = [seen(line.from), seen(line.to)] as const;
@@ -594,14 +690,15 @@ export class View {
   }
 
   private draw() {
-    this.clip();
-    this.renderer.render(this.scene, this.camera);
+    const camera = this.clip();
+    this.renderer.render(this.scene, camera);
     this.onFrame(this.camera.quaternion);
-    this.drawMarks();
+    this.drawMarks(camera);
     // For browser tests, which have no other way to see what the camera and the scene are.
     let triangles = 0;
     for (const p of this.parts.values()) if (p.mesh.visible) triangles += p.triangles;
     this.host.dataset.triangles = String(triangles);
+    this.host.dataset.scale = this.perPixel(this.toMiddle()).toFixed(5);
     this.host.dataset.camera = [...this.camera.position.toArray(), ...this.camera.quaternion.toArray()]
       .map((v) => v.toFixed(4))
       .join(" ");

@@ -79,7 +79,9 @@ label { display: grid; gap: 4px; }
 .toolbar h1 { margin: 0 12px 0 4px; overflow: hidden; text-overflow: ellipsis; }
 .toolbar .primary { margin-left: 12px; }
 footer { gap: 16px; border-top: 1px solid var(--border); font-size: 11px; color: var(--muted); overflow: hidden; }
-footer button { height: 18px; padding: 0 6px; font-size: 11px; }
+footer button, footer select { height: 18px; padding: 0 6px; font-size: 11px; width: auto; }
+footer label { display: flex; align-items: center; gap: 4px; }
+.hint-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 .tree { background: var(--surface); border-right: 1px solid var(--border); overflow: auto; }
 .tree li { display: flex; align-items: center; gap: 4px; padding: 0 8px; }

@@ -3,7 +3,7 @@
 //   AEROCAD_URL, AEROCAD_PASSWORD   where it is
 //   AEROCAD_RESTART, AEROCAD_KILL   shell commands that restart it and that end it abruptly
 //   AEROCAD_CRASH_WORKER            shell command that kills the modelling processes
-import { test as base, expect, type Browser, type Page } from "@playwright/test";
+import { test as base, expect, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
 import { execFileSync, execSync, spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -119,8 +119,8 @@ export const test = base.extend<{ app: Page }, { server: Server }>({
 });
 
 /** A fresh browser: no cookies, no cache. */
-export async function newSession(browser: Browser, server: Server) {
-  const page = await (await browser.newContext({ baseURL: server.url })).newPage();
+export async function newSession(browser: Browser, server: Server, options: BrowserContextOptions = {}) {
+  const page = await (await browser.newContext({ baseURL: server.url, ...options })).newPage();
   await page.goto("/");
   const password = page.getByLabel("Password");
   // An installed server may work without a login.

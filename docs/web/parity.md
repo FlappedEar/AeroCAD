@@ -14,7 +14,7 @@ State: **done** (browser test in `web/tests`), **planned** (milestone of [PLAN.m
 | Import | `document.import` | worker-thread parsing, queue, progress, cancel, unit choice (`ScanController`) | M1 | done with upload progress (cancel, queue planned) |
 | Part list, rename, visibility | `document.parts/bounds`, `part.rename/set_visible` | in-place editing, row order (`PartsPanel`) | M2 | done |
 | Undo, redo | `edit.*` | merging of dialog steps, history ids (`AppController`) | M2 | done |
-| View navigation | `view.*` | whole camera: orbit about the picked point, zoom to the pointer, ViewCube, schemes (`CameraController`, `ViewCube`) | M2 | done (parallel projection, schemes planned) |
+| View navigation | `view.*` | whole camera: orbit about the picked point, zoom to the pointer, ViewCube, schemes (`CameraController`, `ViewCube`) | M2 | done, also for touch (left button tools, reversed directions planned) |
 | Display of big scans | none | level of detail, smooth normals, cache, moving a reduced mesh (`ScanController`, `MeshGeometry`) | M2 | done (moving a reduced mesh planned) |
 | Isolate, colour, duplicate, remove, place | `part.*` | context menu, isolation state in the saved view | M2 | done |
 | Picking | `view.pick`, `selection.pick_region` | ray casts, pick filters, snap to mesh (`AppController`, `PickFilter`) | M2-M3 | done for measuring; region picks planned |
