@@ -52,7 +52,7 @@ test("a real run goes on without the browser and through a restart of the server
   const address = app.url();
   await part(app).click();
   await open(app);
-  await app.getByLabel("Iterations").fill("60");
+  await app.getByLabel("Iterations").fill("2000"); // long enough for the restart in between
   await app.getByRole("button", { name: "Run dome_scan" }).click();
   await expect(app.getByTestId("run")).toContainText("Running", { timeout: 30_000 });
   await app.context().close();
