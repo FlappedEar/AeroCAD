@@ -150,8 +150,12 @@ export class View {
   }
 
   readColors() {
-    const style = getComputedStyle(this.host);
-    const color = (name: string) => new THREE.Color(style.getPropertyValue(name).trim());
+    // Only a real colour property gives the colour that applies now: a custom one keeps `light-dark(…)`.
+    const probe = this.host.appendChild(document.createElement("i"));
+    const color = (name: string) => {
+      probe.style.color = `var(${name})`;
+      return new THREE.Color(getComputedStyle(probe).color);
+    };
     this.colors = {
       body: color("--body"),
       mesh: color("--mesh"),
@@ -160,6 +164,7 @@ export class View {
       gridMinor: color("--grid-minor"),
       gridMajor: color("--grid-major"),
     };
+    probe.remove();
     this.buildGrid();
     this.paint();
   }

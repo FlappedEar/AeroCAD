@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { useCallback, useEffect, useRef, useState, type DragEvent, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type DragEvent, type FormEvent, type RefObject } from "react";
 import {
   ApiError,
   getProject,
@@ -32,7 +32,11 @@ const size = ({ size: [x, y, z] }: Bounds) => `${length(x)} × ${length(y)} × $
 /** The field in which a part is being renamed. */
 const draft = () => document.querySelector<HTMLInputElement>("input[data-draft]");
 
-export function Editor({ id, onLoggedOut }: { id: string; onLoggedOut: () => void }) {
+export function Editor({ id, leave, onLoggedOut }: {
+  id: string;
+  leave: RefObject<(() => Promise<boolean>) | null>;
+  onLoggedOut: () => void;
+}) {
   const [project, setProject] = useState<Project | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const [renaming, setRenaming] = useState<number | null>(null);
@@ -45,6 +49,7 @@ export function Editor({ id, onLoggedOut }: { id: string; onLoggedOut: () => voi
   const picker = useRef<HTMLInputElement>(null);
   /** A name the user typed that is not in the project. Until they decide about it nothing is saved. */
   const undecided = useRef<Notice | null>(null);
+  const naming = useRef<Promise<unknown> | null>(null);
   const view = useRef<View | null>(null);
 
   const show = useCallback((next: Project) => {
@@ -104,7 +109,7 @@ export function Editor({ id, onLoggedOut }: { id: string; onLoggedOut: () => voi
     (part: number, from: string, name: string) => {
       undecided.current = null;
       setNotice(null);
-      return change(async (current) => {
+      naming.current = change(async (current) => {
         const refuse = (why: string, given: string) => {
           undecided.current = {
             text: `Not renamed: ${why}`,
@@ -134,18 +139,29 @@ export function Editor({ id, onLoggedOut }: { id: string; onLoggedOut: () => voi
     [id, change],
   );
 
+  /** Reminds of a name that waits for a decision; false when there is none. */
+  const insist = useCallback((what: string) => {
+    const open = undecided.current;
+    if (open) setNotice({ ...open, text: `${what}, first decide about the name. ${open.text}` });
+    return !!open;
+  }, []);
+
+  useEffect(() => {
+    leave.current = async () => {
+      // Leaving the page keeps the project open on the server, so a typed name goes there.
+      draft()?.blur();
+      await naming.current;
+      return !insist("Not left yet");
+    };
+    return () => void (leave.current = null);
+  }, [leave, insist]);
+
   const save = useCallback(() => {
     // A name that is still being typed belongs to what the user wants to save.
     draft()?.blur();
     clearNotice();
-    return change(async (current) => {
-      if (undecided.current) {
-        setNotice({ ...undecided.current, text: `Not saved yet, first decide about the name. ${undecided.current.text}` });
-        return current;
-      }
-      return saveProject(id, current.revision);
-    });
-  }, [id, change, clearNotice]);
+    return change(async (current) => (insist("Not saved yet") ? current : saveProject(id, current.revision)));
+  }, [id, change, clearNotice, insist]);
 
   const importFile = async (chosen: File, units: string) => {
     setFile(null);
