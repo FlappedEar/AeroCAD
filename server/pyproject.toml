@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[project]
+name = "aerocad-server"
+version = "0"
+description = "Web gateway of AeroCAD: projects, uploads and worker processes"
+requires-python = ">=3.12"
+license = "GPL-3.0-or-later"
+dependencies = ["fastapi", "uvicorn[standard]"]
+
+[project.optional-dependencies]
+test = ["pytest", "httpx", "ruff"]
+
+[tool.setuptools]
+packages = ["aerocad_server"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 110

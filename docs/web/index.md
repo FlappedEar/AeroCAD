@@ -14,7 +14,7 @@ The full plan with milestones M0 to M8 is [PLAN.md](https://github.com/FlappedEa
 | Part | State | Issue |
 |---|---|---|
 | Project worker (`aerocad-worker`) | in review | CAD-308 |
-| Gateway: login, projects, uploads, revisions | not started | CAD-309 |
+| Gateway: login, projects, uploads, revisions | in review, see [API](api.md) | CAD-309 |
 | Browser viewport, first working path | not started | CAD-310 |
 | Staging container and release tool | not started | CAD-311 |
 | Solver prototype | not started | CAD-312 |
@@ -47,3 +47,5 @@ solver      separate container with OpenFOAM, one job at a time. Shares only job
   installing software, so a gateway mistake cannot start a solver or change the host.
 - **Python for the gateway.** It moves bytes and keeps a catalogue; all geometry stays in C++. FastAPI
   brings request validation and a machine-readable contract. The cost is a second language next to C++.
+- **Saves are new files, verified before they count.** A fresh worker reopens each file before the
+  catalogue points to it ([how](api.md#saving)). Unsaved work is lost with its worker, and the browser says so.
