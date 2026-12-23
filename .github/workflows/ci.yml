@@ -84,7 +84,7 @@ jobs:
         run: ccache --show-stats
 
   web:
-    name: AeroCAD Web (gateway)
+    name: AeroCAD Web
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -110,10 +110,24 @@ jobs:
           cmake -S . -B build/headless -G Ninja -DCMAKE_BUILD_TYPE=Release -DAEROCAD_BUILD_APP=OFF \
             -DAEROCAD_BUILD_TESTS=OFF -DAEROCAD_WARNINGS_AS_ERRORS=ON \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache
-          cmake --build build/headless --target aerocad_worker
+          cmake --build build/headless --target aerocad_worker aerocad_cmd
       - name: Gateway
         working-directory: server
         run: |
           pip install -e ".[test]"
           ruff check . && ruff format --check .
           python -m pytest
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Browser client
+        working-directory: web
+        env:
+          AEROCAD_PYTHON: python
+        run: |
+          npm ci
+          npm run build
+          npx playwright install --with-deps chromium
+          npm test

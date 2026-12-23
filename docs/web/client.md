@@ -1,0 +1,55 @@
+# AeroCAD Web: browser client
+
+![A test scan in the browser client](../images/web-viewport.png)
+
+[web/](https://github.com/FlappedEar/AeroCAD/tree/main/web) is a React and TypeScript application that draws
+with Three.js (WebGL 2). It holds no geometry kernel: every number comes from the server.
+
+## What works
+
+- Log in, create and open projects.
+- Import by button or by dropping a file on the window. STL, OBJ and PLY files carry no unit, so the import asks.
+- Parts with visibility and names, triangle count, size in mm, source file.
+- Undo, redo, save with a visible state. Leaving with unsaved changes asks first.
+- Other tabs follow every change. A change made against an old state is refused, and the current state is shown.
+- After a crash of the modelling process the last save is loaded and the loss is announced.
+
+## Navigation
+
+The same as in the desktop application ([UI](../ui.md)):
+
+| Input | Action |
+|---|---|
+| Left click | Select the part; on the background, clear |
+| Right drag | Orbit about the point under the pointer |
+| Middle drag, Shift + right drag | Pan |
+| Shift + middle drag | Orbit |
+| Wheel, trackpad pinch | Zoom towards the pointer |
+| Double click | Fit the part; on the background, fit all |
+| F6, F2, V | Fit all, rename, show or hide |
+| Ctrl/Cmd + Z, Shift + Z or Y, S | Undo, redo, save |
+
+ViewCube, other navigation schemes, hover highlight and touch are not there yet.
+
+## Drawing big scans
+
+Parts up to 400 000 triangles arrive complete. A bigger scan appears first with at most 400 000 triangles
+and then with 1.5 million; *Show full detail* loads all of them. A reduced picture always says so.
+The reduction affects only the picture: triangle numbers of a reduced mesh are never sent back to the server.
+
+Small meshes are flat shaded so that facets stay visible; big scans and exact bodies are smooth. What lies
+under the pointer is found by drawing a single pixel that holds the part and its distance, so the cost does not
+grow into a search through millions of triangles.
+
+## Development
+
+```bash
+cd web && npm ci
+npm run build          # type check and bundle into web/dist
+npm test               # real browser, real mouse and keyboard, real server and engine
+npm run dev            # port 8796, passes /api to a gateway on port 8797
+```
+
+`npm test` needs the worker and the Python environment from [Gateway API](api.md#development). It starts a server
+per test process, restarts it, kills it during a save and kills the modelling process. The same tests run against an
+installed server with `AEROCAD_URL` and `AEROCAD_PASSWORD` (see `web/tests/server.ts`).

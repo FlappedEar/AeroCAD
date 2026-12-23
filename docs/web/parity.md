@@ -4,18 +4,18 @@ What the browser version needs from the desktop application, grouped by workflow
 165 commands (`commands.list`). The engine already has every command below; what is missing is the web action,
 the interaction, and logic that today lives in Qt classes. A row is done only with a browser test.
 
-State: **done**, **next** (first delivery), **planned** (milestone of [PLAN.md](https://github.com/FlappedEar/AeroCAD/blob/main/PLAN.md)),
+State: **done** (browser test in `web/tests`), **planned** (milestone of [PLAN.md](https://github.com/FlappedEar/AeroCAD/blob/main/PLAN.md)),
 **internal** (never offered to the browser). Owner of all rows until reassigned: Claude, under epic CAD-307.
 
 | Workflow | Commands | Logic only in Qt / QML today | Stage | State |
 |---|---|---|---|---|
-| Project new, open, save | `project.new/open/save/info` | file dialogs, recent list, dirty prompts, window title (`AppController`) | M1 | next |
+| Project new, open, save | `project.new/open/save/info` | file dialogs, recent list, dirty prompts, window title (`AppController`) | M1 | done (recent list by project list) |
 | Autosave and recovery | `project.save {copy}`, `project.open {recover}` | timer, lock file, recovery question (`AppController`) | M1 | planned |
-| Import | `document.import` | worker-thread parsing, queue, progress, cancel, unit choice (`ScanController`) | M1 | next (progress and cancel planned) |
-| Part list, rename, visibility | `document.parts/bounds`, `part.rename/set_visible` | in-place editing, row order (`PartsPanel`) | M2 | next |
-| Undo, redo | `edit.*` | merging of dialog steps, history ids (`AppController`) | M2 | next |
-| View navigation | `view.*` | whole camera: orbit about the picked point, zoom to the pointer, ViewCube, schemes (`CameraController`, `ViewCube`) | M2 | next (ViewCube, schemes planned) |
-| Display of big scans | none | level of detail, smooth normals, cache, moving a reduced mesh (`ScanController`, `MeshGeometry`) | M2 | next |
+| Import | `document.import` | worker-thread parsing, queue, progress, cancel, unit choice (`ScanController`) | M1 | done with upload progress (cancel, queue planned) |
+| Part list, rename, visibility | `document.parts/bounds`, `part.rename/set_visible` | in-place editing, row order (`PartsPanel`) | M2 | done |
+| Undo, redo | `edit.*` | merging of dialog steps, history ids (`AppController`) | M2 | done |
+| View navigation | `view.*` | whole camera: orbit about the picked point, zoom to the pointer, ViewCube, schemes (`CameraController`, `ViewCube`) | M2 | done (ViewCube, schemes, hover planned) |
+| Display of big scans | none | level of detail, smooth normals, cache, moving a reduced mesh (`ScanController`, `MeshGeometry`) | M2 | done (moving a reduced mesh planned) |
 | Isolate, colour, duplicate, remove, place | `part.*` | context menu, isolation state in the saved view | M2 | planned |
 | Picking | `view.pick`, `selection.pick_region` | ray casts, pick filters, snap to mesh (`AppController`, `PickFilter`) | M2-M3 | planned |
 | Mesh checks and repair | `mesh.*`, `part.check/convert_units/face_orientation` | cached checks in the background, size and open-mesh warnings (`AppController`) | M3 | planned |

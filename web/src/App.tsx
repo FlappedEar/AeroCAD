@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { ApiError, createProject, listProjects, login, logout, type ProjectEntry } from "./api";
+import { Editor } from "./Editor";
+
+const projectInAddress = () => /^#\/project\/([a-z0-9]+)$/.exec(location.hash)?.[1] ?? null;
+
+export const number = (n: number) => n.toLocaleString("en-US");
+
+export function App() {
+  const [loggedOut, setLoggedOut] = useState(false);
+  const [project, setProject] = useState(projectInAddress);
+  useEffect(() => {
+    const follow = () => setProject(projectInAddress());
+    addEventListener("hashchange", follow);
+    return () => removeEventListener("hashchange", follow);
+  }, []);
+  const onLoggedOut = useCallback(() => setLoggedOut(true), []);
+
+  if (loggedOut) return <Login onDone={() => setLoggedOut(false)} />;
+  if (project) return <Editor key={project} id={project} onLoggedOut={onLoggedOut} />;
+  return <Projects onLoggedOut={onLoggedOut} />;
+}
+
+function Login({ onDone }: { onDone: () => void }) {
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await login(String(new FormData(e.currentTarget).get("password")));
+      onDone();
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  };
+  return (
+    <main className="card">
+      <h1>AeroCAD</h1>
+      <form onSubmit={submit}>
+        <label>
+          Password
+          <input name="password" type="password" autoComplete="current-password" autoFocus required />
+        </label>
+        <button className="primary" disabled={busy}>Log in</button>
+        {error && <p role="alert" className="error">{error}</p>}
+      </form>
+    </main>
+  );
+}
+
+function Projects({ onLoggedOut }: { onLoggedOut: () => void }) {
+  const [projects, setProjects] = useState<ProjectEntry[] | null>(null);
+  const [error, setError] = useState("");
+  const fail = useCallback(
+    (e: unknown) => {
+      if (e instanceof ApiError && e.status === 401) onLoggedOut();
+      else setError((e as Error).message);
+    },
+    [onLoggedOut],
+  );
+  useEffect(() => {
+    document.title = "AeroCAD";
+    listProjects().then(setProjects, fail);
+  }, [fail]);
+
+  const create = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    try {
+      const project = await createProject(String(new FormData(e.currentTarget).get("name")));
+      location.hash = `#/project/${project.id}`;
+    } catch (e) {
+      fail(e);
+    }
+  };
+  return (
+    <main className="card wide">
+      <header>
+        <h1>AeroCAD</h1>
+        <button onClick={() => logout().then(onLoggedOut, fail)}>Log out</button>
+      </header>
+      <form className="row" onSubmit={create}>
+        <input name="name" aria-label="Name of the new project" placeholder="Name of the new project" required maxLength={200} />
+        <button className="primary">Create project</button>
+      </form>
+      {error && <p role="alert" className="error">{error}</p>}
+      {projects?.length === 0 && <p className="muted">No projects yet. Create one, then import a scan.</p>}
+      <ul className="projects">
+        {projects?.map((p) => (
+          <li key={p.id}>
+            <a href={`#/project/${p.id}`}>
+              <strong>{p.name}</strong>
+              <span className="muted">
+                {p.savedAt
+                  ? `${p.parts} ${p.parts === 1 ? "part" : "parts"}, ${number(p.triangles)} triangles, saved ${new Date(p.savedAt * 1000).toLocaleString()}`
+                  : "not saved yet"}
+              </span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </main>
+  );
+}

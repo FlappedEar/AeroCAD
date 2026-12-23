@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The gateway's API (docs/web/api.md).
+
+export type Vec3 = [number, number, number];
+export type Bounds = { min: Vec3; max: Vec3; size: Vec3 };
+
+export type Part = {
+  id: number;
+  name: string;
+  kind: string;
+  visible: boolean;
+  vertices: number;
+  triangles: number;
+  exact: boolean;
+  bounds: Bounds | null;
+  geometry: string;
+  file: string;
+};
+
+export type SessionStatus = {
+  revision: number;
+  dirty: boolean;
+  saving: boolean;
+  saveError: string;
+  lostChanges: boolean;
+};
+
+export type Project = SessionStatus & {
+  id: string;
+  name: string;
+  savedRevision: number | null;
+  savedAt: number | null;
+  bounds: Bounds | null;
+  parts: Part[];
+  history: { canUndo: boolean; canRedo: boolean; undoLabel: string; redoLabel: string };
+};
+
+export type ProjectEntry = {
+  id: string;
+  name: string;
+  modified: number;
+  savedAt: number | null;
+  parts: number;
+  triangles: number;
+};
+
+export type Asset = { id: string; name: string };
+
+export type Command =
+  | { action: "import"; asset: string; units: string }
+  | { action: "rename"; part: number; name: string }
+  | { action: "set_visible"; part: number; visible: boolean }
+  | { action: "undo" }
+  | { action: "redo" };
+
+export type MeshLayout = {
+  vertexCount: number;
+  triangleCount: number;
+  segmentCount: number;
+  origin: Vec3;
+  sourceTriangles: number;
+  reduced: boolean;
+  exact: boolean;
+};
+
+export type Mesh = {
+  layout: MeshLayout;
+  positions: Float32Array<ArrayBuffer>;
+  indices: Uint32Array<ArrayBuffer>;
+  segments: Float32Array<ArrayBuffer>;
+};
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const OFFLINE = new ApiError(0, "offline", "The server does not answer");
+
+async function failure(response: Response): Promise<ApiError> {
+  try {
+    const { error } = await response.json();
+    return new ApiError(response.status, error.code, error.message);
+  } catch {
+    return new ApiError(response.status, "http", `The server answered ${response.status}`);
+  }
+}
+
+async function call(method: string, path: string, body?: unknown, signal?: AbortSignal) {
+  const init: RequestInit = { method, signal };
+  if (body !== undefined) {
+    init.headers = { "Content-Type": "application/json" };
+    init.body = JSON.stringify(body);
+  }
+  const response = await fetch(`/api/v1${path}`, init).catch((e) => {
+    throw signal?.aborted ? e : OFFLINE;
+  });
+  if (!response.ok) throw await failure(response);
+  return response;
+}
+
+const json = async (method: string, path: string, body?: unknown) => (await call(method, path, body)).json();
+
+export const login = (password: string) => json("POST", "/login", { password });
+export const logout = () => json("POST", "/logout");
+export const listProjects = async (): Promise<ProjectEntry[]> => (await json("GET", "/projects")).projects;
+export const createProject = (name: string): Promise<Project> => json("POST", "/projects", { name });
+export const getProject = (id: string): Promise<Project> => json("GET", `/projects/${id}`);
+export const saveProject = (id: string, expectedRevision: number): Promise<Project> =>
+  json("POST", `/projects/${id}/save`, { expectedRevision });
+
+// crypto.randomUUID exists only on HTTPS and localhost.
+const newRequestId = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+
+/** Repeats the request when the connection drops: the request ID makes sure it applies once. */
+export async function runCommand(
+  id: string,
+  expectedRevision: number,
+  command: Command,
+): Promise<{ project: Project; result: { warnings?: string[] } }> {
+  const body = { expectedRevision, requestId: newRequestId(), command };
+  for (let attempt = 0; ; ++attempt) {
+    try {
+      return await json("POST", `/projects/${id}/commands`, body);
+    } catch (e) {
+      if (e !== OFFLINE || attempt === 3) throw e;
+      await new Promise((r) => setTimeout(r, 500 * 2 ** attempt));
+    }
+  }
+}
+
+/** XMLHttpRequest, because fetch does not report upload progress. */
+export function uploadFile(id: string, file: File, onProgress: (share: number) => void): Promise<Asset> {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open("POST", `/api/v1/projects/${id}/assets?name=${encodeURIComponent(file.name)}`);
+    request.responseType = "json";
+    request.upload.onprogress = (e) => onProgress(e.loaded / file.size);
+    request.onerror = () => reject(OFFLINE);
+    request.onload = () => {
+      if (request.status === 201) return resolve(request.response);
+      const error = request.response?.error;
+      reject(new ApiError(request.status, error?.code ?? "http", error?.message ?? "The upload failed"));
+    };
+    request.send(file);
+  });
+}
+
+export async function fetchMesh(
+  id: string,
+  part: number,
+  revision: number,
+  lod: number,
+  signal: AbortSignal,
+): Promise<Mesh> {
+  const response = await call("GET", `/projects/${id}/parts/${part}/mesh?revision=${revision}&lod=${lod}`, undefined, signal);
+  const buffer = await response.arrayBuffer();
+  const head = new DataView(buffer).getUint32(0, true);
+  const layout: MeshLayout = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, head)));
+  let offset = 4 + head;
+  const floats = (n: number) => {
+    const array = new Float32Array(buffer, offset, n);
+    offset += n * 4;
+    return array;
+  };
+  const positions = floats(layout.vertexCount * 3);
+  const indices = new Uint32Array(buffer, offset, layout.triangleCount * 3);
+  offset += indices.byteLength;
+  return { layout, positions, indices, segments: floats(layout.segmentCount * 6) };
+}
+
+export type ServerEvent = ({ type: "project" } & SessionStatus) | { type: "session_lost" };
+
+/** Reconnects by itself. Every connection starts with the current state, so nothing is missed. */
+export function listen(id: string, onEvent: (e: ServerEvent) => void, onConnected: (yes: boolean) => void) {
+  let socket: WebSocket;
+  let timer = 0;
+  let closed = false;
+  const connect = () => {
+    socket = new WebSocket(`${location.origin.replace("http", "ws")}/api/v1/events?project=${id}`);
+    socket.onopen = () => onConnected(true);
+    socket.onmessage = (m) => onEvent(JSON.parse(m.data));
+    socket.onclose = () => {
+      if (closed) return;
+      onConnected(false);
+      timer = window.setTimeout(connect, 1500);
+    };
+  };
+  connect();
+  return () => {
+    closed = true;
+    clearTimeout(timer);
+    socket.close();
+  };
+}
