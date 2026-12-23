@@ -198,3 +198,43 @@ for (const colorScheme of ["light", "dark"] as const)
     }, png.toString("base64"));
     expect(blue! - red!).toBeGreaterThan(40);
   });
+
+test("hidden parts are not an empty project", async ({ app }) => {
+  await app.getByLabel("Name of the new project").fill("Hidden");
+  await app.keyboard.press("Enter");
+  const footer = app.locator("footer");
+  const showAll = footer.getByRole("button", { name: "Show all" });
+  await expect(footer).toContainText("Empty project", { timeout: 20_000 });
+  await importFile(app, SCAN);
+  await shown(app, 9375);
+  await app.getByRole("button", { name: "Hide dome_scan" }).click();
+  await expect(footer).toContainText("All parts hidden");
+  await expect(footer).not.toContainText("Empty project");
+  await showAll.click();
+  await expect(footer).toContainText("234 × 234 × 29.57 mm");
+
+  await importFile(app, BOX);
+  await expect(part(app)).toHaveCount(2);
+  const hide = app.getByRole("button", { name: /^Hide / });
+  await hide.first().click();
+  await expect(hide).toHaveCount(1);
+  await expect(footer).toContainText("10 × 4 × 2 mm");
+  await hide.click();
+  await expect(footer).toContainText("All parts hidden");
+  await showAll.click();
+  await expect(hide).toHaveCount(2);
+  await expect(showAll).toBeHidden();
+});
+
+test("the import dialog tells small files from empty ones", async ({ app }) => {
+  await app.getByLabel("Name of the new project").fill("Sizes");
+  await app.keyboard.press("Enter");
+  const dialog = app.getByRole("dialog");
+  const sizes = [[0, "0 B"], [1, "1 B"], [999, "999 B"], [1000, "1 kB"], [2515, "2.5 kB"], [99_900, "99.9 kB"],
+    [100_000, "0.1 MB"], [1_000_000, "1 MB"]] as const;
+  for (const [bytes, text] of sizes) {
+    await app.getByTestId("file").setInputFiles({ name: "size.stl", mimeType: "model/stl", buffer: Buffer.alloc(bytes) });
+    await expect(dialog.getByText(text, { exact: true })).toBeVisible();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+  }
+});

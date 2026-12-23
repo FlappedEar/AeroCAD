@@ -12,7 +12,7 @@ import {
   type Part,
   type Project,
 } from "./api";
-import { number } from "./App";
+import { bytes, number } from "./App";
 import { Icon } from "./icons";
 import type { View } from "./view";
 import { Viewport } from "./Viewport";
@@ -29,6 +29,9 @@ type Notice = { text: string; kind: "error" | "warning"; offer?: { label: string
 const length = (mm: number) => mm.toLocaleString("en-US", { maximumFractionDigits: 2 });
 const size = ({ size: [x, y, z] }: Bounds) => `${length(x)} × ${length(y)} × ${length(z)} mm`;
 
+/** The field in which a part is being renamed. */
+const draft = () => document.querySelector<HTMLInputElement>("input[data-draft]");
+
 export function Editor({ id, onLoggedOut }: { id: string; onLoggedOut: () => void }) {
   const [project, setProject] = useState<Project | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
@@ -40,6 +43,8 @@ export function Editor({ id, onLoggedOut }: { id: string; onLoggedOut: () => voi
   const latest = useRef<Project | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const picker = useRef<HTMLInputElement>(null);
+  /** A name the user typed that is not in the project. Until they decide about it nothing is saved. */
+  const undecided = useRef<Notice | null>(null);
   const view = useRef<View | null>(null);
 
   const show = useCallback((next: Project) => {
@@ -79,43 +84,50 @@ export function Editor({ id, onLoggedOut }: { id: string; onLoggedOut: () => voi
     [show, fail, reload],
   );
 
+  const clearNotice = useCallback(() => setNotice(undecided.current), []);
+
   const run = useCallback(
     (command: Command) => {
-      setNotice(null);
+      clearNotice();
       return change(async (current) => {
         const { project, result } = await runCommand(id, current.revision, command);
         if (result.warnings?.length) setNotice({ text: result.warnings.join(" "), kind: "warning" });
         return project;
       });
     },
-    [id, change],
+    [id, change, clearNotice],
   );
 
   /** `from` is the name the user saw when they began to type. When somebody else has given the part
    *  another name since, that one stays until the user decides. */
   const rename = useCallback(
     (part: number, from: string, name: string) => {
+      undecided.current = null;
       setNotice(null);
       return change(async (current) => {
+        const refuse = (why: string, given: string) => {
+          undecided.current = {
+            text: `Not renamed: ${why}`,
+            kind: "warning",
+            offer: { label: `Rename to “${name}”`, accept: () => void rename(part, given, name) },
+          };
+          setNotice(undecided.current);
+        };
         const taken = (now: Project) => {
           const given = now.parts.find((p) => p.id === part)?.name;
           if (given === undefined || given === from || given === name) return false;
-          setNotice({
-            text: `Not renamed: the part was changed in another window and is now called “${given}”.`,
-            kind: "warning",
-            offer: { label: `Rename to “${name}”`, accept: () => void rename(part, given, name) },
-          });
+          refuse(`the part was changed in another window and is now called “${given}”.`, given);
           return true;
         };
         if (taken(current)) return current;
         try {
           return (await runCommand(id, current.revision, { action: "rename", part, name })).project;
         } catch (e) {
+          if (e instanceof ApiError && e.status === 401) throw e;
           // The other change can be on its way to this tab.
-          if (!(e instanceof ApiError && e.code === "stale_revision")) throw e;
-          const now = await getProject(id);
-          if (taken(now)) return now;
-          throw e;
+          const now = await getProject(id).catch(() => current);
+          if (!taken(now)) refuse((e as Error).message, from);
+          return now;
         }
       });
     },
@@ -123,13 +135,21 @@ export function Editor({ id, onLoggedOut }: { id: string; onLoggedOut: () => voi
   );
 
   const save = useCallback(() => {
-    setNotice(null);
-    return change((current) => saveProject(id, current.revision));
-  }, [id, change]);
+    // A name that is still being typed belongs to what the user wants to save.
+    draft()?.blur();
+    clearNotice();
+    return change(async (current) => {
+      if (undecided.current) {
+        setNotice({ ...undecided.current, text: `Not saved yet, first decide about the name. ${undecided.current.text}` });
+        return current;
+      }
+      return saveProject(id, current.revision);
+    });
+  }, [id, change, clearNotice]);
 
   const importFile = async (chosen: File, units: string) => {
     setFile(null);
-    setNotice(null);
+    clearNotice();
     try {
       const asset = await uploadFile(id, chosen, (share) =>
         setBusy(share < 1 ? `Uploading ${chosen.name}: ${Math.round(share * 100)}%` : `Reading ${chosen.name}…`),
@@ -160,8 +180,10 @@ export function Editor({ id, onLoggedOut }: { id: string; onLoggedOut: () => voi
 
   useEffect(() => {
     if (project) document.title = `${project.dirty ? "• " : ""}${project.name} - AeroCAD`;
-    if (!project?.dirty) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    const warn = (e: BeforeUnloadEvent) => {
+      const name = draft();
+      if (project?.dirty || undecided.current || (name && name.value !== name.defaultValue)) e.preventDefault();
+    };
     addEventListener("beforeunload", warn);
     return () => removeEventListener("beforeunload", warn);
   }, [project]);
@@ -203,6 +225,11 @@ export function Editor({ id, onLoggedOut }: { id: string; onLoggedOut: () => voi
     const dropped = e.dataTransfer.files[0];
     if (dropped) setFile(dropped);
   };
+  const dismiss = () => {
+    undecided.current = null;
+    setNotice(null);
+  };
+  const hidden = project.parts.filter((p) => !p.visible);
   const { history } = project;
   return (
     <div className="editor" onDragOver={(e) => e.preventDefault()} onDrop={drop}>
@@ -298,13 +325,24 @@ export function Editor({ id, onLoggedOut }: { id: string; onLoggedOut: () => voi
           <p className={`notice ${notice.kind}`} role="alert">
             {notice.text}
             {notice.offer && <button onClick={notice.offer.accept}>{notice.offer.label}</button>}
-            <button className="tool" aria-label="Dismiss" onClick={() => setNotice(null)}><Icon name="close" /></button>
+            <button className="tool" aria-label="Dismiss" onClick={dismiss}><Icon name="close" /></button>
           </p>
         )}
       </div>
 
       <footer>
-        <span>{project.bounds && project.parts.length ? size(project.bounds) : "Empty project"}</span>
+        {!project.parts.length ? (
+          <span>Empty project</span>
+        ) : hidden.length === project.parts.length ? (
+          <span>
+            All parts hidden{" "}
+            <button onClick={() => hidden.forEach((p) => void run({ action: "set_visible", part: p.id, visible: true }))}>
+              Show all
+            </button>
+          </span>
+        ) : (
+          <span>{project.bounds ? size(project.bounds) : "No geometry"}</span>
+        )}
         <span>Units: mm</span>
         <span>Z up</span>
         <span className="spacer" />
@@ -366,6 +404,7 @@ function PartRow(props: {
       {props.renaming ? (
         <input
           aria-label="Part name"
+          data-draft
           defaultValue={part.name}
           maxLength={200}
           autoFocus
@@ -402,7 +441,7 @@ function ImportDialog(props: { file: File; onImport: (file: File, units: string)
     <dialog ref={dialog} onClose={props.onCancel} aria-label="Import">
       <form onSubmit={submit}>
         <h2>Import {file.name}</h2>
-        <p className="muted">{(file.size / 1e6).toLocaleString("en-US", { maximumFractionDigits: 1 })} MB</p>
+        <p className="muted">{bytes(file.size)}</p>
         {UNITLESS.test(file.name) && (
           <label>
             Unit of the file (it does not say)

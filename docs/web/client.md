@@ -14,8 +14,10 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
 - Undo, redo, save with a visible state. Leaving with unsaved changes asks first.
 - Other tabs follow every change and every save. A change made against an old state is refused, and the current
   state is shown.
-- When another tab renames a part while its name is being typed here, the other name stays, and a message offers
-  to use the typed one.
+- Saving while a name is being typed takes that name first; Escape drops it. Leaving with a typed name asks first.
+- When another tab renames a part while its name is being typed here, or the server refuses a name, the project
+  keeps its name and a message offers the typed one. Nothing is saved until that is accepted or dismissed.
+- When every part is hidden the status bar says so and offers *Show all* (one undo step per part).
 - After a crash of the modelling process the last save is loaded and the loss is announced.
 
 ## Navigation
