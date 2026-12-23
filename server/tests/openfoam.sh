@@ -1,5 +1,6 @@
 # A stand-in for OpenFOAM's etc/bashrc in test_simulations.py. The case's own Allrun runs with it:
 # every application takes a moment, simpleFoam writes one iteration after another.
+[ -z "$WM_PROJECT_DIR" ] || true # the real one reads unset variables too: fatal under "set -u"
 export WM_PROJECT_VERSION=v2506
 WM_PROJECT_DIR=$(dirname "$(dirname "${BASH_SOURCE[0]}")")
 export WM_PROJECT_DIR

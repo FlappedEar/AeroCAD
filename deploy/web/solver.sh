@@ -29,7 +29,7 @@ fi
 
 exec 9> "$jobs/solver.lock"
 flock -w 3 9 || { echo "Another solver works on this folder" >&2; exit 1; }
-version=$(. "$bashrc" > /dev/null 2>&1; echo "${WM_PROJECT_VERSION:-}")
+version=$(set +u; . "$bashrc" > /dev/null 2>&1; echo "${WM_PROJECT_VERSION:-}") # OpenFOAM reads unset variables
 [ -n "$version" ] || { echo "No OpenFOAM at $bashrc" >&2; exit 1; }
 
 current='' pid='' stopping='' last_alive=0
