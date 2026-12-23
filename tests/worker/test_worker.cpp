@@ -203,6 +203,34 @@ TEST_CASE("Starting a worker leaves unfinished simulation runs alone", "[worker]
         ::setenv("AEROCAD_CFD_DIR", before.c_str(), 1);
 }
 
+TEST_CASE("A worker writes a simulation case and starts nothing", "[worker]")
+{
+    TempDir runs;
+    const char* old = std::getenv("AEROCAD_CFD_DIR");
+    const std::string before = old == nullptr ? "" : old;
+    ::setenv("AEROCAD_CFD_DIR", runs.path.c_str(), 1);
+    {
+        Worker worker;
+        const auto id = execute(worker, "document.import", {{"path", kScan}}).at("id");
+        const Json settings{{"id", id}, {"speed", 30.0}, {"processes", 3}, {"iterations", 20}, {"prepareOnly", false}};
+        const Frame r = ask(worker, {{"id", 1}, {"op", "prepareRun"}, {"params", settings}});
+        INFO(r.header.dump());
+        REQUIRE(r.header.at("ok") == true);
+        const Json run = r.header.at("data");
+        CHECK(run.at("state") == "interrupted"); // written, not running
+        const fs::path folder = runs.path / run.at("id").get<std::string>();
+        CHECK(fs::exists(folder / "Allrun"));
+        CHECK_FALSE(fs::exists(folder / "log.aerocad"));
+        std::ifstream in(folder / "run.json");
+        CHECK(Json::parse(in).at("engine") == "none");
+        CHECK(ask(worker, {{"id", 2}, {"op", "prepareRun"}, {"params", {{"id", 99}}}}).header.at("ok") == false);
+    }
+    if (old == nullptr)
+        ::unsetenv("AEROCAD_CFD_DIR");
+    else
+        ::setenv("AEROCAD_CFD_DIR", before.c_str(), 1);
+}
+
 TEST_CASE("Mesh buffers carry the engine's geometry", "[worker]")
 {
     Worker worker;

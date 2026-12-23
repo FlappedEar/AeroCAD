@@ -130,6 +130,11 @@ Frame Worker::handle(const Frame& request)
             if (info != nullptr && isRefused(*info))
                 throw std::runtime_error("Command not available in the project worker: " + name);
             response.header["data"] = execute(m_session, name, r.value("params", Json::object()));
+        } else if (op == "prepareRun") {
+            // Only writes the OpenFOAM case. The solver service decides when it runs.
+            Json params = r.value("params", Json::object());
+            params["prepareOnly"] = true;
+            response.header["data"] = execute(m_session, "simulation.run", params);
         } else {
             throw std::runtime_error("Unknown request: " + op);
         }

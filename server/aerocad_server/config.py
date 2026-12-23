@@ -32,6 +32,9 @@ class Settings:
     worker_memory: int = 6 * GIB
     command_timeout: float = 600.0
     keep_revisions: int = 20
+    # The folder shared with the solver service (docs/web/solver.md); None: no simulations.
+    jobs: Path | None = None
+    solver_processes: int = 4
     # Refuse to start on a data folder without the marker the installer writes: an unmounted
     # disk would otherwise look like an empty catalogue.
     require_marker: bool = False
@@ -60,5 +63,7 @@ class Settings:
             worker_memory=int(env("AEROCAD_WORKER_MEMORY", 6 * GIB)),
             command_timeout=float(env("AEROCAD_COMMAND_TIMEOUT", 600)),
             keep_revisions=int(env("AEROCAD_KEEP_REVISIONS", 20)),
+            jobs=Path(env("AEROCAD_JOBS")) if env("AEROCAD_JOBS") else None,
+            solver_processes=int(env("AEROCAD_SOLVER_PROCESSES", 4)),
             require_marker=env("AEROCAD_REQUIRE_MARKER", "1") == "1",
         )

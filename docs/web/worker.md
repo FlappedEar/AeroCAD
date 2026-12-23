@@ -28,6 +28,7 @@ Every request may carry an `id`, which the response repeats. Responses have `ok`
 | `hello` | | protocol, build stamp, project format, units, up axis |
 | `state` | | `project.info`, parts with a `geometry` digest, bounds, undo history |
 | `execute` | `name`, `params` | result of the engine command |
+| `prepareRun` | `params` of `simulation.run` | writes the OpenFOAM case into `AEROCAD_CFD_DIR` and starts nothing |
 | `mesh` | `part`, `maxTriangles` (0 = full) | layout in `data`, buffer in the payload |
 
 `execute` refuses commands that run programs, use the network, delete files or install software (see
