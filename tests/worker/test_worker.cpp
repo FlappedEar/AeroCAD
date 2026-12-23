@@ -9,8 +9,11 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <thread>
@@ -152,6 +155,52 @@ TEST_CASE("Worker refuses commands that reach beyond the project", "[worker]")
         CHECK(r.header.at("ok") == false);
         CHECK(r.header.at("error").get<std::string>().find("not available") != std::string::npos);
     }
+}
+
+TEST_CASE("Starting a worker leaves unfinished simulation runs alone", "[worker]")
+{
+    // A remote run another session started. Its "docker" records every call, so taking the run
+    // over would be visible, as would any file written next to it.
+    TempDir runs;
+    TempDir bin;
+    const fs::path calls = bin.path / "calls";
+    const fs::path docker = bin.path / "docker";
+    std::ofstream(docker) << "#!/bin/sh\necho \"$@\" >> \"" << calls.string() << "\"\nexit 1\n";
+    fs::permissions(docker, fs::perms::owner_all, fs::perm_options::add);
+    const fs::path dir = runs.path / "20261107-120000-wing";
+    fs::create_directories(dir);
+    std::ofstream(dir / "run.json") << Json{{"id", dir.filename().string()},
+                                            {"created", "2026-11-07T12:00:00Z"},
+                                            {"backend", "docker"},
+                                            {"docker", docker.string()},
+                                            {"dockerHost", "ssh://user@build-box"}};
+    const char* old = std::getenv("AEROCAD_CFD_DIR");
+    const std::string before = old == nullptr ? "" : old;
+    ::setenv("AEROCAD_CFD_DIR", runs.path.c_str(), 1);
+    const auto followed = [&](int tenths) {
+        for (int i = 0; i < tenths && !fs::exists(calls); ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        return fs::exists(calls);
+    };
+    const auto files = [&] { return std::distance(fs::recursive_directory_iterator(runs.path), {}); };
+    {
+        Worker worker;
+        const Json list = execute(worker, "simulation.list").at("runs");
+        REQUIRE(list.size() == 1);
+        CHECK(list.at(0).at("state") == "interrupted");
+        CHECK_FALSE(followed(5));
+        CHECK(files() == 2); // the folder and its run.json
+    }
+    {
+        // The desktop session still takes it over: the fixture is a run that can be followed.
+        aerocad::commands::Session desktop;
+        CHECK(followed(50));
+        CHECK(fs::exists(dir / "log.aerocad"));
+    }
+    if (old == nullptr)
+        ::unsetenv("AEROCAD_CFD_DIR");
+    else
+        ::setenv("AEROCAD_CFD_DIR", before.c_str(), 1);
 }
 
 TEST_CASE("Mesh buffers carry the engine's geometry", "[worker]")
