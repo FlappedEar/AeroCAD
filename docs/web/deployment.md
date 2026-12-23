@@ -40,6 +40,9 @@ deploy/web/ship <server> --address <address of the server> --watch http://<anoth
 
 Save open projects first: an update, a rollback and `set-password` restart the server, and unsaved changes end with it.
 
+Only one run of the tool works at a time. One that finds the installation changed since it started stops before it
+changes anything.
+
 Running it again with the same bundle keeps the container and the data; it only takes another snapshot. Another
 build of the installed commit is refused, because its image would replace the one to go back to.
 

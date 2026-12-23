@@ -14,9 +14,11 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
 - Undo, redo, save with a visible state. Leaving with unsaved changes asks first.
 - Other tabs follow every change and every save. A change made against an old state is refused, and the current
   state is shown.
-- Saving while a name is being typed takes that name first; Escape drops it. Leaving with a typed name asks first.
+- Saving while a name is being typed takes that name first; Escape drops it. Leaving the page
+  with a typed name asks first; going back to the project list submits it.
 - When another tab renames a part while its name is being typed here, or the server refuses a name, the project
-  keeps its name and a message offers the typed one. Nothing is saved until that is accepted or dismissed.
+  keeps its name and a message offers the typed one. Nothing is saved, and the project stays open, until
+  that is accepted or dismissed.
 - When every part is hidden the status bar says so and offers *Show all* (one undo step per part).
 - Wind tunnel (first version): start a run for the selected part, follow it, cancel it, read forces, mesh quality and
   the log. It goes on without the page. Charts and 3D fields are not there yet ([Solver](solver.md)).
