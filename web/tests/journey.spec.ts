@@ -204,7 +204,7 @@ test("hidden parts are not an empty project", async ({ app }) => {
   await app.keyboard.press("Enter");
   const footer = app.locator("footer");
   const showAll = footer.getByRole("button", { name: "Show all" });
-  await expect(footer).toContainText("Empty project", { timeout: 20_000 });
+  await expect(footer).toContainText("Empty project");
   await importFile(app, SCAN);
   await shown(app, 9375);
   await app.getByRole("button", { name: "Hide dome_scan" }).click();
