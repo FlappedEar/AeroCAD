@@ -99,8 +99,12 @@ logs of 3 × 10 MB. Every worker is limited to 6 GB and is the first to end when
 
 ## What has been checked
 
-2026-12-23 on the server: preflight, first installation, self-test in the image, the other services unchanged.
-Browser tests, a rollback and a large scan are still to be checked there.
+2026-12-23 on the server: preflight, first installation, update, self-test in the image, the other services unchanged.
+In the browser, with a scan of 3.2 million triangles: import, preview, rename, undo, redo, verified save (1.8 s) and
+reopening in a new browser, 60 frames per second. The server sends the whole mesh (58 MB) in 0.1 to 0.5 s; over a VPN
+with 0.5 MB/s the first picture takes 10 to 13 s and full detail about two minutes.
+
+Not checked on the server: a restart or crash while somebody works, and a rollback.
 
 2026-12-23, in a local Linux virtual machine (arm64, the amd64 image emulated):
 
