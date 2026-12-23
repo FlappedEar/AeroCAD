@@ -1,15 +1,22 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import asyncio
+import errno
 import json
 import os
+import sqlite3
 import struct
 import subprocess
 import threading
+from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from conftest import SCAN
 
 from aerocad_server import selftest
+from aerocad_server.errors import ApiError
+from aerocad_server.sessions import Sessions
+from aerocad_server.store import Store
 
 
 def read_mesh(response):
@@ -276,6 +283,130 @@ def test_old_revisions_are_dropped(start, settings):
     assert len(list((settings.data / "projects" / id).iterdir())) == 2
 
 
+def test_a_failed_cleanup_never_costs_the_new_save(start, settings, monkeypatch):
+    api = start(keep_revisions=1)
+    state = api.with_scan()
+    id, part = state["id"], state["parts"][0]["id"]
+    api.ok(api.save(id, 1))
+    [old] = (settings.data / "projects" / id).iterdir()
+    api.ok(api.command(id, 1, action="rename", part=part, name="Second"))
+
+    unlink = Path.unlink
+
+    def broken(path, missing_ok=False):
+        if path == old:
+            raise OSError(errno.EIO, "Input/output error")
+        unlink(path, missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", broken)
+    saved = api.ok(api.save(id, 2))
+    assert (saved["savedRevision"], saved["dirty"], saved["saveError"]) == (2, False, "")
+    monkeypatch.undo()
+    start.stop(api)
+
+    api = start(keep_revisions=1)
+    reopened = api.get(id)
+    assert [p["name"] for p in reopened["parts"]] == ["Second"]
+    assert reopened["lostChanges"] is False
+    assert [p.name for p in (settings.data / "orphans").iterdir()] == [f"{id}-{old.name}"]
+    api.ok(api.command(id, 2, action="rename", part=part, name="Third"))
+    assert api.ok(api.save(id, 3))["savedRevision"] == 3
+    assert len(list((settings.data / "projects" / id).iterdir())) == 1
+
+
+def test_a_file_that_cannot_be_moved_does_not_stop_the_start(start, settings, monkeypatch):
+    api = start()
+    id = api.create()["id"]
+    start.stop(api)
+    (settings.data / "projects" / id / "00000002-aa.aerocad").write_text("x")
+    (settings.data / "uploads" / "half").write_text("x")
+
+    def broken(path, *args, **kwargs):
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(Path, "unlink", broken)
+    monkeypatch.setattr(Path, "rename", broken)
+    assert start().get(id)["parts"] == []
+
+
+def test_a_refused_catalogue_commit_keeps_the_previous_save(start, settings):
+    api = start()
+    state = api.with_scan()
+    id, part = state["id"], state["parts"][0]["id"]
+    api.ok(api.save(id, 1))
+    before = list((settings.data / "projects" / id).iterdir())
+    api.ok(api.command(id, 1, action="rename", part=part, name="Second"))
+
+    class FullDisk:
+        def __init__(self, db):
+            self._db = db
+
+        def __getattr__(self, name):
+            return getattr(self._db, name)
+
+        def execute(self, sql, *args):
+            if sql == "COMMIT":
+                raise sqlite3.OperationalError("database or disk is full")
+            return self._db.execute(sql, *args)
+
+    store = api.http.app.state.sessions.store
+    store.db = FullDisk(store.db)
+    assert error(api.save(id, 2)) == (500, "save_failed")
+    store.db = store.db._db
+    assert list((settings.data / "projects" / id).iterdir()) == before
+    assert api.get(id)["savedRevision"] == 1
+    assert api.ok(api.save(id, 2))["savedRevision"] == 2
+
+
+@pytest.mark.parametrize("limit", [1, 2])
+def test_projects_opened_at_once_respect_the_limit(settings, limit):
+    async def run():
+        store = Store(settings.data)
+        sessions = Sessions(replace(settings, max_workers=limit), store)
+        start, workers, starting, peak = sessions._start_worker, [], 0, 0
+
+        async def counted(name):
+            nonlocal starting, peak
+            starting += 1
+            peak = max(peak, starting + sum(w.alive for w in workers))
+            try:
+                workers.append(await start(name))
+            finally:
+                starting -= 1
+            return workers[-1]
+
+        sessions._start_worker = counted
+        projects = [store.create_project(f"Project {i}") for i in range(5)]
+        try:
+            opened = await asyncio.gather(*(sessions.get(p) for p in projects), return_exceptions=True)
+            refused = [e.body["error"]["code"] for e in opened if isinstance(e, ApiError)]
+            assert refused == ["too_many_projects"] * (5 - limit)
+            # One after another they all open: idle ones make room, and only after they ended.
+            for project in projects:
+                assert (await sessions.get(project))["parts"] == []
+            assert peak == limit
+        finally:
+            await sessions.close()
+            store.close()
+
+    asyncio.run(run())
+
+
+def test_a_failed_open_and_a_crash_free_their_place(start, settings):
+    api = start(max_workers=1)
+    broken = api.with_scan("Broken")["id"]
+    api.ok(api.save(broken, 1))
+    start.stop(api)
+    [file] = (settings.data / "projects" / broken).iterdir()
+    file.write_bytes(b"damaged")
+
+    api = start(max_workers=1)
+    assert error(api.http.get(f"/api/v1/projects/{broken}")) == (500, "open_failed")
+    unsaved = api.with_scan("Crashes unsaved")["id"]
+    api.kill_worker(unsaved)
+    assert api.create("Next")["parts"] == []
+
+
 def test_busy_pool_evicts_only_saved_projects(start):
     api = start(max_workers=1)
     first = api.with_scan("Unsaved")
@@ -319,7 +450,11 @@ def test_events_tell_other_tabs(api):
         api.ok(api.command(id, 1, action="rename", part=state["parts"][0]["id"], name="New"))
         assert tab.receive_json()["revision"] == 2
         api.ok(api.save(id, 2))
-        assert [tab.receive_json()["saving"] for _ in range(2)] == [True, False]
+        saving, saved = tab.receive_json(), tab.receive_json()
+        assert (saving["saving"], saving["savedRevision"], saving["savedAt"]) == (True, None, None)
+        # The revision stays the same, so the event itself must say what was saved and when.
+        assert (saved["saving"], saved["dirty"], saved["savedRevision"]) == (False, False, 2)
+        assert saved["savedAt"] == api.get(id)["savedAt"] is not None
         api.kill_worker(id)
         assert tab.receive_json() == {"type": "session_lost"}
 
