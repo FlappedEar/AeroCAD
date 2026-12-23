@@ -36,6 +36,17 @@ with (here / "calls").open("a") as f:
     f.write(json.dumps(args) + "\\n")
 if args[0] == "compose":
     commit = os.environ["AEROCAD_IMAGE"].split(":")[1]
+    if "solver" in args:
+        solver = here / "solver.json"
+        wanted = os.environ["AEROCAD_SOLVER"]
+        if "config" in args:
+            print("solver", wanted)
+        elif "up" in args:
+            starts = json.loads(solver.read_text())["starts"] if solver.exists() else 0
+            solver.write_text(json.dumps({{"hash": wanted, "starts": starts + 1}}))
+        elif "rm" in args:
+            solver.unlink()
+        sys.exit()
     settings = {{k: os.environ["AEROCAD_" + k] for k in ("ADDRESS", "PORT", "LOGIN")}}
     if "down" in args:
         container.unlink(missing_ok=True)
@@ -48,6 +59,12 @@ if args[0] == "compose":
         sys.path.insert(0, {server!r})
         from aerocad_server.store import Store
         Store(Path(os.environ["AEROCAD_ROOT"]) / "data").close()
+elif args[:2] == ["container", "inspect"] and args[2].endswith("-solver"):
+    if not (here / "solver.json").exists():
+        sys.exit(1)
+    labels = {{"com.docker.compose.project": "aerocad-staging",
+              "com.docker.compose.config-hash": json.loads((here / "solver.json").read_text())["hash"]}}
+    print(json.dumps([{{"State": {{"Status": "running"}}, "Config": {{"Labels": labels}}}}]))
 elif args[:2] == ["container", "inspect"]:
     if not container.exists():
         sys.exit(1)
@@ -100,12 +117,13 @@ def root(tmp_path):
 
 @pytest.fixture
 def deploy(tmp_path, root, docker):
-    def _deploy(commit, layers=None, **choices):
+    def _deploy(commit, layers=None, solver_script="one", **choices):
         bundle = tmp_path / f"bundle-{commit[:1]}"
         bundle.mkdir(exist_ok=True)
         manifest = {"commit": commit, "layers": layers or [commit], "catalogueFormat": 1, "projectFormat": 1}
         (bundle / "manifest.json").write_text(json.dumps(manifest))
         (bundle / "compose.yaml").write_text("")
+        (bundle / "solver.sh").write_text(solver_script)
         staging = tool.Staging(root)
         for name, value in {"login": False, **choices}.items():
             setattr(staging, name, value)
@@ -221,3 +239,28 @@ def test_a_damaged_copy_stops_an_update(docker, deploy, root, start):
     with pytest.raises(tool.Problem, match="is not in the catalogue"):
         deploy(TWO)
     assert running(docker) == before
+
+
+def test_an_update_never_interrupts_a_simulation(docker, deploy, root, capsys):
+    def starts():
+        file = docker / "solver.json"
+        return json.loads(file.read_text())["starts"] if file.exists() else 0
+
+    deploy(ONE)
+    assert starts() == 0, "only on request"
+    deploy(ONE, solver=True)
+    assert starts() == 1
+    deploy(TWO)
+    assert (starts(), running(docker)[0]) == (1, TWO), "a new app alone leaves the solver running"
+
+    (root / "jobs/solver.json").write_text('{"openfoam":"v2506","run":"20261223-120000-wing"}')
+    deploy(ONE, solver_script="two")
+    assert (starts(), running(docker)[0]) == (1, ONE)
+    assert "wing is running and keeps its solver" in capsys.readouterr().out
+    with pytest.raises(tool.Problem, match="wing is running"):
+        deploy(ONE, solver=False, solver_script="two")
+    (root / "jobs/solver.json").write_text('{"openfoam":"v2506","run":""}')
+    deploy(ONE, solver=True, solver_script="two")
+    assert starts() == 2
+    deploy(ONE, solver=False, solver_script="two")
+    assert not (docker / "solver.json").exists() and (root / "jobs/queue").parent.is_dir()

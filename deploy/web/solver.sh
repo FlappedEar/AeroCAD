@@ -28,7 +28,7 @@ if [ "${1:-}" = health ]; then
 fi
 
 exec 9> "$jobs/solver.lock"
-flock -n 9 || { echo "Another solver works on this folder" >&2; exit 1; }
+flock -w 3 9 || { echo "Another solver works on this folder" >&2; exit 1; }
 version=$(. "$bashrc" > /dev/null 2>&1; echo "${WM_PROJECT_VERSION:-}")
 [ -n "$version" ] || { echo "No OpenFOAM at $bashrc" >&2; exit 1; }
 
@@ -37,7 +37,8 @@ alive() {
   [ $((SECONDS - last_alive)) -lt $alive_every ] && [ "$last_alive" -gt 0 ] && return
   put "$jobs/solver.json" "{\"openfoam\":\"$version\",\"run\":\"$current\"}" && last_alive=$((SECONDS + 1))
 }
-nap() { sleep "$1" & wait $!; } # so that a signal is handled at once
+# In the background, so that a signal is handled at once; without the lock, or it would outlive this script.
+nap() { sleep "$1" 9>&- & wait $!; }
 trap 'stopping=1' TERM INT
 
 # The final word on a run. Only `finished` means that there are results.

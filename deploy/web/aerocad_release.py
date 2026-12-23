@@ -108,6 +108,7 @@ class Staging:
         self.address = self.state.get("address", "127.0.0.1")
         self.login = self.state.get("login", True)
         self.port = self.state.get("port", 8796)
+        self.solver = self.state.get("solver", False)
 
     def record(self, action: str, commit: str, **changes):
         state = self.state | changes
@@ -129,16 +130,17 @@ class Staging:
                 raise Problem("Another run of this tool is active") from None
             yield
 
-    def inspect(self) -> dict | None:
+    def inspect(self, name="") -> dict | None:
         """Our container, or None. A foreign one under the same name stops everything."""
+        name = self.container + name
         done = subprocess.run(
-            ["docker", "container", "inspect", self.container], check=False, capture_output=True, text=True
+            ["docker", "container", "inspect", name], check=False, capture_output=True, text=True
         )
         if done.returncode:
             return None
         info = json.loads(done.stdout)[0]
         owner = info["Config"]["Labels"].get("com.docker.compose.project")
-        need(owner == PROJECT, f"The container {self.container} belongs to something else")
+        need(owner == PROJECT, f"The container {name} belongs to something else")
         return info
 
     # --- checks --------------------------------------------------------------------------
@@ -209,6 +211,7 @@ class Staging:
             "AEROCAD_LOGIN": "1" if self.login else "0",
             "AEROCAD_PORT": str(self.port),
             "AEROCAD_ROOT": str(self.root),
+            "AEROCAD_SOLVER": str(self.solver_folder(release)),
         }
         file = release.folder / "compose.yaml"
         return run("docker", "compose", "-p", PROJECT, "-f", file, *command, env=env, timeout=timeout)
@@ -298,7 +301,7 @@ class Staging:
             target = self.root / "releases" / release.commit
             if release.folder != target:
                 target.mkdir(parents=True, exist_ok=True)
-                for name in ("compose.yaml", "manifest.json"):
+                for name in ("compose.yaml", "manifest.json", "solver.sh"):
                     write(target / name, (release.folder / name).read_text(), 0o644)
             release = Release(target)
             if old:
@@ -316,11 +319,17 @@ class Staging:
                 self.compose(release, "down")
                 raise Problem(f"{e}. Nothing is running, the data is kept in {self.data}") from e
             previous = self.state["previous"] if old == release.commit else old
-            choices = {"address": self.address, "login": self.login, "port": self.port}
+            choices = {
+                "address": self.address,
+                "login": self.login,
+                "port": self.port,
+                "solver": self.solver,
+            }
             self.record("deploy", release.commit, current=release.commit, previous=previous, **choices)
             self.drop_old_releases()
+            say(f"Running: commit {release.commit}, open {self.url()}")
+            self.update_solver(release)
         self.report_neighbours(before, neighbours)
-        say(f"Running: commit {release.commit}, open {self.url()}")
 
     def rollback(self):
         with self.lock():
@@ -338,6 +347,51 @@ class Staging:
                 self.go_back(current, e)
             self.record("rollback", previous.commit, current=previous.commit, previous=current.commit)
         say(f"Running: commit {previous.commit}, open {self.url()}")
+
+    # --- solver --------------------------------------------------------------------------
+
+    def solver_folder(self, release: Release) -> Path:
+        """Named after the content, so a new version of the app alone leaves the solver running."""
+        script = release.folder / "solver.sh"
+        return self.root / "solver" / (digest(script)[:16] if script.is_file() else "none")
+
+    def solver_run(self) -> str:
+        """The simulation going on now, or nothing."""
+        with contextlib.suppress(OSError, ValueError):
+            return json.loads((self.root / "jobs" / "solver.json").read_text())["run"]
+        return ""
+
+    def update_solver(self, release: Release):
+        """A run keeps the solver it started with: nothing here interrupts one."""
+        info = self.inspect("-solver")
+        busy = info and info["State"]["Status"] == "running" and self.solver_run()
+        if not self.solver:
+            if info:
+                need(not busy, f"The simulation {busy} is running. Turn the solver off when it has ended")
+                self.compose(release, "--profile", "solver", "rm", "--stop", "--force", "solver")
+                say("Solver removed. The simulations are kept")
+            return
+        folder = self.solver_folder(release)
+        folder.mkdir(parents=True, exist_ok=True)
+        write(folder / "solver.sh", (release.folder / "solver.sh").read_text(), 0o755)
+        wanted = self.compose(release, "--profile", "solver", "config", "--hash", "solver").split()[-1]
+        if info and info["Config"]["Labels"].get("com.docker.compose.config-hash") == wanted:
+            if info["State"]["Status"] == "running":
+                say("Solver unchanged")
+                return
+        elif busy:
+            say(f"The simulation {busy} is running and keeps its solver. Run this again when it has ended")
+            return
+        say("Starting the solver. The first time, OpenFOAM is downloaded (about 0.5 GB)")
+        try:
+            self.compose(release, "--profile", "solver", "pull", "--quiet", "solver", timeout=3600)
+            self.compose(
+                release, "--profile", "solver", "up", "-d", "--no-deps", "--wait", "solver", timeout=300
+            )
+        except (Problem, subprocess.TimeoutExpired) as e:
+            self.show_log("-solver")
+            raise Problem(f"AeroCAD runs, but its solver did not start: {e}") from e
+        say("Solver is waiting for simulations")
 
     def go_back(self, release: Release, cause: Exception):
         """Starts what ran before, with the settings it had, and reports why."""
@@ -381,7 +435,7 @@ class Staging:
         )
 
     def status(self) -> dict:
-        info = self.inspect()
+        info, solver = self.inspect(), self.inspect("-solver")
         state = self.state
         image = info and json.loads(run("docker", "image", "inspect", info["Image"]))[0]
         return {
@@ -396,6 +450,8 @@ class Staging:
             "address": self.url(),
             "login": self.login,
             "answers": self.answers(),
+            "solver": solver and solver["State"].get("Health", {}).get("Status"),
+            "simulation": self.solver_run() if solver else None,
             "snapshots": sorted(p.name for p in (self.root / "snapshots").glob("2*")),
             "lastActions": state["history"][-5:],
         }
@@ -410,9 +466,14 @@ class Staging:
             (self.root / "releases", 0o755),
             (self.root / "snapshots", 0o700),
             (self.root / "checks", 0o700),
+            (self.root / "solver", 0o755),
         ]:
             path.mkdir(mode=mode, exist_ok=True)
         os.chown(self.config, 0, UID)
+        jobs = self.root / "jobs"
+        if not jobs.exists():
+            jobs.mkdir(mode=0o700)
+            os.chown(jobs, UID, UID)
         if first:
             self.record("install", "")
         if not self.data.exists():
@@ -463,9 +524,12 @@ class Staging:
                 )
                 shutil.rmtree(folder)
 
-    def show_log(self):
+    def show_log(self, name=""):
         done = subprocess.run(
-            ["docker", "logs", "--tail", "30", self.container], check=False, capture_output=True, text=True
+            ["docker", "logs", "--tail", "30", self.container + name],
+            check=False,
+            capture_output=True,
+            text=True,
         )
         print(done.stdout + done.stderr, file=sys.stderr)
 
@@ -636,6 +700,7 @@ def main() -> int:
         )
         sub.add_argument("--address", help="address of this machine to listen on; remembered")
         sub.add_argument("--login", choices=["password", "none"], help="whether the page asks; remembered")
+        sub.add_argument("--solver", choices=["on", "off"], help="whether simulations can run; remembered")
     sub = commands.add_parser("backup")
     sub.add_argument("--repository", help="restic repository, needed the first time")
     sub.add_argument("--rclone-config", type=Path)
@@ -652,6 +717,8 @@ def main() -> int:
             staging.listen_on(args.address)
         if getattr(args, "login", None):
             staging.login = args.login == "password"
+        if getattr(args, "solver", None):
+            staging.solver = args.solver == "on"
         if args.command == "preflight":
             staging.preflight(Release(args.bundle.resolve()))
             say("Preflight passed. Nothing was changed")
