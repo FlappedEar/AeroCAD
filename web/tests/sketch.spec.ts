@@ -729,3 +729,33 @@ test("edges of a body are projected into a sketch", async ({ app }) => {
   await expect(app.getByRole("alert")).toHaveCount(0);
   await expect(curves(app)).toHaveText("5");
 });
+
+test("Escape discards a late surface pick without adding a sketch", async ({ app }) => {
+  await createWithScan(app, "Late face");
+  await open(app, "Create", "Sketch");
+  let picked!: () => void, release!: () => void;
+  const pending = new Promise<void>((resolve) => (picked = resolve));
+  const resume = new Promise<void>((resolve) => (release = resolve));
+  let created = 0;
+  app.on("request", (request) => {
+    if (request.url().endsWith("/commands") && request.postDataJSON().command.action === "create_sketch") created++;
+  });
+  await app.route("**/pick", async (route) => {
+    const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    picked();
+    await resume;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  const box = (await view(app).boundingBox())!;
+  await app.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await pending;
+  await app.keyboard.press("Escape");
+  await expect(panel(app, "Sketch")).toBeHidden();
+  const answered = app.waitForResponse("**/pick");
+  release();
+  await (await answered).finished();
+  await save(app);
+  await expect(chip(app, "Sketch1")).toHaveCount(0);
+  expect(created).toBe(0);
+});
