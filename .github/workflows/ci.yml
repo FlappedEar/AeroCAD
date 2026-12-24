@@ -7,9 +7,9 @@ permissions:
   contents: read
 jobs:
   macos:
-    name: macOS 26 Apple Silicon (M4 5a43831)
-    runs-on: macos-26
-    timeout-minutes: 30
+    name: macOS 15 Intel (M4 5a43831)
+    runs-on: macos-15-intel
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
         with:
@@ -27,7 +27,7 @@ jobs:
         run: brew install ninja ccache qt opencascade nlohmann-json pugixml catch2
       - uses: ./.github/actions/ccache
         with:
-          key: macos26
+          key: intel15
       - name: Configure
         run: >
           cmake --preset release -DAEROCAD_WARNINGS_AS_ERRORS=ON
@@ -40,64 +40,3 @@ jobs:
       - name: ccache stats
         if: always()
         run: ccache --show-stats
-
-  projects:
-    name: CAD-379 delayed access check before and after the change
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: 5a438315fa0b1c14bbecb40cb351961092c4bd79
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
-      - run: |
-          git fetch --no-tags --depth=1 origin 2cc57c8fa9fafc442fa51c7fe14c80dcafe02ff8
-          git worktree add --detach "$RUNNER_TEMP/old" 2cc57c8fa9fafc442fa51c7fe14c80dcafe02ff8
-          cd "$RUNNER_TEMP/old/web"
-          npm ci && npm run build
-          cd "$GITHUB_WORKSPACE/web"
-          npm ci && npm run build
-          npx playwright install --with-deps chromium --only-shell
-          python3 -m http.server --bind 127.0.0.1 --directory "$RUNNER_TEMP/old/web/dist" 8900 &
-          python3 -m http.server --bind 127.0.0.1 --directory dist 8901 &
-          node --input-type=module <<'JS'
-          import { chromium, expect } from '@playwright/test';
-          const browser = await chromium.launch();
-          for (const [sha,port] of [["2cc57c8",8900],["5a43831",8901]]) {
-            const page = await browser.newPage();
-            let reply;
-            const held = new Promise(resolve => {reply = resolve});
-            const request = page.waitForRequest('**/api/v1/projects');
-            await page.route('**/api/v1/projects',async route=>{
-              await held;
-              await route.fulfill({status:401, json:{error:{code:'login', message:'Login required'}}});
-            });
-            await page.goto('http://127.0.0.1:'+port);
-            await request;
-            const name = page.getByLabel("Name of the new project");
-            if (port===8900) {
-              await name.fill("Modify");
-              await expect(name).toHaveValue("Modify");
-            } else {
-              await expect(name).toHaveCount(0);
-              await expect(page.getByRole("status")).toHaveText("Loading projects…");
-            }
-            console.log(sha,'can type before the response',await name.isVisible());
-            await page.screenshot({path:sha+'-before.png'});
-            reply();
-            await expect(page.getByLabel("Password")).toBeVisible();
-            await expect(name).toHaveCount(0);
-            console.log(sha,'login visible, no project name after the response');
-            await page.screenshot({path:sha+'-after.png'});
-            await page.close();
-          }
-          await browser.close();
-          JS
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: project-check
-          path: web/*-*.png
-          retention-days: 7
