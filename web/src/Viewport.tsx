@@ -6,7 +6,8 @@ import { bytes, number } from "./App";
 import { HeatLegend, type HeatResult } from "./HeatMap";
 import type { HeatKind } from "./heat";
 import { dimensionLines } from "./Measure";
-import type { Navigation } from "./navigation";
+import type { Move, Navigation } from "./navigation";
+import { NavigationBar } from "./NavigationBar";
 import { View } from "./view";
 import { turnCube, ViewCube } from "./ViewCube";
 
@@ -28,6 +29,7 @@ export function Viewport(props: {
   onError: (message: string) => void;
   view: RefObject<View | null>;
   navigation: Navigation;
+  onNavigate: (change: Partial<Navigation>) => void;
   heat: { kind: HeatKind; result: HeatResult | null } | null;
 }) {
   const { project, selected, view, navigation } = props;
@@ -46,6 +48,7 @@ export function Viewport(props: {
   const [transfer, setTransfer] = useState("");
   const [detail, setDetail] = useState<ReadonlyMap<number, Detail>>(new Map());
   const [unsupported, setUnsupported] = useState(false);
+  const [left, setLeft] = useState<Move | null>(null);
 
   useEffect(() => {
     const entries = loaded.current;
@@ -164,8 +167,8 @@ export function Viewport(props: {
   useEffect(() => {
     if (!view.current) return;
     view.current.project(navigation.orthographic);
-    view.current.scheme = navigation.scheme;
-  }, [navigation, view]);
+    view.current.navigate(navigation, left);
+  }, [navigation, left, view]);
 
   const visible = project.parts.filter((p) => p.visible);
   const shown = visible.reduce((sum, p) => sum + (detail.get(p.id)?.shown ?? 0), 0);
@@ -187,6 +190,8 @@ export function Viewport(props: {
         )}
       </div>
       {props.heat && <HeatLegend {...props.heat} />}
+      <NavigationBar view={view} left={left} onLeft={setLeft} navigation={navigation} onNavigate={props.onNavigate}
+        selected={project.parts.find((p) => p.id === selected && p.visible)?.bounds ?? null} />
       <ViewCube view={view} cube={cube} />
     </div>
   );

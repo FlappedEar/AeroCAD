@@ -369,7 +369,7 @@ export function Editor({ id, leave, onLoggedOut }: {
     setNavigation(next);
     remember(next);
   };
-  const { orthographic, scheme } = navigation;
+  const { scheme } = navigation;
   const toggle = (name: typeof panel) => setPanel(panel === name ? null : name);
   const endSection = () => {
     setCut(null);
@@ -422,14 +422,6 @@ export function Editor({ id, leave, onLoggedOut }: {
           onClick={() => run({ action: "redo" })}
         >
           <Icon name="redo" />
-        </button>
-        <button className="tool" aria-label="Fit all" title="Fit all (F6)" onClick={() => view.current?.fit()}>
-          <Icon name="fit" />
-        </button>
-        <button className="tool" aria-label="Orthographic" aria-pressed={orthographic}
-          title={orthographic ? "Orthographic (click for perspective)" : "Perspective (click for orthographic)"}
-          onClick={() => navigate({ orthographic: !orthographic })}>
-          <Icon name={orthographic ? "ortho" : "perspective"} />
         </button>
         <button className="tool named" aria-pressed={panel === "measure"} title="Measure (I)" onClick={() => toggle("measure")}>
           <Icon name="measure" /> Measure
@@ -526,7 +518,7 @@ export function Editor({ id, leave, onLoggedOut }: {
         )}
       </aside>
 
-      <Viewport project={project} selected={selected} onSelect={setSelected} view={view} navigation={navigation}
+      <Viewport project={project} selected={selected} onSelect={setSelected} view={view} navigation={navigation} onNavigate={navigate}
         heat={heat && { kind: heat.kind, result: heated }}
         onMenu={(at) => {
           setSelected(at.part);
@@ -616,6 +608,14 @@ export function Editor({ id, leave, onLoggedOut }: {
           <select value={scheme} onChange={(e) => navigate({ scheme: e.target.value as Scheme })}>
             {Object.entries(SCHEMES).map(([value, { name }]) => <option key={value} value={value}>{name}</option>)}
           </select>
+        </label>
+        <label title="Zoom the other way with the wheel and with a drag">
+          <input type="checkbox" checked={navigation.reverseZoom} onChange={(e) => navigate({ reverseZoom: e.target.checked })} />
+          Reverse zoom
+        </label>
+        <label title="Turn the view the other way">
+          <input type="checkbox" checked={navigation.reverseOrbit} onChange={(e) => navigate({ reverseOrbit: e.target.checked })} />
+          Reverse orbit
         </label>
       </footer>
 
