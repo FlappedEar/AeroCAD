@@ -1896,6 +1896,10 @@ Pane {
 
                 Label {
                     objectName: "cfdResultsHeading"
+                    // Keep the entire chart reachable even with wide fonts and translated headings.
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: scroll.availableWidth
+                    wrapMode: Text.WordWrap
                     text: root.results && root.results.finalResults.available ? qsTr("Final results")
                           : root.activeRunning && root.results && root.results.current
                             ? qsTr("Current values (provisional): mean of the last 20 % so far")
