@@ -73,7 +73,11 @@ export function Move({ project, part, section, view, unapplied, onPending, onRun
     // Cleanup runs after the next selection has replaced now.current.center.
     const pivot = now.current.center;
     if (id === undefined || geometry === undefined || !pivot) return;
-    unapplied.current = { waiting: () => !isStill(now.current.placement), apply: () => Promise<boolean>; cancel: () => void run.current(id, geometry, pivot) };
+    unapplied.current = {
+      waiting: () => !isStill(now.current.placement),
+      apply: () => run.current(id, geometry, pivot),
+      cancel: () => place(STILL),
+    };
     // Another part, or the tool is left: applied, as in the desktop application.
     return () => {
       unapplied.current = null;
