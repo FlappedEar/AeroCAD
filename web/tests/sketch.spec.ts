@@ -800,6 +800,8 @@ for (const fin of [false, true]) {
       await dialog.getByLabel("End thickness").fill("1.5");
     }
     await dialog.getByRole("button", { name: "OK" }).click();
+    // A scan fit may be queued behind its current preview. Wait for the committed operation.
+    await expect(dialog).toBeHidden({ timeout: 20_000 });
     await expect(step).toBeVisible();
     await expect(part(app)).toHaveCount(fin ? 4 : 3);
     await app.getByRole("button", { name: "Undo" }).click();
@@ -808,7 +810,7 @@ for (const fin of [false, true]) {
     await step.dblclick();
     await thickness.fill("3");
     await dialog.getByRole("button", { name: "OK" }).click();
-    await expect(dialog).toBeHidden();
+    await expect(dialog).toBeHidden({ timeout: 20_000 });
     await save(app);
     await app.reload();
     await step.dblclick();
