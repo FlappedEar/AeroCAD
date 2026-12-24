@@ -68,6 +68,9 @@ still show the lost work get a conflict instead of writing over it.
 decides about it. Restoring makes a new, unsaved revision. It is refused with `409 unsaved_changes` while there are
 other unsaved changes. A copy that does not open is reported and stays.
 
+The catalogue records every new revision before it is reported, also the one a finished task makes without a request.
+A copy newer than the catalogue counts as lost work too, so nothing is dropped when that write failed.
+
 ## Meshes
 
 The answer is `uint32` layout size, the layout as JSON (padded to 4 bytes), then the compressed buffer described in

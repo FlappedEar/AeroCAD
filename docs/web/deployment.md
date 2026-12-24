@@ -38,7 +38,9 @@ deploy/web/ship <server> --address <address of the server> --watch http://<anoth
    when only one of these was to change. Only a first installation is taken down.
 7. Report whether watched addresses and other permanent containers are as before.
 
-Save open projects first: an update, a rollback and `set-password` restart the server, and unsaved changes end with it.
+Save open projects first: an update, a rollback and `set-password` restart the server. Unsaved
+changes are copied and offered again, but version `8e521ff` loses the copy when the last change was a surface fit or an
+import (CAD-329, fixed since).
 
 Only one run of the tool works at a time. One that finds the installation changed since it started stops before it
 changes anything.
