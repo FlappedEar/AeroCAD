@@ -95,18 +95,22 @@ The **ViewCube** at the top right shows where the view looks from. A click on a 
 there with the whole model in the picture, a drag orbits, the arrows turn by 90° and the house returns to the start
 view. Its faces are reached with Tab.
 
-The button next to *Fit all* changes between perspective and **orthographic** view; the model keeps its size on the
-screen. The list *Mouse* in the status bar sets what the middle button does: Fusion (the table above), SolidWorks
+The **navigation bar** at the bottom has *Orbit*, *Pan* and *Zoom* for the left button, for a mouse without a middle one. A
+click still selects or picks a point; a second click on the button ends the tool. Next to them are *Fit all*, *Zoom to
+selection*, the change between perspective and **orthographic** view, in which the model keeps its size on the screen, and
+the grid.
+ The list *Mouse* in the status bar sets what the middle button does: Fusion (the table above), SolidWorks
 (orbit, Ctrl pans, Shift zooms) or Blender (orbit, Shift pans, Ctrl zooms); on a Mac, Cmd works like Ctrl. The browser
-remembers both. The rows for the right button and the wheel are the same in every scheme.
+remembers them, with *Reverse zoom* and *Reverse orbit*. The rows for the right button and the wheel are the same in every scheme.
 
-The desktop application's tools for the left button, its reversed directions and swiping with two fingers on a
-touchpad to pan are not there yet.
+Swiping with two fingers on a touchpad to pan is not there yet: a browser does not tell a touchpad from a wheel.
 
 ## Drawing big scans
 
 Parts up to 400 000 triangles arrive complete. A bigger scan appears first with at most 400 000 triangles
 and then with 1.5 million; *Show full detail* loads all of them. A reduced picture always says so.
+There is no lighter mesh while the view moves: 3.6 million triangles take 4.8 ms per frame on an Apple M2 Pro, and a weaker
+computer has the 1.5 million that are the default.
 The reduction affects only the picture. A click for a tool is sent as a ray and the engine finds what it hits on the
 original geometry, so the same click gives the same point at every level of detail. On 3.2 million triangles the first
 click takes 2.1 s, because the engine builds a search index, and the next ones about 20 ms. The section moves with 60

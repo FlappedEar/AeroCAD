@@ -14,8 +14,10 @@ export type Scheme = keyof typeof SCHEMES;
 
 const held = (e: Keys): Held => (e.shiftKey ? "shift" : e.ctrlKey || e.metaKey ? "ctrl" : "none");
 
-/** The right button is the same in every scheme: it is there for mice without a middle button. */
-export function dragMove(scheme: Scheme, button: number, keys: Keys): Move | null {
+/** The right button is the same in every scheme: it is there for mice without a middle button. The left one
+    moves the view only while a tool of the navigation bar is on. */
+export function dragMove(scheme: Scheme, button: number, keys: Keys, left: Move | null): Move | null {
+  if (button === 0) return left;
   if (button === 2) return keys.shiftKey ? "pan" : "orbit";
   return button === 1 ? SCHEMES[scheme].drag[held(keys)] : null;
 }
@@ -31,15 +33,25 @@ export function describe(scheme: Scheme, ctrl: string) {
     `Zoom: wheel${middle("zoom") ? ` or ${middle("zoom")}` : ""}.`;
 }
 
-export type Navigation = { orthographic: boolean; scheme: Scheme };
+export type Navigation = {
+  orthographic: boolean;
+  scheme: Scheme;
+  grid: boolean;
+  /** By default the model follows the pointer. */
+  reverseZoom: boolean;
+  reverseOrbit: boolean;
+};
+const DEFAULT: Navigation = { orthographic: false, scheme: "fusion", grid: true, reverseZoom: false, reverseOrbit: false };
 const KEY = "aerocad.navigation";
 
 export function remembered(): Navigation {
   try {
-    const { orthographic, scheme } = JSON.parse(localStorage.getItem(KEY) ?? "{}");
-    return { orthographic: orthographic === true, scheme: Object.hasOwn(SCHEMES, scheme) ? scheme : "fusion" };
+    const kept = JSON.parse(localStorage.getItem(KEY) ?? "{}");
+    const known = Object.entries(DEFAULT).map(([key, value]) => [key, typeof kept[key] === typeof value ? kept[key] : value]);
+    const navigation: Navigation = Object.fromEntries(known);
+    return Object.hasOwn(SCHEMES, navigation.scheme) ? navigation : { ...navigation, scheme: DEFAULT.scheme };
   } catch {
-    return { orthographic: false, scheme: "fusion" }; // the browser may forbid storage
+    return DEFAULT; // the browser may forbid storage
   }
 }
 

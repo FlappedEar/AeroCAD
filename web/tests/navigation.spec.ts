@@ -136,6 +136,79 @@ test("the middle button follows the chosen scheme, and the browser remembers it"
   await expect(app.getByRole("button", { name: "Orthographic" })).toHaveAttribute("aria-pressed", "true");
 });
 
+test("the left button orbits, pans and zooms with a tool of the navigation bar, and still selects with a click", async ({ app }) => {
+  await createWithScan(app, "Left button");
+  const { x, y } = await middle(app);
+  const drag = async () => {
+    const before = await camera(app);
+    await app.mouse.move(x, y);
+    await app.mouse.down();
+    await app.mouse.move(x + 30, y + 40, { steps: 5 });
+    await app.mouse.up();
+    const after = await camera(app);
+    if (String(after.rotation) !== String(before.rotation)) return "orbit";
+    return after.scale > before.scale * 1.05 ? "out" : after.scale < before.scale / 1.05 ? "in" : String(after.position) === String(before.position) ? "nothing" : "pan";
+  };
+  const bar = app.getByRole("toolbar", { name: "Navigation" });
+  const tool = (name: string) => bar.getByRole("button", { name, exact: true });
+  expect(await drag()).toBe("nothing");
+  for (const [name, does] of [["Orbit", "orbit"], ["Pan", "pan"], ["Zoom", "out"]] as const) {
+    await tool(name).click();
+    await expect(tool(name)).toHaveAttribute("aria-pressed", "true");
+    expect(await drag()).toBe(does);
+  }
+  await expect(app.getByTestId("part")).not.toHaveClass(/selected/); // no drag has selected anything
+  await app.mouse.click(x, y);
+  await expect(app.getByTestId("part")).toHaveClass(/selected/);
+
+  // In the middle of painting an area: the view moves, and nothing is painted.
+  await app.getByRole("button", { name: "Select area" }).click();
+  await app.getByRole("button", { name: "Brush" }).click();
+  expect(await drag()).toBe("out");
+  await expect(viewport(app)).toHaveAttribute("data-area", "0");
+  await tool("Zoom").click();
+  await expect(tool("Zoom")).toHaveAttribute("aria-pressed", "false");
+  expect(await drag()).toBe("nothing");
+  await expect(viewport(app)).not.toHaveAttribute("data-area", "0");
+});
+
+test("directions can be reversed and the grid hidden, and the browser remembers it", async ({ app }) => {
+  await createWithScan(app, "Reversed");
+  const { x, y } = await middle(app);
+  const wheel = async () => {
+    const before = await camera(app);
+    await app.mouse.move(x, y);
+    await app.mouse.wheel(0, 200);
+    return (await camera(app)).scale > before.scale ? "out" : "in";
+  };
+  /** How far to the right of the model the eye goes. */
+  const orbit = async () => {
+    await app.keyboard.press("F6");
+    const before = await camera(app);
+    await app.mouse.move(x, y);
+    await app.mouse.down({ button: "right" });
+    await app.mouse.move(x + 60, y, { steps: 4 });
+    await app.mouse.up({ button: "right" });
+    return Math.sign((await camera(app)).position[0]! - before.position[0]!);
+  };
+  expect(await wheel()).toBe("out");
+  const turned = await orbit();
+  expect(turned).not.toBe(0);
+  await app.getByLabel("Reverse zoom").check();
+  await app.getByLabel("Reverse orbit").check();
+  await app.getByRole("button", { name: "Grid" }).click();
+  expect(await wheel()).toBe("in");
+  expect(await orbit()).toBe(-turned);
+  await app.keyboard.press("ControlOrMeta+s");
+  await expect(app.getByTestId("save-state")).toHaveText(/^Saved /);
+  await app.reload();
+  await expect(app.getByLabel("Reverse zoom")).toBeChecked();
+  await expect(app.getByLabel("Reverse orbit")).toBeChecked();
+  await expect(app.getByRole("button", { name: "Grid" })).toHaveAttribute("aria-pressed", "false");
+  await app.waitForTimeout(400);
+  expect(await wheel()).toBe("in");
+});
+
 test("one finger orbits, two pan and zoom, a tap selects", async ({ browser, server }) => {
   const page = await newSession(browser, server, { hasTouch: true });
   await createWithScan(page, "Touch");

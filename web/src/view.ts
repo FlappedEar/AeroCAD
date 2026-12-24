@@ -8,7 +8,7 @@ import { toCreasedNormals } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Bounds, Cut, Heat, Look, Mesh, OnScreen, Plane, Ray, Vec3 } from "./api";
 import { Gizmo } from "./gizmo";
 import { heatColors, type HeatKind, type Range } from "./heat";
-import { dragMove, type Move, type Scheme } from "./navigation";
+import { dragMove, type Move, type Navigation } from "./navigation";
 import { isStill, matrixOf, type Placement } from "./placement";
 
 const ORBIT_PER_PIXEL = THREE.MathUtils.degToRad(0.3);
@@ -71,7 +71,10 @@ export class View {
   onMenu: (part: number, x: number, y: number) => void = () => {};
   /** Called after every frame with the camera's rotation, for the axis triad. */
   onFrame: (rotation: THREE.Quaternion) => void = () => {};
-  scheme: Scheme = "fusion";
+  private navigation: Pick<Navigation, "scheme" | "reverseZoom" | "reverseOrbit"> = { scheme: "fusion", reverseZoom: false, reverseOrbit: false };
+  /** What a left drag does while a tool of the navigation bar is on. */
+  private left: Move | null = null;
+  private gridShown = true;
 
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
@@ -329,7 +332,7 @@ export class View {
     this.stroke = stroke;
     this.path = null;
     this.brush = null;
-    this.host.style.cursor = stroke ? "crosshair" : "";
+    this.showCursor();
     if (stroke) this.hover(null);
     this.requestFrame();
   }
@@ -426,7 +429,7 @@ export class View {
     if (this.hovered === id) return;
     this.hovered = id;
     this.host.dataset.hovered = id === null ? "" : String(id); // for browser tests
-    if (!this.stroke) this.host.style.cursor = id === null ? "" : "pointer";
+    this.showCursor();
     this.paint();
   }
 
@@ -515,6 +518,7 @@ export class View {
     };
     add(major / 10, this.colors.gridMinor, 10);
     add(major, this.colors.gridMajor, 0);
+    this.grid.visible = this.gridShown;
     this.scene.add(this.grid);
   }
 
@@ -542,6 +546,22 @@ export class View {
     else position.addScaledVector(forward(quaternion), this.toMiddle() - this.size);
     this.orthographic = orthographic;
     this.requestFrame();
+  }
+
+  navigate(navigation: Navigation, left: Move | null) {
+    this.navigation = navigation;
+    this.left = left;
+    this.gridShown = navigation.grid;
+    if (this.grid) this.grid.visible = this.gridShown;
+    this.gizmo.hovered = null;
+    this.brush = null;
+    this.hover(null);
+    this.showCursor();
+    this.requestFrame();
+  }
+
+  private showCursor() {
+    this.host.style.cursor = this.left ? "move" : this.stroke ? "crosshair" : this.hovered === null ? "" : "pointer";
   }
 
   /** Turns by quarter turns: `right` shows more of the model's right side, `up` more of its top. */
@@ -721,6 +741,7 @@ export class View {
         await this.renderer.readRenderTargetPixelsAsync(this.pickTarget, 0, 0, 1, 1, pixel).catch(() => pixel.fill(0));
         if (this.stop.signal.aborted) return;
         if (!this.over) continue;
+        if (this.left) continue; // the left button does not pick now
         if (!this.stroke) this.hover(pixel[0] || null);
         else if (this.stroke.kind === "brush") this.showBrush(x, y, pixel[0] ? pixel[1]! : null);
       }
@@ -805,7 +826,8 @@ export class View {
         if (drag || fingers.size > 1) return;
         element.setPointerCapture(e.pointerId);
         this.track(null);
-        if (e.button === 0 && this.moving?.handles) {
+        const left = e.button === 0 && !this.left; // for tools
+        if (left && this.moving?.handles) {
           const middle = this.middle();
           const handle = this.gizmo.handleAt(middle, at(e), touch ? 22 : 9);
           if (handle) {
@@ -813,8 +835,8 @@ export class View {
             this.gizmo.begin(handle, middle, this.moving.at, at(e));
           }
         }
-        drag = { button: e.button, x: e.clientX, y: e.clientY, pivot: null, move: touch ? "orbit" : null };
-        if (e.button === 0 && this.stroke && this.stroke.kind !== "click") {
+        drag = { button: e.button, x: e.clientX, y: e.clientY, pivot: null, move: touch ? (this.left ?? "orbit") : null };
+        if (left && this.stroke && this.stroke.kind !== "click") {
           this.halt(); // the whole path is seen from one place
           const start = at(e);
           this.path = [start];
@@ -843,7 +865,7 @@ export class View {
           if (this.moving) this.onPlace(this.gizmo.drag(at(e), e.shiftKey));
           return;
         }
-        if (!drag && e.pointerType !== "touch" && this.moving?.handles) {
+        if (!drag && e.pointerType !== "touch" && this.moving?.handles && !this.left) {
           const over = this.gizmo.handleAt(this.middle(), at(e));
           if (over !== this.gizmo.hovered) this.requestFrame();
           this.gizmo.hovered = over;
@@ -852,7 +874,7 @@ export class View {
             this.host.style.cursor = "grab";
             return;
           }
-          if (this.hovered === null) this.host.style.cursor = "";
+          this.showCursor();
         }
         if (!drag) return e.pointerType === "touch" ? undefined : this.track(at(e));
         if (this.path) {
@@ -865,7 +887,7 @@ export class View {
         const dy = e.clientY - drag.y;
         if (!drag.pivot) {
           if (Math.hypot(dx, dy) < 4) return;
-          drag.move ??= dragMove(this.scheme, drag.button, e);
+          drag.move ??= dragMove(this.navigation.scheme, drag.button, e, this.left);
           // Only now: a click must not stop the camera half way to a view.
           if (drag.move) this.halt();
           const [x, y] = at(e);
@@ -873,9 +895,10 @@ export class View {
         }
         drag.x = e.clientX;
         drag.y = e.clientY;
-        if (drag.move === "orbit") this.orbit(dx, dy, drag.pivot);
+        const { reverseOrbit, reverseZoom } = this.navigation;
+        if (drag.move === "orbit") this.orbit(reverseOrbit ? -dx : dx, reverseOrbit ? -dy : dy, drag.pivot);
         else if (drag.move === "pan") this.pan(dx, dy, drag.pivot);
-        else if (drag.move === "zoom") this.zoom(ZOOM_PER_PIXEL ** dy, drag.pivot);
+        else if (drag.move === "zoom") this.zoom(ZOOM_PER_PIXEL ** (reverseZoom ? -dy : dy), drag.pivot);
       },
       options,
     );
@@ -933,7 +956,8 @@ export class View {
         if (!same || !wheel) wheel = { x, y, time: 0, pivot: this.pick(x, y).point };
         wheel.time = e.timeStamp;
         const pixels = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * 40 : e.deltaY;
-        this.zoom(1.0015 ** (e.ctrlKey ? pixels * 8 : pixels * 1.2), wheel.pivot); // ctrlKey: trackpad pinch
+        const reversed = this.navigation.reverseZoom && !e.ctrlKey ? -1 : 1; // two fingers always hold what is under them
+        this.zoom(1.0015 ** (e.ctrlKey ? pixels * 8 : pixels * 1.2 * reversed), wheel.pivot); // ctrlKey: trackpad pinch
       },
       { ...options, passive: false },
     );
