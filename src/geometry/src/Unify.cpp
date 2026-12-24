@@ -13,10 +13,10 @@ namespace aerocad::geometry::detail {
 
 namespace {
 
-/// The cylinder extending a fillet can have the opposite axis. Merging across that seam can
+/// The cylinder extending a fillet can have a different angular origin or axis. Merging across that seam can
 /// loop in OCCT 7.6 or produce an invalid solid even with aligned X directions. Keep just that
 /// edge, leaving both original surfaces and their trimming curves intact.
-void keepOppositeSeams(const TopoDS_Shape& shape, ShapeUpgrade_UnifySameDomain& unifier)
+void keepRoundSeams(const TopoDS_Shape& shape, ShapeUpgrade_UnifySameDomain& unifier)
 {
     TopTools_IndexedDataMapOfShapeListOfShape neighbours;
     TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, neighbours);
@@ -36,7 +36,8 @@ void keepOppositeSeams(const TopoDS_Shape& shape, ShapeUpgrade_UnifySameDomain& 
         const auto& x = a->Position();
         const auto& y = b->Position();
         if (x.Direction().IsParallel(y.Direction(), 1e-7) &&
-            (x.Direct() != y.Direct() || x.Direction() * y.Direction() < 0))
+            (x.Direct() != y.Direct() || x.Direction() * y.Direction() < 0 ||
+             !x.XDirection().IsEqual(y.XDirection(), 1e-7)))
             unifier.KeepShape(neighbours.FindKey(i));
     }
 }
@@ -47,7 +48,7 @@ TopoDS_Shape unify(const TopoDS_Shape& shape, bool concatSplines)
 {
     try {
         ShapeUpgrade_UnifySameDomain unifier(shape, true, true, concatSplines);
-        keepOppositeSeams(shape, unifier);
+        keepRoundSeams(shape, unifier);
         unifier.Build();
         return unifier.Shape();
     } catch (const Standard_Failure&) {
