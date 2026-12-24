@@ -684,6 +684,58 @@ TriangleSet selectBrushDab(const TriangleMesh& mesh, const MeshAdjacency* adjace
     return selectInSphere(mesh, point, radius, adjacency, *seed);
 }
 
+TriangleSet selectBrushStroke(const TriangleMesh& mesh, const MeshAdjacency* adjacency,
+                              const std::vector<Vec3>& points, double radius, const TriangleSet& seeds)
+{
+    TriangleSet out;
+    const double r2 = radius * radius;
+    if (adjacency == nullptr) {
+        BoundingBox reach;
+        for (const Vec3& p : points) {
+            reach.extend(p - Vec3{radius, radius, radius});
+            reach.extend(p + Vec3{radius, radius, radius});
+        }
+        for (std::size_t t = 0; t < mesh.triangleCount(); ++t) {
+            const Vec3 c = centroid(mesh, t);
+            if (c.x < reach.min.x || c.y < reach.min.y || c.z < reach.min.z || c.x > reach.max.x ||
+                c.y > reach.max.y || c.z > reach.max.z)
+                continue;
+            if (std::any_of(points.begin(), points.end(), [&](const Vec3& p) { return (c - p).dot(c - p) <= r2; }))
+                out.push_back(static_cast<std::uint32_t>(t));
+        }
+        return out;
+    }
+    std::vector<std::uint32_t> visited(mesh.triangleCount(), 0); // the last dab that looked at it, from 1
+    std::vector<char> taken(mesh.triangleCount(), 0);
+    std::vector<std::uint32_t> stack;
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        const auto seed = seeds.empty() ? nearestTriangle(mesh, points[i]) : std::optional(seeds.at(i));
+        if (!seed)
+            return {};
+        const auto dab = static_cast<std::uint32_t>(i + 1);
+        visited[*seed] = dab;
+        stack.push_back(*seed); // always taken, even when the brush is smaller than the triangle
+        while (!stack.empty()) {
+            const std::uint32_t t = stack.back();
+            stack.pop_back();
+            if (taken[t] == 0) {
+                taken[t] = 1;
+                out.push_back(t);
+            }
+            for (const std::uint32_t nb : adjacency->neighbours(t)) {
+                if (nb == MeshAdjacency::none || visited[nb] == dab)
+                    continue;
+                visited[nb] = dab;
+                const Vec3 d = centroid(mesh, nb) - points[i];
+                if (d.dot(d) <= r2)
+                    stack.push_back(nb);
+            }
+        }
+    }
+    normalizeSelection(out);
+    return out;
+}
+
 TriangleSet selectInLasso(const TriangleMesh& mesh, const ViewParams& view,
                           const std::vector<std::array<double, 2>>& polygon, const LassoOptions& options)
 {

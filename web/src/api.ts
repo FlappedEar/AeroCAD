@@ -17,6 +17,8 @@ export type Part = {
   exact: boolean;
   bounds: Bounds | null;
   geometry: string;
+  /** The selected area, in triangles of the original mesh. */
+  selection: { triangles: number; area: number; digest: string } | null;
   file: string;
 };
 
@@ -55,6 +57,14 @@ export type Asset = { id: string; name: string };
 
 export const UNITS = { mm: "Millimetres", cm: "Centimetres", m: "Metres", in: "Inches", ft: "Feet", um: "Micrometres" };
 
+/** The camera that something was drawn in; `height` is that of the picture in mm at the model. */
+export type Look = {
+  eye: Vec3; forward: Vec3; up: Vec3; fov: number; aspect: number; orthographic: boolean; height: number;
+};
+/** In the picture, from 0 to 1, left to right and top to bottom. */
+export type OnScreen = [number, number];
+export type SelectionMode = "replace" | "add" | "subtract";
+
 export type Command =
   | { action: "import"; asset: string; units: string }
   | { action: "rename"; part: number; name: string }
@@ -69,11 +79,24 @@ export type Command =
   | { action: "align"; part: number; points: Vec3[]; target: "xy" | "xz" | "yz"; flip: boolean; keepPosition: boolean }
   | { action: "place"; part: number; onFloor: boolean }
   | { action: "move"; part: number; translate: Vec3; axis: "x" | "y" | "z"; angle: number }
+  | {
+      action: "select_region"; view: Look; section: Plane | null; path: OnScreen[]; mode: SelectionMode;
+      maxAngle: number; maxSeedAngle: number;
+    }
+  | {
+      action: "select_brush"; view: Look; section: Plane | null; path: OnScreen[]; mode: SelectionMode;
+      radius: number; connected: boolean;
+    }
+  | { action: "select_lasso"; part: number; view: Look; polygon: OnScreen[]; mode: SelectionMode; visibleOnly: boolean }
+  | { action: "grow_selection"; part: number; steps: number }
+  | { action: "invert_selection" | "clear_selection"; part: number }
   | { action: "undo" }
   | { action: "redo" };
 
 /** What a command reports besides the new state; which of these depends on the command. */
 export type CommandResult = {
+  /** The part that a selection was made on. */
+  id?: number;
   warnings?: string[];
   filledHoles?: number;
   skippedHoles?: number;
@@ -331,6 +354,11 @@ export async function fetchMesh(
 ): Promise<Mesh> {
   const response = await call("GET", `/projects/${id}/parts/${part}/mesh?revision=${revision}&lod=${lod}`, undefined, signal);
   return decodeMesh(await receive(response, onProgress));
+}
+
+export async function fetchSelection(id: string, part: number, revision: number, signal: AbortSignal): Promise<Mesh> {
+  const response = await call("GET", `/projects/${id}/parts/${part}/selection?revision=${revision}`, undefined, signal);
+  return decodeMesh(new Uint8Array(await response.arrayBuffer()));
 }
 
 export type Cut = Mesh<MeshLayout & { parts: SectionPart[] }>;

@@ -161,6 +161,13 @@ struct SmoothRegionOptions {
 [[nodiscard]] TriangleSet selectBrushDab(const TriangleMesh& mesh, const MeshAdjacency* adjacency, const Vec3& point,
                                          double radius);
 
+/// All dabs of a stroke together: the same triangles as selectBrushDab() at every point, much faster
+/// on a scan of millions. `seeds` are the triangles under the points when they are known (a ray found
+/// them), one for each point, else empty.
+[[nodiscard]] TriangleSet selectBrushStroke(const TriangleMesh& mesh, const MeshAdjacency* adjacency,
+                                            const std::vector<Vec3>& points, double radius,
+                                            const TriangleSet& seeds = {});
+
 /// Camera (pinhole or orthographic) in model coordinates (mm, Z up), as seen in the viewport.
 struct ViewParams {
     Vec3 eye;

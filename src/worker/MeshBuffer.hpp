@@ -5,6 +5,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -28,5 +29,8 @@ struct MeshBuffer {
 /// Digest of the exact geometry (double precision vertices, triangles and lines). It is the
 /// same after a save and a reopen, so it validates browser caches across restarts.
 [[nodiscard]] std::string geometryDigest(const core::TriangleMesh* mesh, const std::vector<core::Vec3>& segments);
+
+/// Digest of a selection, for the same purpose.
+[[nodiscard]] std::string selectionDigest(const std::vector<std::uint32_t>& triangles);
 
 } // namespace aerocad::worker

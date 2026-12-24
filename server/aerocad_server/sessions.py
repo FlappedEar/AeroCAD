@@ -53,16 +53,17 @@ def _public_part(part: dict) -> dict:
         "exact": part["hasBrep"],
         "bounds": part["bounds"],
         "geometry": part["geometry"],
+        "selection": part["selection"],
         "file": Path(part["source"]).name if part["source"].startswith("/") else "",
     }
 
 
 def _identity(state: dict) -> list:
     """What must survive a save. Bodies of the timeline are rebuilt on opening, so their
-    triangles may differ; imported geometry must be bit for bit the same."""
+    triangles may differ; imported geometry must be bit for bit the same, with what is selected on it."""
     return [
         [p["id"], p["name"], p["kind"], p["visible"], p["color"]]
-        + ([p["triangles"], p["geometry"]] if p["kind"] == "imported" else [])
+        + ([p["triangles"], p["geometry"], p["selection"]] if p["kind"] == "imported" else [])
         for p in state["parts"]
     ]
 
@@ -502,6 +503,10 @@ class Sessions:
         stats = (await self._look(project, revision, "execute", name="mesh.stats", params={"id": part}))[0]
         s.checks[geometry] = {k: stats[k] for k in CHECKS}
         return s.checks[geometry]
+
+    async def selection(self, project: str, part: int, revision: int) -> tuple[dict, bytes]:
+        """The selected triangles of the original mesh as a mesh to draw over the part."""
+        return await self._look(project, revision, "selection", part=part, maxTriangles=LEVELS[2])
 
     async def measure(self, project: str, picks: list[dict], section: dict | None, expected: int) -> dict:
         return (await self._look(project, expected, "measure", picks=picks, section=section))[0]

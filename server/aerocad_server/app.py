@@ -17,7 +17,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from .actions import Action, Name, Vector, asset_name, check_upload
+from .actions import Action, Name, Plane, Vector, asset_name, check_upload
 from .auth import COOKIE, LIFETIME, Auth
 from .config import Settings
 from .errors import ApiError
@@ -69,13 +69,6 @@ class Pick(_Body):
     direction: Vector
     pick: Literal["auto", "point", "body"] = "auto"
     tolerance: Annotated[float, Field(gt=0, le=1e6)]
-
-
-class Plane(_Body):
-    """Of a section. The normal points to the half that is cut away."""
-
-    origin: Vector
-    normal: Vector
 
 
 class Section(Plane):
@@ -326,6 +319,11 @@ def create_app(settings: Settings) -> FastAPI:
     @app.get("/api/v1/projects/{project}/parts/{part}/check")
     async def check(project: str, part: int, revision: int):
         return await finish(sessions.check(project, part, revision))
+
+    @app.get("/api/v1/projects/{project}/parts/{part}/selection")
+    async def selection(project: str, part: int, revision: int):
+        layout, payload = await finish(sessions.selection(project, part, revision))
+        return Response(mesh_answer(layout, payload), media_type="application/octet-stream")
 
     @app.post("/api/v1/projects/{project}/measure")
     async def measure(project: str, body: Measure):

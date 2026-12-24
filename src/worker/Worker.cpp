@@ -4,6 +4,7 @@
 #include "MeshBuffer.hpp"
 
 #include "aerocad/BuildInfo.hpp"
+#include "aerocad/core/MeshSelection.hpp"
 #include "aerocad/core/MeshSimplify.hpp"
 #include "aerocad/geometry/Inspect.hpp"
 #include "aerocad/project/ProjectFile.hpp"
@@ -12,6 +13,7 @@
 #include <cmath>
 #include <limits>
 #include <new>
+#include <numbers>
 #include <optional>
 #include <stdexcept>
 #include <utility>
@@ -109,6 +111,8 @@ Json Worker::run(const std::string& name, Json params)
         }
         params["view"] = std::move(view);
     }
+    if ((name == "selection.pick_region" || name == "selection.brush") && params.contains("path"))
+        params = onSurface(name, std::move(params));
     const Isolation* before = isolation();
     const std::uint64_t ending = before != nullptr ? before->step : 0;
     Json data = execute(m_session, name, params);
@@ -172,6 +176,20 @@ const std::string& Worker::digestOf(const model::Part& part)
     return known.digest;
 }
 
+/// What the browser needs to know of a selection: its size and whether it is another one.
+const Json& Worker::selectionOf(const model::Part& part)
+{
+    Selected& known = m_selected[part.id];
+    if (known.triangles != part.selection || known.mesh != part.mesh || !part.selection) {
+        known = {part.selection, part.mesh, nullptr};
+        if (part.mesh && part.selection && !part.selection->empty())
+            known.summary = {{"triangles", part.selection->size()},
+                             {"area", core::selectionArea(*part.mesh, *part.selection)},
+                             {"digest", selectionDigest(*part.selection)}};
+    }
+    return known.summary;
+}
+
 Json Worker::state()
 {
     const Json info = execute(m_session, "project.info");
@@ -180,10 +198,12 @@ Json Worker::state()
     for (auto& part : parts) {
         const auto id = part.at("id").get<model::PartId>();
         part["geometry"] = digestOf(*m_session.document().part(id));
+        part["selection"] = selectionOf(*m_session.document().part(id));
         kept.insert(m_geometry.extract(id));
     }
     m_geometry = std::move(kept); // removed parts must not keep their meshes alive
     std::erase_if(m_reduced, [this](const auto& entry) { return !m_geometry.contains(entry.first); });
+    std::erase_if(m_selected, [this](const auto& entry) { return !m_geometry.contains(entry.first); });
     Json isolated = nullptr;
     if (const Isolation* on = isolation())
         isolated = {{"id", on->id}, {"hidden", on->hidden}};
@@ -218,6 +238,39 @@ Frame Worker::mesh(const Json& request)
     buffer.layout["sourceTriangles"] = source;
     buffer.layout["reduced"] = shown != part->mesh && shown->triangleCount() != source;
     buffer.layout["exact"] = part->shape.has_value();
+    Frame frame;
+    frame.header["data"] = std::move(buffer.layout);
+    frame.payload = std::move(buffer.bytes);
+    return frame;
+}
+
+/// The selected triangles of the original mesh. More than the browser needs to draw are reduced.
+Frame Worker::selection(const Json& request)
+{
+    const auto id = request.at("part").get<model::PartId>();
+    const auto budget = request.value("maxTriangles", std::size_t{0});
+    const model::Part* part = m_session.document().part(id);
+    if (part == nullptr)
+        throw std::runtime_error("No part with id " + std::to_string(id));
+    core::TriangleMesh chosen;
+    if (part->mesh && part->selection) {
+        constexpr auto kNone = std::numeric_limits<std::uint32_t>::max();
+        std::vector<std::uint32_t> moved(part->mesh->vertexCount(), kNone);
+        const auto vertex = [&](std::uint32_t v) {
+            if (moved[v] == kNone)
+                moved[v] = chosen.addVertex(part->mesh->vertices()[v]);
+            return moved[v];
+        };
+        for (const std::uint32_t t : *part->selection) {
+            const auto [a, b, c] = part->mesh->triangles()[t];
+            chosen.addTriangle(vertex(a), vertex(b), vertex(c));
+        }
+    }
+    const std::size_t source = chosen.triangleCount();
+    if (budget != 0 && source > budget)
+        chosen = core::decimateToTarget(chosen, budget);
+    MeshBuffer buffer = packMesh(chosen, {});
+    buffer.layout["sourceTriangles"] = source;
     Frame frame;
     frame.header["data"] = std::move(buffer.layout);
     frame.payload = std::move(buffer.bytes);
@@ -268,16 +321,11 @@ Frame Worker::section(const core::CutPlane& plane)
     return frame;
 }
 
-/// What a click hits: the first visible surface along the ray, on the original geometry. The
-/// browser may draw a reduced mesh, so it cannot say this itself. With a section, what is cut away
-/// does not count, and a click on the filled cut of a closed part is a point on it. As a selection of
-/// inspect.measure.
-Json Worker::pick(const Json& ray, const std::optional<core::CutPlane>& cut)
+/// The first visible surface along the ray, on the original geometry. The browser may draw a reduced
+/// mesh, so it cannot say this itself. With a section, what is cut away does not count.
+std::optional<Worker::Hit> Worker::cast(core::Vec3 origin, const core::Vec3& direction,
+                                        const std::optional<core::CutPlane>& cut)
 {
-    core::Vec3 origin = toVec(ray.at("origin"));
-    const core::Vec3 direction = toVec(ray.at("direction")).normalized();
-    if (direction.length() == 0.0)
-        throw std::runtime_error("The direction must not be zero");
     double reach = std::numeric_limits<double>::infinity();
     bool fromCut = false; // the ray enters the kept half through the plane
     if (cut) {
@@ -304,16 +352,80 @@ Json Worker::pick(const Json& ray, const std::optional<core::CutPlane>& cut)
         }
     }
     if (!hit)
+        return std::nullopt;
+    Hit found{hitPart, hit->point, static_cast<std::uint32_t>(hit->triangle), false};
+    // Seen from inside a closed part: the ray came through its filled cut.
+    if (fromCut && hitPart->mesh->faceNormal(hit->triangle).dot(direction) > 0.0 &&
+        m_session.inspect().closedMesh(hitPart->mesh)) {
+        found.onCut = true;
+        found.point = origin;
+    }
+    return found;
+}
+
+/// What a click hits, as a selection of inspect.measure. A click on the filled cut of a closed part
+/// is a point on it.
+Json Worker::pick(const Json& ray, const std::optional<core::CutPlane>& cut)
+{
+    const core::Vec3 direction = toVec(ray.at("direction")).normalized();
+    if (direction.length() == 0.0)
+        throw std::runtime_error("The direction must not be zero");
+    const auto hit = cast(toVec(ray.at("origin")), direction, cut);
+    if (!hit)
         throw std::runtime_error("There is no surface at this point");
     const std::string pick = ray.value("pick", "auto");
-    // Seen from inside a closed part: the ray came through its filled cut.
-    if (fromCut && pick != "body" && hitPart->mesh->faceNormal(hit->triangle).dot(direction) > 0.0 &&
-        m_session.inspect().closedMesh(hitPart->mesh))
-        return {{"point", vec(origin)}};
-    Json selection{{"part", hitPart->id}, {"point", vec(hit->point)}, {"pick", pick}};
+    if (hit->onCut && pick != "body")
+        return {{"point", vec(hit->point)}};
+    Json selection{{"part", hit->part->id}, {"point", vec(hit->point)}, {"pick", pick}};
     if (ray.contains("tolerance"))
         selection["tolerance"] = ray.at("tolerance");
     return selection;
+}
+
+/// Finds what lies under a path drawn on the screen, for a command that takes points of a part. The
+/// part is the first one that is hit; where the path leaves it or crosses another one, nothing is painted.
+Json Worker::onSurface(const std::string& name, Json params)
+{
+    const Json view = params.at("view");
+    const Json path = params.at("path");
+    const Json section = params.value("section", Json());
+    const auto cut = section.is_null() ? std::nullopt : std::optional(toPlane(section));
+    for (const char* key : {"view", "path", "section"})
+        params.erase(key);
+    const core::Vec3 eye = toVec(view.at("eye"));
+    const core::Vec3 forward = toVec(view.at("forward")).normalized();
+    const core::Vec3 right = forward.cross(toVec(view.at("up"))).normalized();
+    if (right.length() == 0.0)
+        throw std::runtime_error("The view needs a direction and another one that is up");
+    const core::Vec3 up = right.cross(forward);
+    const bool parallel = view.value("orthographic", false);
+    const double half = parallel ? view.at("height").get<double>() / 2.0
+                                 : std::tan(view.at("fov").get<double>() * std::numbers::pi / 360.0);
+    const double aspect = view.at("aspect").get<double>();
+
+    Json points = Json::array();
+    Json triangles = Json::array();
+    const model::Part* part = nullptr;
+    for (const Json& at : path) {
+        const core::Vec3 aside = right * ((2.0 * at.at(0).get<double>() - 1.0) * half * aspect) +
+                                 up * ((1.0 - 2.0 * at.at(1).get<double>()) * half);
+        const auto hit = parallel ? cast(eye + aside, forward, cut) : cast(eye, (forward + aside).normalized(), cut);
+        if (!hit || hit->onCut || (part != nullptr && hit->part != part))
+            continue;
+        part = hit->part;
+        points.push_back(vec(hit->point));
+        triangles.push_back(hit->triangle);
+    }
+    if (part == nullptr)
+        throw std::runtime_error("There is no surface at this point");
+    params["id"] = part->id;
+    if (name == "selection.pick_region") {
+        params["point"] = points.at(0);
+    } else {
+        params["points"] = std::move(points);
+        params["triangles"] = std::move(triangles);
+    }
+    return params;
 }
 
 Json Worker::measure(const Json& picks, const std::optional<core::CutPlane>& cut)
@@ -364,6 +476,8 @@ Frame Worker::handle(const Frame& request)
                 measure(r.at("picks"), cut.is_null() ? std::nullopt : std::optional(toPlane(cut)));
         } else if (op == "section") {
             response = section(toPlane(r));
+        } else if (op == "selection") {
+            response = selection(r);
         } else if (op == "prepareRun") {
             // Only writes the OpenFOAM case. The solver service decides when it runs.
             Json params = r.value("params", Json::object());

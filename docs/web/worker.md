@@ -26,17 +26,22 @@ Every request may carry an `id`, which the response repeats. Responses have `ok`
 | `op` | Fields | Answer |
 |---|---|---|
 | `hello` | | protocol, build stamp, project format, units, up axis |
-| `state` | | `project.info`, parts with a `geometry` digest, bounds, undo history, `isolation` (`id`, `hidden`) or null |
+| `state` | | `project.info`, parts with a `geometry` digest and `selection` (`triangles`, `area`, `digest`) or null, bounds, undo history, `isolation` (`id`, `hidden`) or null |
 | `execute` | `name`, `params` | result of the engine command |
 | `prepareRun` | `params` of `simulation.run` | writes the OpenFOAM case into `AEROCAD_CFD_DIR` and starts nothing |
 | `measure` | `picks`: one or two rays (`origin`, `direction`, `tolerance`, `pick`); `section` or null | `inspect.measure` of the first visible surface each ray hits |
 | `section` | `origin`, `normal` | curves of the cut and their closed surface as a mesh buffer, `parts` with length and area |
+| `selection` | `part`, `maxTriangles` | the selected triangles of a part as a mesh buffer, reduced when there are more |
 | `mesh` | `part`, `maxTriangles` (0 = full) | layout in `data`, buffer in the payload |
 
 `execute` refuses commands that run programs, use the network, delete files or install software (see
 `CommandEffects.cpp`). Simulation runs belong to the solver service: a worker only reads the runs in its
 `AEROCAD_CFD_DIR`. Unlike the desktop application it does not take over unfinished runs on a remote engine when it
 starts.
+
+`selection.pick_region` and `selection.brush` also take `view`, `path` and `section` in place of `id` and points, as the
+browser sends them ([API](api.md#selecting-an-area)). The worker looks up the points on the original mesh and hands the
+triangles under them to the engine, so a stroke does not search a big scan again for every point.
 
 The worker also remembers which part is isolated, by the same rules as the desktop application's window, and
 `project.save` without a `view` stores it in the project (`view.isolation`) next to the camera a desktop project brought.

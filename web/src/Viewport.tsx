@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Connects the 3D view with the project: loads the meshes of visible parts, coarse first.
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { ApiError, fetchMesh, type Part, type Project } from "./api";
+import { ApiError, fetchMesh, fetchSelection, type Part, type Project } from "./api";
 import { bytes, number } from "./App";
 import type { Navigation } from "./navigation";
 import { View } from "./view";
@@ -30,6 +30,8 @@ export function Viewport(props: {
   const host = useRef<HTMLDivElement>(null);
   const cube = useRef<HTMLDivElement>(null);
   const loaded = useRef(new Map<number, Loaded>());
+  /** The selected areas that are drawn or on their way: which part, and which selection of it. */
+  const areas = useRef(new Map<number, { key: string; abort: AbortController }>());
   const current = useRef(props);
   current.current = props;
   const [full, setFull] = useState(false);
@@ -42,6 +44,7 @@ export function Viewport(props: {
 
   useEffect(() => {
     const entries = loaded.current;
+    const chosen = areas.current;
     try {
       view.current = new View(host.current!);
     } catch {
@@ -54,6 +57,8 @@ export function Viewport(props: {
     return () => {
       for (const entry of entries.values()) entry.abort.abort();
       entries.clear();
+      for (const entry of chosen.values()) entry.abort.abort();
+      chosen.clear();
       view.current?.dispose();
       view.current = null;
     };
@@ -118,6 +123,32 @@ export function Viewport(props: {
       }
     }
   }, [project, full, view]);
+
+  useEffect(() => {
+    const scene = view.current;
+    if (!scene) return;
+    const wanted = new Map(project.parts.map((p) => [p.id, p.selection && `${p.geometry} ${p.selection.digest}`]));
+    for (const [id, entry] of areas.current) {
+      if (wanted.get(id) === entry.key) continue;
+      entry.abort.abort();
+      areas.current.delete(id);
+      if (!wanted.get(id)) scene.setSelection(id, null);
+    }
+    for (const [id, key] of wanted) {
+      if (!key || areas.current.has(id)) continue;
+      const abort = new AbortController();
+      areas.current.set(id, { key, abort });
+      fetchSelection(project.id, id, project.revision, abort.signal)
+        .then((mesh) => abort.signal.aborted || scene.setSelection(id, mesh))
+        .catch((e) => {
+          if (abort.signal.aborted) return;
+          areas.current.delete(id);
+          // Stale: the next state of the project is on its way and loads it again.
+          if (e instanceof ApiError && e.code === "stale_revision") return;
+          current.current.onError(`The selected area cannot be shown: ${(e as Error).message}`);
+        });
+    }
+  }, [project, view]);
 
   useEffect(() => view.current?.select(selected), [selected, view]);
   useEffect(() => {
