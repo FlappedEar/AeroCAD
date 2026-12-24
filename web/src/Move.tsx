@@ -44,13 +44,13 @@ export function Move({ project, part, section, view, unapplied, onRun, onClose }
 
   /** One step of the project. The old mesh stays where it was put until the new one is there. */
   const apply = useCallback(
-    async (part: number, geometry: string) => {
+    async (part: number, geometry: string, pivot: Vec3) => {
       const { placement, project } = now.current;
       if (isStill(placement)) return;
       place(STILL);
       if (project.parts.find((p) => p.id === part)?.geometry !== geometry) return;
       const scene = view.current;
-      scene?.settle(part, placement, now.current.center!);
+      scene?.settle(part, placement, pivot);
       setBusy(true);
       const done = await onRun({ action: "move", part, ...toTurn(placement) });
       setBusy(false);
@@ -63,13 +63,15 @@ export function Move({ project, part, section, view, unapplied, onRun, onClose }
   const run = useRef(apply);
   run.current = apply;
   useEffect(() => {
-    if (id === undefined || geometry === undefined) return;
-    unapplied.current = { waiting: () => !isStill(now.current.placement), apply: () => void run.current(id, geometry) };
+    // Cleanup runs after the next selection has replaced now.current.center.
+    const pivot = now.current.center;
+    if (id === undefined || geometry === undefined || !pivot) return;
+    unapplied.current = { waiting: () => !isStill(now.current.placement), apply: () => void run.current(id, geometry, pivot) };
     // Another part, or the tool is left: applied, as in the desktop application.
     return () => {
       unapplied.current = null;
       const same = now.current.project.parts.find((p) => p.id === id)?.geometry === geometry;
-      if (same) void run.current(id, geometry);
+      if (same) void run.current(id, geometry, pivot);
       else if (!isStill(now.current.placement)) {
         place(STILL);
         setMessage("The part was changed meanwhile, so the move was not applied.");
@@ -172,7 +174,7 @@ export function Move({ project, part, section, view, unapplied, onRun, onClose }
           <p className={message ? "error" : "muted"} role="status">
             {message || (picking ? `${FACES[picking].hint}. Esc: back.` : busy ? "Moving…" : "")}
           </p>
-          <form onSubmit={(e) => (e.preventDefault(), void apply(target.id, target.geometry))}>
+          <form onSubmit={(e) => (e.preventDefault(), void apply(target.id, target.geometry, center!))}>
             <button type="button" disabled={still} title="Puts the part back (Esc)" onClick={() => place(STILL)}>Cancel</button>
             <button className="primary" disabled={still}>Done</button>
           </form>

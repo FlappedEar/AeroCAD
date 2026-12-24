@@ -182,3 +182,15 @@ test("a typed number counts at once", async ({ app }) => {
   await expect(undo(app)).not.toHaveAttribute("title", before);
   await expect(field(app, "Z (mm)")).toHaveValue("0");
 });
+
+test("clicking empty space commits the pending move about the original centre", async ({ app }) => {
+  await start(app, "Deselect");
+  await field(app, "Turn X (°)").fill("90");
+  await app.keyboard.press("Enter");
+  await app.getByTestId("viewport").click({ position: { x: 45, y: 120 } });
+  await expect(undo(app)).toHaveAttribute("title", /Undo Move/);
+  await part(app).click();
+  await expect(size(app)).toHaveText("10 × 2 × 4 mm");
+  await undo(app).click();
+  await expect(size(app)).toHaveText("10 × 4 × 2 mm");
+});
