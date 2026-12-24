@@ -43,8 +43,9 @@ export function Move({ project, part, section, view, unapplied, onPending, onRun
   const place = useCallback((next: Placement) => {
     now.current.placement = next;
     setPlacement(next);
+    onPending(!isStill(next)); // update the toolbar in the same render as the fields
     setMessage("");
-  }, []);
+  }, [onPending]);
 
   /** One step of the project. The old mesh stays where it was put until the new one is there. */
   const apply = useCallback(
@@ -147,10 +148,7 @@ export function Move({ project, part, section, view, unapplied, onPending, onRun
 
   const degrees = toDegrees(placement.rotation);
   const still = isStill(placement);
-  useEffect(() => {
-    onPending(!still);
-    return () => onPending(false);
-  }, [still, onPending]);
+  useEffect(() => () => onPending(false), [onPending]);
   const change = (values: Vec3, i: number, value: number) => values.map((v, k) => (k === i ? value : v)) as Vec3;
   return (
     <aside className="panel" aria-label="Move">

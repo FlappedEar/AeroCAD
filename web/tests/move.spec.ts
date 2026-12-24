@@ -102,6 +102,7 @@ test("numbers, Cancel and Esc; what waits is applied before saving and with anot
   await expect(field(app, "Y (mm)")).toHaveValue("0");
   await field(app, "Y (mm)").fill("7");
   await app.keyboard.press("Enter");
+  await expect(undo(app)).toHaveAttribute("title", /Undo preview/);
   await app.keyboard.press("ControlOrMeta+z"); // takes back what is not a step yet, not the import
   await expect(field(app, "Y (mm)")).toHaveValue("0");
   expect(await undo(app).getAttribute("title")).toBe(revision);
