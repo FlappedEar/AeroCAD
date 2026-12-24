@@ -17,7 +17,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from .actions import Action, Name, Plane, Vector, asset_name, check_upload
+from .actions import Action, FitSurface, Name, Plane, Vector, asset_name, check_upload
 from .auth import COOKIE, LIFETIME, Auth
 from .config import Settings
 from .errors import ApiError
@@ -56,6 +56,12 @@ class Command(_Body):
     expectedRevision: Annotated[int, Field(ge=0)]
     requestId: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9-]{8,64}$")]
     command: Action
+
+
+class Fit(_Body):
+    expectedRevision: Annotated[int, Field(ge=0)]
+    requestId: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9-]{8,64}$")]
+    fit: FitSurface
 
 
 class Save(_Body):
@@ -296,6 +302,14 @@ def create_app(settings: Settings) -> FastAPI:
     @app.post("/api/v1/projects/{project}/commands")
     async def command(project: str, body: Command):
         return await finish(sessions.run(project, body.command, body.expectedRevision, body.requestId))
+
+    @app.post("/api/v1/projects/{project}/fit", status_code=202)
+    async def fit(project: str, body: Fit):
+        return await finish(sessions.fit(project, body.fit, body.expectedRevision, body.requestId))
+
+    @app.post("/api/v1/projects/{project}/fit/cancel")
+    async def cancel_fit(project: str):
+        return await finish(sessions.cancel_fit(project))
 
     @app.post("/api/v1/projects/{project}/save")
     async def save(project: str, body: Save):

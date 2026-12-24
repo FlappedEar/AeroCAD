@@ -13,7 +13,7 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from .actions import Import, _Action, to_command
+from .actions import FitSurface, Import, _Action, to_command
 from .config import Settings
 from .errors import ApiError, not_found
 from .store import Store, copy_revision, file_digest
@@ -54,6 +54,7 @@ def _public_part(part: dict) -> dict:
         "bounds": part["bounds"],
         "geometry": part["geometry"],
         "selection": part["selection"],
+        "fit": part["fit"],
         "file": Path(part["source"]).name if part["source"].startswith("/") else "",
     }
 
@@ -85,6 +86,8 @@ class Session:
         self.uncopied: float | None = None  # since when there are changes without a copy
         self.changed_at: dict[int, tuple[str, int]] = {}  # part -> geometry and its first revision
         self.checks: dict[str, dict] = {}  # geometry -> what the mesh check found
+        self.fit: dict | None = None  # the running surface fit, or how the last one ended
+        self.fitting: asyncio.Task | None = None
         self.last_used = time.monotonic()
         self.listeners: set[asyncio.Queue] = set()
         self.watch: asyncio.Task | None = None  # referenced, or it could be collected
@@ -122,6 +125,7 @@ class Session:
             "saveError": self.save_error,
             "lostChanges": self.lost_changes,
             "recovery": self.recovery,
+            "fit": self.fit,
             **self.saved,
         }
 
@@ -147,6 +151,8 @@ class Sessions:
     async def close(self) -> None:
         async def copy(s: Session) -> None:
             async with s.lock:
+                if s.fitting:  # not in the middle of a request, because this holds the lock
+                    s.fitting.cancel()
                 await self._copy(s)
 
         copies = asyncio.gather(*(copy(s) for s in self.open.values()))
@@ -229,7 +235,7 @@ class Sessions:
 
     def _evictable(self, s: Session) -> bool:
         """Never a session with unsaved changes, in use, or shown in a browser."""
-        return not s.dirty and not s.lock.locked() and not s.listeners
+        return not (s.dirty or s.lock.locked() or s.listeners or s.fitting)
 
     async def _evict(self, s: Session) -> None:
         self.open.pop(s.project, None)
@@ -363,26 +369,7 @@ class Sessions:
                 return answer
             self.require_current(s, expected)
             command, params = to_command(action, project, self.store, s.state)
-            before = s.state
-            try:
-                try:
-                    data = await worker.execute(command, params)
-                    failure = None
-                except WorkerFailed as e:
-                    data, failure = {}, e
-                state = await worker.request("state")
-            except WorkerLost as e:
-                raise self.lost(s, e) from e
-            message = self.public(str(failure))
-            # state["project"] is left out: a refused import marks the document as modified.
-            if failure and all(state[k] == before[k] for k in ("parts", "history", "bounds")):
-                raise ApiError(422, "command_failed", message)
-            # A command can fail after changing the document (the timeline could not follow a
-            # source change). That is a new revision too, or other tabs would miss it.
-            s.revision += 1
-            s.lost_changes = False
-            s.uncopied = s.uncopied or time.monotonic()
-            s.take_state(state)
+            data, failure = await self._change(s, worker, "execute", name=command, params=params)
             result = {k: data[k] for k in action.reports if k in data}
             if isinstance(action, Import):
                 result["warnings"] = [self.public(w) for w in data.get("warnings", [])]
@@ -394,8 +381,110 @@ class Sessions:
                 log.error("Cannot record revision %s of %s: %s", s.revision, project, e)
             s.notify()
             if failure:
-                raise ApiError(422, "command_failed", message, revision=s.revision)
+                raise failure
             return answer
+
+    async def _change(self, s: Session, worker: Worker, op: str, **fields) -> tuple[dict, ApiError | None]:
+        """Sends a request that changes the document and takes the new state. Raises when nothing was
+        changed; returns the failure of one that did change something. Holds s.lock."""
+        before = s.state
+        try:
+            try:
+                data, failed = await worker.request(op, **fields), None
+            except WorkerFailed as e:
+                data, failed = {}, e
+            state = await worker.request("state")
+        except WorkerLost as e:
+            raise self.lost(s, e) from e
+        message = self.public(str(failed))
+        # state["project"] is left out: a refused import marks the document as modified.
+        if failed and all(state[k] == before[k] for k in ("parts", "history", "bounds")):
+            raise ApiError(422, "command_failed", message)
+        # A command can fail after changing the document (the timeline could not follow a
+        # source change). That is a new revision too, or other tabs would miss it.
+        s.revision += 1
+        s.lost_changes = False
+        s.uncopied = s.uncopied or time.monotonic()
+        s.take_state(state)
+        return data, ApiError(422, "command_failed", message, revision=s.revision) if failed else None
+
+    async def fit(self, project: str, fit: FitSurface, expected: int, request: str) -> dict:
+        """Starts to fit a surface. The project stays usable; it changes when the fit is ready."""
+        async with self.locked(project) as s:
+            worker = await self.ready(s)
+            if s.fit and s.fit["id"] == request:  # the answer to the first request was lost
+                return s.fit
+            if s.fitting:
+                raise ApiError(
+                    409, "fit_running", "Another surface is being fitted. Wait for it, or cancel it"
+                )
+            self.require_current(s, expected)
+            command, params = fit.command()
+            try:
+                started = await worker.request("fit", name=command, params=params)
+            except WorkerFailed as e:
+                raise ApiError(422, "command_failed", self.public(str(e))) from e
+            except WorkerLost as e:
+                raise self.lost(s, e) from e
+            s.fit = {
+                "id": request,
+                "state": "running",
+                "part": fit.part,
+                "triangles": started["triangles"],
+                "done": 0,
+                "total": 0,
+                "message": "",
+                "result": None,
+            }
+            s.fitting = asyncio.create_task(self._follow(s, worker))
+            s.notify()
+            return s.fit
+
+    async def cancel_fit(self, project: str) -> dict | None:
+        async with self.locked(project) as s:
+            if s.fitting and s.fit["state"] == "running":
+                s.fit = {**s.fit, "state": "stopping"}
+                try:
+                    await s.worker.request("fitCancel")
+                except WorkerLost as e:
+                    raise self.lost(s, e) from e
+                s.notify()
+            return s.fit
+
+    async def _follow(self, s: Session, worker: Worker) -> None:
+        """Reports the progress of the fit and adds the surface to the project, also when no
+        browser is open any more. The worker refuses a result that no longer belongs to the scan."""
+        try:
+            wait = 0.05
+            while True:
+                await asyncio.sleep(wait)
+                wait = min(0.5, wait * 1.5)
+                async with s.lock:
+                    now = await worker.request("fitStatus")
+                    if now["running"]:
+                        seen = {**s.fit, "done": now["done"], "total": now["total"]}
+                        if seen != s.fit:
+                            s.fit = seen
+                            s.notify()
+                        continue
+                    data, failure = await self._change(s, worker, "fitApply")
+                    if failure:
+                        raise failure
+                    fit = {k: data["fit"][k] for k in FitSurface.reports if k in data["fit"]}
+                    warnings = [self.public(w) for w in data.get("warnings", [])]
+                    s.fit = {**s.fit, "state": "finished"}
+                    s.fit["result"] = {"id": data["id"], "name": data["name"], "warnings": warnings, **fit}
+                    return
+        except (ApiError, WorkerFailed, WorkerLost) as e:
+            message = e.body["error"]["message"] if isinstance(e, ApiError) else self.public(str(e))
+            cancelled = s.fit["state"] == "stopping"
+            s.fit = {**s.fit, "state": "cancelled" if cancelled else "failed", "message": message}
+        except Exception:
+            log.exception("Fitting a surface in project %s failed", s.project)
+            s.fit = {**s.fit, "state": "failed", "message": "The surface fit failed"}
+        finally:
+            s.fitting = None
+            s.notify()
 
     def require_current(self, s: Session, expected: int) -> None:
         if expected != s.revision:

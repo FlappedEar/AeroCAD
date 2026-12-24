@@ -4,6 +4,7 @@
 #include "MeshBuffer.hpp"
 
 #include "aerocad/BuildInfo.hpp"
+#include "aerocad/cad/Design.hpp"
 #include "aerocad/core/MeshSelection.hpp"
 #include "aerocad/core/MeshSimplify.hpp"
 #include "aerocad/geometry/Inspect.hpp"
@@ -79,6 +80,96 @@ bool meets(const core::BoundingBox& box, const core::Vec3& origin, const core::V
 Worker::Worker() : m_session(commands::Session::RemoteRuns::Leave)
 {
     m_session.project().generator = std::string("AeroCAD ") + buildStamp();
+}
+
+Worker::~Worker()
+{
+    endFit();
+}
+
+void Worker::endFit()
+{
+    if (!m_fit)
+        return;
+    m_fit->cancel = true;
+    m_fit->thread.join();
+    m_fit.reset();
+}
+
+/// `triangles` is 0 when there is nothing to compute ahead: `fitApply` then says why.
+Json Worker::startFit(const std::string& name, const Json& params)
+{
+    if (m_fit && m_fit->running)
+        throw std::runtime_error("Another surface is being fitted");
+    if (name != "surface.fit_selection" && name != "surface.fit_regions")
+        throw std::runtime_error("Not a surface fit: " + name);
+    endFit();
+    auto prepared = commands::prepareFit(m_session.document(), m_session.design(), name, params);
+    auto fit = std::make_unique<Fit>();
+    fit->command = name;
+    fit->params = params;
+    fit->running = prepared.has_value();
+    if (prepared)
+        fit->prepared = std::move(*prepared);
+    fit->thread = std::thread([f = fit.get()] {
+        if (!f->prepared.run)
+            return;
+        try {
+            f->result = f->prepared.run(
+                [f](int done, int total) {
+                    f->done = done;
+                    f->total = total;
+                },
+                [f] { return f->cancel.load(); });
+        } catch (const std::bad_alloc&) {
+            f->error = "Not enough memory for this operation";
+        } catch (const std::exception& e) {
+            f->error = e.what();
+        } catch (...) { // Open CASCADE failures
+            f->error = "The surface fit failed";
+        }
+        f->running = false;
+    });
+    m_fit = std::move(fit);
+    return {{"triangles", m_fit->prepared.triangles}};
+}
+
+Json Worker::fitStatus() const
+{
+    if (!m_fit)
+        throw std::runtime_error("No surface is being fitted");
+    return {{"running", m_fit->running.load()}, {"done", m_fit->done.load()}, {"total", m_fit->total.load()}};
+}
+
+/// Runs the command with the result that was computed for it, so it is one ordinary step of the
+/// history. It never fits again here: that would keep every other request waiting.
+Json Worker::applyFit()
+{
+    if (!m_fit)
+        throw std::runtime_error("No surface is being fitted");
+    if (m_fit->running)
+        throw std::runtime_error("The surface is still being fitted");
+    m_fit->thread.join();
+    const auto fit = std::move(m_fit);
+    if (fit->cancel) // also when it came after the last time the fit looked
+        throw std::runtime_error("The surface fit was cancelled");
+    if (!fit->error.empty())
+        throw std::runtime_error(fit->error);
+    if (fit->result) {
+        const auto now = commands::prepareFit(m_session.document(), m_session.design(), fit->command, fit->params);
+        if (!now || now->key != fit->prepared.key)
+            throw std::runtime_error("The scan or its selection was changed while the surface was fitted, "
+                                     "so the surface was not added");
+        m_session.fitStage().put(fit->prepared.key, std::move(*fit->result));
+    }
+    try {
+        Json data = run(fit->command, fit->params);
+        m_session.fitStage().clear();
+        return data;
+    } catch (...) {
+        m_session.fitStage().clear();
+        throw;
+    }
 }
 
 bool Worker::isRefused(const commands::CommandInfo& info)
@@ -190,6 +281,22 @@ const Json& Worker::selectionOf(const model::Part& part)
     return known.summary;
 }
 
+/// How well a surface made from a scan follows it, or null.
+Json Worker::fitOf(const model::Part& part) const
+{
+    if (part.kind != model::PartKind::Body)
+        return nullptr;
+    const Json report = m_session.design().status(cad::featureOfBody(part.featureId)).report;
+    if (!report.is_object() || !report.contains("fit"))
+        return nullptr;
+    const Json& fit = report.at("fit");
+    Json out = Json::object();
+    for (const char* key : {"maxDeviation", "tolerance", "withinTolerance", "faces", "solid"})
+        if (fit.contains(key))
+            out[key] = fit.at(key);
+    return out;
+}
+
 Json Worker::state()
 {
     const Json info = execute(m_session, "project.info");
@@ -199,6 +306,7 @@ Json Worker::state()
         const auto id = part.at("id").get<model::PartId>();
         part["geometry"] = digestOf(*m_session.document().part(id));
         part["selection"] = selectionOf(*m_session.document().part(id));
+        part["fit"] = fitOf(*m_session.document().part(id));
         kept.insert(m_geometry.extract(id));
     }
     m_geometry = std::move(kept); // removed parts must not keep their meshes alive
@@ -478,6 +586,15 @@ Frame Worker::handle(const Frame& request)
             response = section(toPlane(r));
         } else if (op == "selection") {
             response = selection(r);
+        } else if (op == "fit") {
+            response.header["data"] = startFit(r.at("name").get<std::string>(), r.at("params"));
+        } else if (op == "fitStatus") {
+            response.header["data"] = fitStatus();
+        } else if (op == "fitCancel") {
+            if (m_fit)
+                m_fit->cancel = true;
+        } else if (op == "fitApply") {
+            response.header["data"] = applyFit();
         } else if (op == "prepareRun") {
             // Only writes the OpenFOAM case. The solver service decides when it runs.
             Json params = r.value("params", Json::object());

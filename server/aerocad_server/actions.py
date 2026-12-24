@@ -230,6 +230,31 @@ class ClearSelection(_Action):
     part: PartId
 
 
+class FitSurface(BaseModel):
+    """Not an action like the others: it takes seconds to minutes (Sessions.fit)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    reports: ClassVar[tuple[str, ...]] = (
+        "maxDeviation",
+        "tolerance",
+        "withinTolerance",
+        "faces",
+        "solid",
+        "freeEdges",
+    )
+    #: One smooth surface on the selected area, or patches between the sharp edges of it (or of all) sewn together.
+    kind: Literal["smooth", "patches"]
+    part: PartId
+    tolerance: Annotated[float, Field(ge=1e-4, le=1e3, allow_inf_nan=False)] = 0.25
+    creaseAngle: Annotated[float, Field(ge=1, le=180, allow_inf_nan=False)] = 30.0
+
+    def command(self) -> tuple[str, dict]:
+        params = {"id": self.part, "tolerance": self.tolerance}
+        if self.kind == "smooth":
+            return "surface.fit_selection", params
+        return "surface.fit_regions", {**params, "creaseAngle": self.creaseAngle}
+
+
 class Undo(_Action):
     action: Literal["undo"]
 
@@ -276,6 +301,10 @@ def to_command(action: _Action, project: str, store: Store, state: dict) -> tupl
         case SetVisible():
             return "part.set_visible", {"id": action.part, "visible": action.visible}
         case Remove():
+            # A part made by a step of the timeline goes with that step, as in the desktop application.
+            step = next((p["featureId"] for p in state["parts"] if p["id"] == action.part), 0)
+            if step:
+                return "feature.delete", {"id": step}
             return "part.remove", {"id": action.part}
         case Duplicate():
             return "part.duplicate", {"id": action.part}

@@ -3,20 +3,23 @@
 
 #include "Frame.hpp"
 
+#include "aerocad/commands/FitStage.hpp"
 #include "aerocad/commands/Session.hpp"
 #include "aerocad/core/MeshSection.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace aerocad::worker {
 
 /// Bumped when a request or response changes in a way an older gateway would misread.
-inline constexpr int kProtocolVersion = 4;
+inline constexpr int kProtocolVersion = 5;
 
 /// Answers the gateway's requests on one live Session, in order. Requests:
 ///
@@ -27,6 +30,12 @@ inline constexpr int kProtocolVersion = 4;
 ///   {id, op: "measure", picks: [pick, pick?], section?}   inspect.measure of what one or two rays hit
 ///   {id, op: "section", origin, normal}         the cut through the visible parts as a MeshBuffer
 ///   {id, op: "selection", part, maxTriangles}   the selected triangles of a part as a MeshBuffer
+///   {id, op: "fit", name, params}               starts surface.fit_selection or surface.fit_regions
+///   {id, op: "fitStatus"}, {id, op: "fitCancel"}, {id, op: "fitApply"}
+///
+/// A fit is computed on a thread of its own from the scan as it is now, while other requests are
+/// answered. Nothing changes until `fitApply`, and nothing does when the scan, its selection or the
+/// options are no longer those that were fitted. One fit at a time.
 ///
 /// `selection.pick_region` and `selection.brush` also take `view` (as selection.lasso), `path` (points
 /// in that view, from 0 to 1) and `section` in place of `id` and points: what lies under the path is
@@ -38,6 +47,9 @@ inline constexpr int kProtocolVersion = 4;
 class Worker {
 public:
     Worker();
+    ~Worker(); ///< Cancels a running fit and waits for its thread.
+    Worker(const Worker&) = delete;
+    Worker& operator=(const Worker&) = delete;
 
     [[nodiscard]] Frame handle(const Frame& request);
 
@@ -78,6 +90,26 @@ private:
         std::uint64_t exitStep = 0; ///< Undo token of the Unisolate that ended it.
     };
 
+    /// A surface fit. The thread only touches `prepared.run`, the atomics, `result` and `error`;
+    /// the last two belong to the main thread once `running` is false.
+    struct Fit {
+        std::string command;
+        nlohmann::json params;
+        commands::PreparedFit prepared;
+        std::atomic<int> done{0};
+        std::atomic<int> total{0};
+        std::atomic<bool> cancel{false};
+        std::atomic<bool> running{true};
+        std::optional<commands::FitStage::Result> result;
+        std::string error;
+        std::thread thread;
+    };
+
+    [[nodiscard]] nlohmann::json startFit(const std::string& name, const nlohmann::json& params);
+    [[nodiscard]] nlohmann::json fitStatus() const;
+    [[nodiscard]] nlohmann::json applyFit();
+    void endFit();
+
     [[nodiscard]] nlohmann::json run(const std::string& name, nlohmann::json params);
     [[nodiscard]] const Isolation* isolation() const;
     [[nodiscard]] const std::string& digestOf(const model::Part& part);
@@ -86,6 +118,7 @@ private:
     [[nodiscard]] Frame section(const core::CutPlane& plane);
     [[nodiscard]] Frame selection(const nlohmann::json& request);
     [[nodiscard]] const nlohmann::json& selectionOf(const model::Part& part);
+    [[nodiscard]] nlohmann::json fitOf(const model::Part& part) const;
     [[nodiscard]] nlohmann::json onSurface(const std::string& name, nlohmann::json params);
     [[nodiscard]] std::optional<Hit> cast(core::Vec3 origin, const core::Vec3& direction,
                                           const std::optional<core::CutPlane>& cut);
@@ -97,6 +130,7 @@ private:
     std::map<model::PartId, Reduced> m_reduced;
     std::map<model::PartId, Selected> m_selected;
     std::vector<Isolation> m_isolations; ///< Oldest first; which one counts depends on what was undone.
+    std::unique_ptr<Fit> m_fit;
 };
 
 /// Serves requests from `in` until the stream ends. Returns the process exit code.
