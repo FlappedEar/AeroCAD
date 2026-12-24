@@ -27,19 +27,24 @@ export type Part = {
 export type Deviation = { maxDeviation: number; tolerance: number; withinTolerance: boolean };
 
 export type FitOrder = { kind: "smooth" | "patches"; part: number; tolerance: number; creaseAngle?: number };
+/** What takes seconds to minutes and runs beside the commands, one at a time. */
+export type TaskOrder = FitOrder | { kind: "import"; asset: string; units: string };
 
-/** The surface fit that is running, or how the last one ended. */
-export type Fit = {
+/** The task that is running, or how the last one ended. */
+export type Task = {
   id: string;
+  kind: TaskOrder["kind"];
   state: "running" | "stopping" | "finished" | "failed" | "cancelled";
-  kind: FitOrder["kind"];
-  part: number;
+  /** Of an import. */
+  file?: string;
+  /** Of a fit: the scan, and how many of its triangles. */
+  part?: number;
   triangles: number;
-  /** Patches; unknown as long as the total is not more than 1. */
+  /** Patches of a fit, percent of an import. */
   done: number;
   total: number;
   message: string;
-  result: (Deviation & {
+  result: (Partial<Deviation> & {
     id: number; name: string; warnings: string[]; faces?: number; solid?: boolean; freeEdges?: number;
   }) | null;
 };
@@ -54,7 +59,7 @@ export type SessionStatus = {
   recovery: { revision: number; copiedAt: number } | null;
   savedRevision: number | null;
   savedAt: number | null;
-  fit: Fit | null;
+  task: Task | null;
 };
 
 export type Project = SessionStatus & {
@@ -89,7 +94,6 @@ export type OnScreen = [number, number];
 export type SelectionMode = "replace" | "add" | "subtract";
 
 export type Command =
-  | { action: "import"; asset: string; units: string }
   | { action: "rename"; part: number; name: string }
   | { action: "set_visible"; part: number; visible: boolean }
   | { action: "remove" | "duplicate" | "isolate"; part: number }
@@ -120,7 +124,6 @@ export type Command =
 export type CommandResult = {
   /** The part that a selection was made on. */
   id?: number;
-  warnings?: string[];
   filledHoles?: number;
   skippedHoles?: number;
   largeBoundaries?: number;
@@ -314,10 +317,10 @@ export const runCommand = (
 ): Promise<{ project: Project; result: CommandResult }> =>
   once(`/projects/${id}/commands`, { expectedRevision, command });
 
-/** Answers when the fit has started. Its progress and end come as events of the project. */
-export const startFit = (id: string, expectedRevision: number, fit: FitOrder): Promise<Fit> =>
-  once(`/projects/${id}/fit`, { expectedRevision, fit });
-export const cancelFit = (id: string): Promise<Fit> => json("POST", `/projects/${id}/fit/cancel`);
+/** Answers when the task has started. Its progress and end come as events of the project. */
+export const startTask = (id: string, expectedRevision: number, task: TaskOrder): Promise<Task> =>
+  once(`/projects/${id}/tasks`, { expectedRevision, task });
+export const cancelTask = (id: string): Promise<Task> => json("POST", `/projects/${id}/tasks/cancel`);
 
 export const checkMesh = async (id: string, part: number, revision: number, signal: AbortSignal): Promise<MeshCheck> =>
   (await call("GET", `/projects/${id}/parts/${part}/check?revision=${revision}`, undefined, signal)).json();
@@ -337,7 +340,7 @@ export const simulationLog = async (id: string, run: string) =>
   (await call("GET", `/projects/${id}/simulations/${run}/log`)).text();
 
 /** XMLHttpRequest, because fetch does not report upload progress. */
-export function uploadFile(id: string, file: File, onProgress: (share: number) => void): Promise<Asset> {
+export function uploadFile(id: string, file: File, onProgress: (share: number) => void, signal: AbortSignal): Promise<Asset> {
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
     request.open("POST", `/api/v1/projects/${id}/assets?name=${encodeURIComponent(file.name)}`);
@@ -349,6 +352,9 @@ export function uploadFile(id: string, file: File, onProgress: (share: number) =
       const error = request.response?.error;
       reject(new ApiError(request.status, error?.code ?? "http", error?.message ?? "The upload failed"));
     };
+    request.onabort = () => reject(signal.reason);
+    signal.addEventListener("abort", () => request.abort(), { once: true });
+    if (signal.aborted) return reject(signal.reason);
     request.send(file);
   });
 }

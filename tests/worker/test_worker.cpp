@@ -618,13 +618,13 @@ TEST_CASE("A surface is fitted beside other requests and applied only while it s
     Worker worker;
     const auto scan = execute(worker, "document.import", {{"path", kScan}}).at("id").get<std::uint64_t>();
     const auto send = [&](Json header) { return ask(worker, std::move(header)).header; };
-    const Json regions{{"op", "fit"}, {"name", "surface.fit_regions"}, {"params", {{"id", scan}}}};
-    const Json smooth{{"op", "fit"},
+    const Json regions{{"op", "begin"}, {"name", "surface.fit_regions"}, {"params", {{"id", scan}}}};
+    const Json smooth{{"op", "begin"},
                       {"name", "surface.fit_selection"},
                       {"params", {{"id", scan}, {"tolerance", 0.5}}}};
     const auto wait = [&] {
         for (int i = 0; i < 6000; ++i) {
-            const Json status = send({{"op", "fitStatus"}});
+            const Json status = send({{"op", "poll"}});
             REQUIRE(status.at("ok") == true);
             if (status.at("data").at("running") == false)
                 return;
@@ -634,14 +634,14 @@ TEST_CASE("A surface is fitted beside other requests and applied only while it s
     };
     const auto history = [&] { return state(worker).at("history"); };
 
-    CHECK(send({{"op", "fitStatus"}}).at("ok") == false);
-    CHECK(send({{"op", "fitApply"}}).at("ok") == false);
-    CHECK(send({{"op", "fit"}, {"name", "document.new"}, {"params", {{"id", scan}}}}).at("ok") == false);
+    CHECK(send({{"op", "poll"}}).at("ok") == false);
+    CHECK(send({{"op", "finish"}}).at("ok") == false);
+    CHECK(send({{"op", "begin"}, {"name", "document.new"}, {"params", {{"id", scan}}}}).at("ok") == false);
 
     // Without a selection there is nothing to compute: the command itself says why.
     CHECK(send(smooth).at("data").at("triangles") == 0);
     wait();
-    CHECK(send({{"op", "fitApply"}}).at("error").get<std::string>().find("Select a region") != std::string::npos);
+    CHECK(send({{"op", "finish"}}).at("error").get<std::string>().find("Select a region") != std::string::npos);
 
     // The top of the dome, found on the scan itself.
     const Json flat{{"eye", {0, 0, 500}}, {"forward", {0, 0, -1}}, {"up", {0, 1, 0}}, {"fov", 40},
@@ -659,7 +659,7 @@ TEST_CASE("A surface is fitted beside other requests and applied only while it s
     REQUIRE(send(smooth).at("ok") == true);
     execute(worker, "part.rename", {{"id", scan}, {"name", "Renamed"}});
     wait();
-    const Json applied = send({{"op", "fitApply"}});
+    const Json applied = send({{"op", "finish"}});
     INFO(applied.dump());
     REQUIRE(applied.at("ok") == true);
     Json parts = state(worker).at("parts");
@@ -675,20 +675,51 @@ TEST_CASE("A surface is fitted beside other requests and applied only while it s
     REQUIRE(send(smooth).at("ok") == true);
     paint(25);
     wait();
-    CHECK(send({{"op", "fitApply"}}).value("error", "").find("was changed") != std::string::npos);
+    CHECK(send({{"op", "finish"}}).value("error", "").find("was changed") != std::string::npos);
     REQUIRE(send(smooth).at("ok") == true);
     wait();
-    CHECK(send({{"op", "fitCancel"}}).at("ok") == true);
-    CHECK(send({{"op", "fitApply"}}).at("error") == "The surface fit was cancelled");
+    CHECK(send({{"op", "cancel"}}).at("ok") == true);
+    CHECK(send({{"op", "finish"}}).at("error") == "Cancelled");
     CHECK(state(worker).at("parts").size() == 1);
-    CHECK(send({{"op", "fitApply"}}).at("ok") == false); // and it is gone
+    CHECK(send({{"op", "finish"}}).at("ok") == false); // and it is gone
 
     // A worker that ends does not wait for the fit to come to its end.
     execute(worker, "selection.clear", {{"id", scan}});
     REQUIRE(send(regions).at("ok") == true);
     const Json second = send(smooth);
-    if (send({{"op", "fitStatus"}}).at("data").at("running") == true)
-        CHECK(second.at("error") == "Another surface is being fitted");
+    if (send({{"op", "poll"}}).at("data").at("running") == true)
+        CHECK(second.at("error") == "Another task is running");
+}
+
+TEST_CASE("A file is read beside other requests", "[worker]")
+{
+    Worker worker;
+    const auto send = [&](Json header) { return ask(worker, std::move(header)).header; };
+    const auto read = [&](const std::string& path, const std::string& units) {
+        REQUIRE(send({{"op", "begin"},
+                      {"name", "document.import"},
+                      {"params", {{"path", path}, {"units", units}}}}).at("ok") == true);
+        while (send({{"op", "poll"}}).at("data").at("running") == true)
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    };
+    read(kScan, "cm");
+    CHECK(state(worker).at("parts").empty());
+    CHECK(send({{"op", "poll"}}).at("data").at("done") == 100);
+    REQUIRE(send({{"op", "finish"}}).at("ok") == true);
+
+    // The same as the command that reads the file itself.
+    Worker plain;
+    execute(plain, "document.import", {{"path", kScan}, {"units", "cm"}});
+    CHECK(state(worker).at("parts") == state(plain).at("parts"));
+    CHECK(state(worker).at("history") == state(plain).at("history"));
+
+    const Json before = state(worker);
+    read(kScan, "mm");
+    CHECK(send({{"op", "cancel"}}).at("ok") == true);
+    CHECK(send({{"op", "finish"}}).at("error") == "Cancelled");
+    read(std::string(AEROCAD_TEST_DATA_DIR) + "/models/README.md", "mm");
+    CHECK(send({{"op", "finish"}}).at("ok") == false);
+    CHECK(state(worker) == before);
 }
 
 TEST_CASE("The geometry digest follows the geometry, not the name", "[worker]")

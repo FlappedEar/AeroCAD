@@ -6,9 +6,11 @@
 #include "aerocad/commands/FitStage.hpp"
 #include "aerocad/commands/Session.hpp"
 #include "aerocad/core/MeshSection.hpp"
+#include "aerocad/io/Import.hpp"
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -19,7 +21,7 @@
 namespace aerocad::worker {
 
 /// Bumped when a request or response changes in a way an older gateway would misread.
-inline constexpr int kProtocolVersion = 5;
+inline constexpr int kProtocolVersion = 6;
 
 /// Answers the gateway's requests on one live Session, in order. Requests:
 ///
@@ -30,12 +32,13 @@ inline constexpr int kProtocolVersion = 5;
 ///   {id, op: "measure", picks: [pick, pick?], section?}   inspect.measure of what one or two rays hit
 ///   {id, op: "section", origin, normal}         the cut through the visible parts as a MeshBuffer
 ///   {id, op: "selection", part, maxTriangles}   the selected triangles of a part as a MeshBuffer
-///   {id, op: "fit", name, params}               starts surface.fit_selection or surface.fit_regions
-///   {id, op: "fitStatus"}, {id, op: "fitCancel"}, {id, op: "fitApply"}
+///   {id, op: "begin", name, params}             starts document.import, surface.fit_selection or
+///                                               surface.fit_regions on a thread
+///   {id, op: "poll"}, {id, op: "cancel"}, {id, op: "finish"}
 ///
-/// A fit is computed on a thread of its own from the scan as it is now, while other requests are
-/// answered. Nothing changes until `fitApply`, and nothing does when the scan, its selection or the
-/// options are no longer those that were fitted. One fit at a time.
+/// Such a task reads its file, or the scan as it is now, while other requests are answered. Nothing
+/// changes until `finish`, and a fit changes nothing either when the scan, its selection or the options
+/// are no longer those that were fitted. One task at a time.
 ///
 /// `selection.pick_region` and `selection.brush` also take `view` (as selection.lasso), `path` (points
 /// in that view, from 0 to 1) and `section` in place of `id` and points: what lies under the path is
@@ -47,7 +50,7 @@ inline constexpr int kProtocolVersion = 5;
 class Worker {
 public:
     Worker();
-    ~Worker(); ///< Cancels a running fit and waits for its thread.
+    ~Worker(); ///< Cancels a running task and waits for its thread.
     Worker(const Worker&) = delete;
     Worker& operator=(const Worker&) = delete;
 
@@ -90,25 +93,27 @@ private:
         std::uint64_t exitStep = 0; ///< Undo token of the Unisolate that ended it.
     };
 
-    /// A surface fit. The thread only touches `prepared.run`, the atomics, `result` and `error`;
-    /// the last two belong to the main thread once `running` is false.
-    struct Fit {
+    /// Work on a thread. It only touches `work`, the atomics, `fitted`, `imported` and `error`; the
+    /// last three belong to the main thread once `running` is false.
+    struct Task {
         std::string command;
         nlohmann::json params;
-        commands::PreparedFit prepared;
+        std::string fitKey; ///< What was fitted, see commands::PreparedFit.
+        std::function<void(Task&)> work;
         std::atomic<int> done{0};
         std::atomic<int> total{0};
         std::atomic<bool> cancel{false};
         std::atomic<bool> running{true};
-        std::optional<commands::FitStage::Result> result;
+        std::optional<commands::FitStage::Result> fitted;
+        std::optional<io::ImportResult> imported;
         std::string error;
         std::thread thread;
     };
 
-    [[nodiscard]] nlohmann::json startFit(const std::string& name, const nlohmann::json& params);
-    [[nodiscard]] nlohmann::json fitStatus() const;
-    [[nodiscard]] nlohmann::json applyFit();
-    void endFit();
+    [[nodiscard]] nlohmann::json begin(const std::string& name, const nlohmann::json& params);
+    [[nodiscard]] nlohmann::json poll() const;
+    [[nodiscard]] nlohmann::json finish();
+    void endTask();
 
     [[nodiscard]] nlohmann::json run(const std::string& name, nlohmann::json params);
     [[nodiscard]] const Isolation* isolation() const;
@@ -130,7 +135,7 @@ private:
     std::map<model::PartId, Reduced> m_reduced;
     std::map<model::PartId, Selected> m_selected;
     std::vector<Isolation> m_isolations; ///< Oldest first; which one counts depends on what was undone.
-    std::unique_ptr<Fit> m_fit;
+    std::unique_ptr<Task> m_task;
 };
 
 /// Serves requests from `in` until the stream ends. Returns the process exit code.

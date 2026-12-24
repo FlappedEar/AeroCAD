@@ -13,7 +13,7 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from .actions import FitSurface, Import, _Action, to_command
+from .actions import FIT_REPORT, Import, ImportFile, _Action, _Task, to_command, to_task
 from .config import Settings
 from .errors import ApiError, not_found
 from .store import Store, copy_revision, file_digest
@@ -86,9 +86,9 @@ class Session:
         self.uncopied: float | None = None  # since when there are changes without a copy
         self.changed_at: dict[int, tuple[str, int]] = {}  # part -> geometry and its first revision
         self.checks: dict[str, dict] = {}  # geometry -> what the mesh check found
-        self.fit: dict | None = None  # the running surface fit, or how the last one ended
-        self.fitted: int | None = None  # the revision that the last one made
-        self.fitting: asyncio.Task | None = None
+        self.task: dict | None = None  # the one that is running, or how the last one ended
+        self.finished: int | None = None  # the revision that the last one made
+        self.following: asyncio.Task | None = None  # while one is running
         self.last_used = time.monotonic()
         self.listeners: set[asyncio.Queue] = set()
         self.watch: asyncio.Task | None = None  # referenced, or it could be collected
@@ -126,7 +126,7 @@ class Session:
             "saveError": self.save_error,
             "lostChanges": self.lost_changes,
             "recovery": self.recovery,
-            "fit": self.fit,
+            "task": self.task,
             **self.saved,
         }
 
@@ -152,8 +152,8 @@ class Sessions:
     async def close(self) -> None:
         async def copy(s: Session) -> None:
             async with s.lock:
-                if s.fitting:  # not in the middle of a request, because this holds the lock
-                    s.fitting.cancel()
+                if s.following:  # not in the middle of a request, because this holds the lock
+                    s.following.cancel()
                 await self._copy(s)
 
         copies = asyncio.gather(*(copy(s) for s in self.open.values()))
@@ -236,7 +236,7 @@ class Sessions:
 
     def _evictable(self, s: Session) -> bool:
         """Never a session with unsaved changes, in use, or shown in a browser."""
-        return not (s.dirty or s.lock.locked() or s.listeners or s.fitting)
+        return not (s.dirty or s.lock.locked() or s.listeners or s.following)
 
     async def _evict(self, s: Session) -> None:
         self.open.pop(s.project, None)
@@ -409,89 +409,88 @@ class Sessions:
         s.take_state(state)
         return data, ApiError(422, "command_failed", message, revision=s.revision) if failed else None
 
-    async def fit(self, project: str, fit: FitSurface, expected: int, request: str) -> dict:
-        """Starts to fit a surface. The project stays usable; it changes when the fit is ready."""
+    async def begin(self, project: str, task: _Task, expected: int, request: str) -> dict:
+        """Starts a task. The project stays usable; it changes when the task is done."""
         async with self.locked(project) as s:
             worker = await self.ready(s)
-            if s.fit and s.fit["id"] == request:  # the answer to the first request was lost
-                return s.fit
-            if s.fitting:
-                raise ApiError(
-                    409, "fit_running", "Another surface is being fitted. Wait for it, or cancel it"
-                )
+            if s.task and s.task["id"] == request:  # the answer to the first request was lost
+                return s.task
+            if s.following:
+                raise ApiError(409, "task_running", "Another task is running. Wait for it, or cancel it")
             self.require_current(s, expected)
-            command, params = fit.command()
+            command, params, about = to_task(task, project, self.store)
             try:
-                started = await worker.request("fit", name=command, params=params)
+                started = await worker.request("begin", name=command, params=params)
             except WorkerFailed as e:
                 raise ApiError(422, "command_failed", self.public(str(e))) from e
             except WorkerLost as e:
                 raise self.lost(s, e) from e
-            s.fit = {
+            s.task = {
                 "id": request,
+                "kind": task.kind,
                 "state": "running",
-                "kind": fit.kind,
-                "part": fit.part,
-                "triangles": started["triangles"],
+                **about,
+                **started,
                 "done": 0,
                 "total": 0,
                 "message": "",
                 "result": None,
             }
-            s.fitting = asyncio.create_task(self._follow(s, worker))
+            s.following = asyncio.create_task(self._follow(s, worker, task))
             s.notify()
-            return s.fit
+            return s.task
 
-    async def cancel_fit(self, project: str) -> dict | None:
+    async def cancel(self, project: str) -> dict | None:
         async with self.locked(project) as s:
-            if s.fitting and s.fit["state"] == "running":
-                s.fit = {**s.fit, "state": "stopping"}
+            if s.following and s.task["state"] == "running":
+                s.task = {**s.task, "state": "stopping"}
                 try:
-                    await s.worker.request("fitCancel")
+                    await s.worker.request("cancel")
                 except WorkerLost as e:
                     raise self.lost(s, e) from e
                 s.notify()
-            return s.fit
+            return s.task
 
-    async def _follow(self, s: Session, worker: Worker) -> None:
-        """Reports the progress of the fit and adds the surface to the project, also when no
-        browser is open any more. The worker refuses a result that no longer belongs to the scan."""
+    async def _follow(self, s: Session, worker: Worker, task: _Task) -> None:
+        """Reports the progress of a task and applies its result, also when no browser is open any
+        more. The worker refuses a surface that no longer belongs to the scan."""
+        end = {"state": "failed", "message": "The operation failed"}
         try:
             wait = 0.05
             while True:
                 await asyncio.sleep(wait)
                 wait = min(0.5, wait * 1.5)
                 async with s.lock:
-                    now = await worker.request("fitStatus")
-                    if now["running"]:
-                        seen = {**s.fit, "done": now["done"], "total": now["total"]}
-                        if seen != s.fit:
-                            s.fit = seen
-                            s.notify()
-                        continue
-                    data, failure = await self._change(s, worker, "fitApply")
-                    if failure:
-                        raise failure
-                    fit = {k: data["fit"][k] for k in FitSurface.reports if k in data["fit"]}
-                    warnings = [self.public(w) for w in data.get("warnings", [])]
-                    s.fitted = s.revision
-                    s.fit = {**s.fit, "state": "finished"}
-                    s.fit["result"] = {"id": data["id"], "name": data["name"], "warnings": warnings, **fit}
-                    return
+                    now = await worker.request("poll")
+                    if not now.pop("running"):
+                        data, failure = await self._change(s, worker, "finish")
+                        if failure:
+                            raise failure
+                        s.finished = s.revision
+                        fit = {k: v for k, v in data.get("fit", {}).items() if k in FIT_REPORT}
+                        warnings = [self.public(w) for w in data.get("warnings", [])]
+                        result = {"id": data["id"], "name": data["name"], "warnings": warnings, **fit}
+                        end = {"state": "finished", "result": result}
+                        return
+                    if s.task != (seen := {**s.task, **now}):
+                        s.task = seen
+                        s.notify()
         except (ApiError, WorkerFailed, WorkerLost) as e:
             message = e.body["error"]["message"] if isinstance(e, ApiError) else self.public(str(e))
-            cancelled = s.fit["state"] == "stopping"
-            s.fit = {**s.fit, "state": "cancelled" if cancelled else "failed", "message": message}
+            stopped = s.task["state"] == "stopping"
+            end = {"state": "cancelled" if stopped else "failed", "message": message}
         except Exception:
-            log.exception("Fitting a surface in project %s failed", s.project)
-            s.fit = {**s.fit, "state": "failed", "message": "The surface fit failed"}
+            log.exception("A task of project %s failed", s.project)
         finally:
-            s.fitting = None
+            s.following = None
+            s.task = {**s.task, **end}
+            if isinstance(task, ImportFile) and end["state"] != "finished":
+                self.store.drop_asset(task.asset)
             s.notify()
 
     def require_current(self, s: Session, expected: int) -> None:
         if expected != s.revision:
-            by = "by the surface fit that just ended" if s.fitted == s.revision else "in another window"
+            by = "by a task that just ended" if s.finished == s.revision else "in another window"
             raise ApiError(
                 409,
                 "stale_revision",

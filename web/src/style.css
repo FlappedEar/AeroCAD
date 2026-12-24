@@ -195,3 +195,4 @@ dd { text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-n
 dialog { color: inherit; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 20px; min-width: 340px; box-shadow: var(--shadow); }
 dialog h2 { padding: 0; font-size: 15px; color: inherit; overflow-wrap: anywhere; }
 dialog::backdrop { background: rgb(0 0 0 / 30%); }
+.files { max-height: 160px; margin: 0; padding: 0; overflow: auto; list-style: none; overflow-wrap: anywhere; }
