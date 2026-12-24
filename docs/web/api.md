@@ -156,12 +156,13 @@ that drags the size, or null.
 
 `pick` takes a ray like a measure request, `kind` (`body`, `edge`, `face`), `before` (the feature that is being edited) and
 `among`, the references chosen so far. It answers `part`, `body` (null when the part is not of the timeline), `point` and `same`, the
-places in `among` that are the same edge or face. Three more kinds are for references that are not bound to one body:
+places in `among` that are the same edge or face. Four more kinds are for references that are not bound to one body:
 
 | `kind` | A click on | Answer besides `part`, `body` and `point` |
 |---|---|---|
 | `plane` | a flat face or a construction plane | `plane`, the number of the construction plane |
 | `target` | any face, an imported part or a construction plane | the same |
+| `sketch` | what a sketch can lie on: as `target`; a click through a small hole of a scan means the surface beside it | `plane`, `flat` (a flat face of a body) and `near` (the click went through a hole) |
 | `axis` | an edge, a round face or a construction axis, at most `tolerance` mm away | `axis`, and `on`: the `edge` or `face` that it is the axis of |
 
 A plane is `"XY"`, `"XZ"`, `"YZ"`, `{plane}` (the number of a construction plane), `{body, point}` (a flat face) or
@@ -176,22 +177,40 @@ object of an extrusion (`to`) is `{body, faces: [{point}]}` or `{part}`, the axi
 
 | Action | Fields | `result` |
 |---|---|---|
-| `create_sketch` | `on`: `"XY"`, `"XZ"`, `"YZ"`, `{plane}` (a construction plane) or `{body, point}` (a flat face); `offset` along its normal | `id` |
+| `create_sketch` | `on`: `"XY"`, `"XZ"`, `"YZ"`, `{plane}` (a construction plane), `{body, point}` (a flat face) or `{part, …}` ([over a surface](#on-a-scan-or-a-curved-face)); `offset` along its normal | `id` |
 | `edit_sketch` | `sketch`: rolls the timeline back to it, so it is drawn without what was made from it | |
 | `finish_sketch` | rolls forward to where the timeline was | |
 | `add_curves` | `sketch`, `curves`, one step of the history together | |
 | `delete_curves` | `sketch`, `curves`: their numbers | |
 
 Curves have a `type` and the fields of the engine's `sketch.add_curves` (`sketches.py`): `line`, `rectangle`,
-`center_rectangle`, `three_point_rectangle`, `circle`, `arc`, `center_arc`, `tangent_arc`, `polygon`, `slot`, `ellipse`, `spline`,
-`point`. Places are two numbers in the plane of the sketch, in mm; sizes can be expressions. A rectangle becomes four lines.
+`center_rectangle`, `three_point_rectangle`, `circle`, `tangent_circle` (to two or three `curves`, the one nearest to `near`), `arc`,
+`center_arc`, `tangent_arc`, `polygon`, `slot`, `arc_slot`, `ellipse`, `elliptical_arc`, `conic`, `spline`, `control_spline`, `text`,
+`airfoil`, `point`. Places are two numbers in the plane of the sketch, in mm; sizes can be expressions. A rectangle becomes four lines.
+A `polygon` has the `mode` `inscribed`, `circumscribed` (both from `center` and `radius`) or `edge` (`start`, `end`); a `slot`
+`center_to_center`, `overall` (both from `start`) or `center_point` (from `center`). An `airfoil` is given by its `naca` code or by
+the text of a .dat file (`dat`, at most 200 000 characters); the gateway never takes the path of a file.
 
 `GET …/sketches/{sketch}` answers with one layout: `plane` (`origin`, `normal`, `xDir`, `yDir`), `curves` as the engine has solved
 them (`index`, `kind`, `points`, and `center`, `radius` or `samples` to draw them), `constraints` (each as it was added, with its `index`
-and the `resolved` value of a dimension), `degreesOfFreedom`, `onFace` and `profiles`, each with `area`, `centroid` and the layout of a [mesh](#meshes); the buffers follow in that order.
+and the `resolved` value of a dimension), `degreesOfFreedom`, `onFace`, `over` (what the sketch lies over, or null), `surface` (for a sketch across a surface: the lines where its plane cuts it) and `profiles`, each with `area`, `centroid` and the layout of a [mesh](#meshes); the buffers follow in that order.
 
 A save, a copy or a restart while a sketch is edited stores the timeline rolled forward. A page that is reloaded meanwhile finds
 `editing` set and offers to go on or to finish.
+
+### On a scan or a curved face
+
+`on` with a `part` puts the sketch over that part, which can be a scan, a fitted surface or a curved body:
+
+| Field | Meaning |
+|---|---|
+| `point` | the plane fits best to the area about this point |
+| `useSelection` | or to the selected area of the part; without both, to the whole part |
+| `facing` | the side of a closed body, as a direction |
+| `across` | the plane stands on the surface instead, for a fin |
+| `angle` | turns that plane about the surface, -90° to 90° |
+
+The sketch stays where it was made; it does not follow the part.
 
 ### Changing a sketch
 

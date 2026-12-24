@@ -879,9 +879,89 @@ Frame Worker::sketch(const Json& request)
                    {"xDir", vec(plane.xDir)},
                    {"yDir", vec(plane.yDir())}}},
                  {"onFace", onFace},
+                 {"over", m_session.design().feature(id)->params.value("onSurface", Json())},
+                 {"surface", surfaceUnder(id)},
                  {"profiles", std::move(profiles)}});
     frame.header["data"] = std::move(data);
     return frame;
+}
+
+/// Where the plane of a sketch that stands on a surface (a fin) cuts it, so that the root can be drawn
+/// into it: lines in the plane of the sketch. Empty for any other sketch.
+Json Worker::surfaceUnder(cad::FeatureId id)
+{
+    const cad::Design& design = m_session.design();
+    const Json on = design.feature(id)->params.value("onSurface", Json::object());
+    const model::Document& document = m_session.document();
+    const model::Part* part = on.value("across", false) ? document.part(on.at("part").get<model::PartId>()) : nullptr;
+    if (part == nullptr)
+        return Json::array();
+    // Under a fitted surface it is the scan, which goes on where the surface ends.
+    if (const model::Part* scan = document.part(model::fittedScanId(*part));
+        scan != nullptr && scan->mesh && !scan->shape)
+        part = scan;
+    if (!part->mesh || part->mesh->isEmpty())
+        return Json::array();
+    const cad::SketchResult& sketch = design.sketches().at(id);
+    const core::CutPlane plane{sketch.plane.origin, sketch.plane.normal};
+    if (m_under.mesh.lock() == part->mesh && m_under.plane.origin == plane.origin &&
+        m_under.plane.normal == plane.normal)
+        return m_under.lines;
+    const double reach = 0.3 * part->mesh->bounds().diagonal();
+    Json lines = Json::array();
+    for (const core::Polyline& curve : core::sectionCurves(*part->mesh, plane)) {
+        Json line = Json::array();
+        const auto end = [&] {
+            if (line.size() > 1)
+                lines.push_back(std::move(line));
+            line = Json::array();
+        };
+        core::Vec3 last;
+        const std::size_t count = curve.points.size() + (curve.closed ? 1 : 0);
+        for (std::size_t i = 0; i < count; ++i) {
+            const core::Vec3& point = curve.points[i % curve.points.size()];
+            if ((point - plane.origin).length() > reach) {
+                end();
+                continue;
+            }
+            // The triangles of a scan are far smaller than a pixel.
+            if (!line.empty() && i + 1 < count && (point - last).length() < reach / 2000)
+                continue;
+            const geometry::Vec2 at = sketch.plane.toLocal(point);
+            line.push_back(Json::array({at.x, at.y}));
+            last = point;
+        }
+        end();
+    }
+    m_under = {part->mesh, plane, std::move(lines)};
+    return m_under.lines;
+}
+
+/// The place on a visible surface that is seen nearest to a ray which misses them all, at most `reach` mm
+/// from it. As in the desktop application it is also within 4 degrees.
+std::optional<Worker::Hit> Worker::nearby(const core::Vec3& origin, const core::Vec3& direction,
+                                          const std::optional<core::CutPlane>& cut, double reach)
+{
+    std::function<bool(const core::Vec3&)> kept;
+    if (cut)
+        kept = [&](const core::Vec3& at) { return cut->distance(at) <= 1e-9; };
+    std::optional<Hit> best;
+    double least = 0.0;
+    for (const model::Part& part : m_session.document().parts()) {
+        if (!part.visible || !part.mesh || part.mesh->isEmpty() || !isSolid(part))
+            continue;
+        const auto found = core::nearestToRay(*part.mesh, origin, direction, 4.0, kept);
+        if (!found)
+            continue;
+        const core::Vec3 way = found->point - origin;
+        const double along = way.dot(direction);
+        const double aside = (way - direction * along).length();
+        if (aside > reach || (best && aside / along >= least))
+            continue;
+        best = Hit{&part, found->point, found->triangle, false};
+        least = aside / along;
+    }
+    return best;
 }
 
 /// What a click means to a modelling tool. The view may show a preview, so the ray is followed on the
@@ -925,10 +1005,16 @@ Json Worker::reference(const Json& request)
     }
     const std::string kind = request.at("kind").get<std::string>();
     const auto counts = [&kind](const model::Part& part) {
-        return isSolid(part) || (part.kind == model::PartKind::Plane && (kind == "plane" || kind == "target")) ||
+        return isSolid(part) ||
+               (part.kind == model::PartKind::Plane && (kind == "plane" || kind == "target" || kind == "sketch")) ||
                (part.kind == model::PartKind::Axis && kind == "axis");
     };
-    const auto hit = cast(toVec(request.at("origin")), direction, cut, 0, counts, earlier ? &scene : nullptr);
+    const core::Vec3 origin = toVec(request.at("origin"));
+    auto hit = cast(origin, direction, cut, 0, counts, earlier ? &scene : nullptr);
+    // Through a hole of a scan, or just past its edge.
+    const bool near = !hit && kind == "sketch";
+    if (near)
+        hit = nearby(origin, direction, cut, 8 * request.value("tolerance", 0.0));
     if (!hit)
         throw std::runtime_error("There is no surface at this point");
     const model::Part& part = *hit->part;
@@ -938,6 +1024,10 @@ Json Worker::reference(const Json& request)
         out["plane"] = part.featureId;
     if (part.kind == model::PartKind::Axis)
         out["axis"] = {{"feature", part.featureId}};
+    if (kind == "sketch") {
+        out["near"] = near;
+        out["flat"] = false;
+    }
     if (!body || kind == "body")
         return out;
     if (hit->onCut)
@@ -957,7 +1047,10 @@ Json Worker::reference(const Json& request)
     const auto index = nearest(hit->point);
     if (!index)
         throw std::runtime_error(edge ? "The body has no edges" : "The body has no faces");
-    if (kind == "plane" && !geometry::facePlane(shape, *index))
+    const bool flat = !edge && geometry::facePlane(shape, *index).has_value();
+    if (kind == "sketch")
+        out["flat"] = flat;
+    if (kind == "plane" && !flat)
         throw std::runtime_error("This face is curved. Click a flat one, or a construction plane");
     if (edge) // the middle finds the edge again, also after earlier dimensions have changed
         for (const auto& e : geometry::edges(shape))

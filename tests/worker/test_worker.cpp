@@ -1323,6 +1323,90 @@ TEST_CASE("a click names a plane or an axis")
     CHECK(pick(before).at("ok") == false);
 }
 
+TEST_CASE("a click says what a sketch can lie on")
+{
+    Worker worker;
+    const auto scan = execute(worker, "document.import", {{"path", kScan}, {"units", "mm"}}).at("id");
+    const Json bounds = state(worker).at("bounds");
+    const double right = bounds.at("max")[0].get<double>();
+    const double middle = (bounds.at("min")[1].get<double>() + bounds.at("max")[1].get<double>()) / 2;
+    const double away = right + 500;
+    const auto box = execute(worker, "feature.box", {{"corner", {away, 0, 0}}, {"size", {20, 10, 5}}}).at("id");
+    const auto rod =
+        execute(worker, "feature.cylinder", {{"center", {away + 100, 0, 0}}, {"diameter", 10}, {"height", 30}})
+            .at("id");
+    const auto pick = [&](const Json& origin, const Json& direction, double tolerance = 0.5) {
+        return ask(worker, {{"id", 1},
+                            {"op", "pick"},
+                            {"kind", "sketch"},
+                            {"tolerance", tolerance},
+                            {"origin", origin},
+                            {"direction", direction}})
+            .header;
+    };
+    const Json down{0, 0, -1};
+    Json hit = pick({away + 4, 3, 1000}, down).at("data");
+    CHECK(hit.at("body") == box);
+    CHECK(hit.at("flat") == true);
+    CHECK(hit.at("near") == false);
+    hit = pick({away + 100, -50, 15}, {0, 1, 0}).at("data");
+    CHECK(hit.at("body") == rod);
+    CHECK(hit.at("flat") == false);
+
+    // A scan, and just beside it.
+    const double centre = (bounds.at("min")[0].get<double>() + right) / 2;
+    hit = pick({centre, middle, 1000}, down).at("data");
+    CHECK(hit.at("part") == scan);
+    CHECK(hit.at("body").is_null());
+    CHECK(hit.at("near") == false);
+    hit = pick({right + 2, middle, 1000}, down).at("data");
+    CHECK(hit.at("part") == scan);
+    CHECK(hit.at("near") == true);
+    CHECK(hit.at("point")[0].get<double>() <= right);
+    CHECK(pick({right + 2, middle, 1000}, down, 0.1).at("ok") == false);
+
+    execute(worker, "feature.plane", {{"base", "XY"}, {"offset", 500}});
+    const auto plane = pick({1, 2, 1000}, down).at("data");
+    CHECK(plane.contains("plane"));
+}
+
+TEST_CASE("a sketch across a scan comes with the line of the scan")
+{
+    Worker worker;
+    const auto scan = execute(worker, "document.import", {{"path", kScan}, {"units", "mm"}}).at("id");
+    const Json hit =
+        ask(worker,
+            {{"id", 1}, {"op", "pick"}, {"kind", "sketch"}, {"origin", {1, 2, 1000}}, {"direction", {0, 0, -1}}})
+            .header.at("data");
+    const auto shown = [&](Json surface) {
+        surface.update({{"part", scan}, {"point", hit.at("point")}});
+        const auto id = execute(worker, "sketch.create", {{"surface", surface}}).at("id");
+        return ask(worker, {{"id", 1}, {"op", "sketch"}, {"sketch", id}}).header.at("data");
+    };
+    CHECK(shown(Json::object()).at("surface").empty());
+    const Json lines = shown({{"across", true}}).at("surface");
+    REQUIRE_FALSE(lines.empty());
+    CHECK(shown({{"across", true}}).at("over").at("part") == scan);
+    // The origin is the point that was clicked, so a line goes through it.
+    double nearest = 1e9;
+    for (const Json& line : lines)
+        for (std::size_t i = 0; i + 1 < line.size(); ++i) {
+            const double ax = line[i][0], ay = line[i][1], bx = line[i + 1][0], by = line[i + 1][1];
+            const double length = std::hypot(bx - ax, by - ay);
+            const double t =
+                std::clamp(-(ax * (bx - ax) + ay * (by - ay)) / std::max(length * length, 1e-12), 0.0, 1.0);
+            nearest = std::min(nearest, std::hypot(ax + t * (bx - ax), ay + t * (by - ay)));
+        }
+    CHECK(nearest < 0.05);
+
+    // Nothing is left of it when the scan is gone.
+    const auto id =
+        execute(worker, "sketch.create", {{"surface", {{"part", scan}, {"point", hit.at("point")}, {"across", true}}}})
+            .at("id");
+    execute(worker, "part.remove", {{"id", scan}});
+    CHECK(ask(worker, {{"id", 1}, {"op", "sketch"}, {"sketch", id}}).header.at("data").at("surface").empty());
+}
+
 TEST_CASE("the state lists the user parameters with their values")
 {
     Worker worker;
@@ -1355,6 +1439,8 @@ TEST_CASE("a sketch comes with its plane, curves and profiles")
     CHECK(data.at("plane").at("yDir") == Json{0.0, 0.0, 1.0});
     CHECK(data.at("curves").size() == 5);
     CHECK(data.at("onFace") == false);
+    CHECK(data.at("surface").empty());
+    CHECK(data.at("over").is_null());
     REQUIRE(data.at("profiles").size() == 2);
     std::size_t at = 0;
     double area = 0.0;

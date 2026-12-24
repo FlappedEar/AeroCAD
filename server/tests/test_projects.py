@@ -1173,6 +1173,110 @@ def test_a_sketch_is_constrained_and_changed(api):
     adds(4, "intersect_body", body=box)
 
 
+DAT = """Test section
+1.0  0.0
+0.5  0.06
+0.1  0.04
+0.0  0.0
+0.1 -0.03
+0.5 -0.04
+1.0  0.0
+"""
+
+
+def test_every_kind_of_curve_is_drawn(api):
+    id = api.create()["id"]
+    number = api.ok(api.command(id, 0, action="create_sketch", on="XY"))["result"]["id"]
+    revision, count = 1, 0
+    arc = {"center": [0.0, 0.0], "start_angle": 0, "end_angle": 90}
+    corners = [[0.0, 0.0], [10.0, 20.0], [20.0, 0.0], [30.0, 10.0]]
+    for curve, kinds in (
+        ({"type": "line", "start": [0.0, 0.0], "end": [50.0, 0.0]}, ["line"]),
+        ({"type": "line", "start": [0.0, 0.0], "end": [0.0, 50.0]}, ["line"]),
+        ({"type": "tangent_circle", "curves": [0, 1], "near": [10.0, 10.0]}, ["circle"]),
+        (
+            {"type": "polygon", "mode": "edge", "start": [0.0, 0.0], "end": [5.0, 0.0], "sides": 3},
+            ["line"] * 3,
+        ),
+        (
+            {"type": "polygon", "mode": "circumscribed", "center": [0.0, 0.0], "radius": 5, "sides": 4},
+            ["line"] * 4,
+        ),
+        ({"type": "slot", "mode": "overall", "start": [0.0, 0.0], "end": [30.0, 0.0], "width": 4}, None),
+        (
+            {
+                "type": "slot",
+                "mode": "center_point",
+                "center": [0.0, 0.0],
+                "end": [9.0, 0.0],
+                "width": "2 mm",
+            },
+            None,
+        ),
+        ({"type": "arc_slot", "radius": 20, "width": 4, **arc}, ["arc"] * 4),
+        ({"type": "elliptical_arc", "major_radius": 20, "minor_radius": 10, **arc}, ["elliptical_arc"]),
+        (
+            {"type": "conic", "start": [0.0, 0.0], "end": [20.0, 0.0], "apex": [10.0, 9.0], "rho": 0.4},
+            ["conic"],
+        ),
+        ({"type": "control_spline", "points": corners}, ["spline"]),
+        ({"type": "control_spline", "points": corners, "closed": True, "degree": 2}, ["spline"]),
+        ({"type": "text", "at": [0.0, 60.0], "text": "Rev 2", "height": 10, "angle": 30}, ["text"]),
+        ({"type": "airfoil", "at": [0.0, 80.0], "naca": "2412", "chord": "100 mm", "angle": -4}, None),
+        ({"type": "airfoil", "at": [0.0, 99.0], "dat": DAT, "chord": 50}, None),
+    ):
+        api.ok(api.command(id, revision, action="add_curves", sketch=number, curves=[curve]))
+        revision += 1
+        answer = api.http.get(f"/api/v1/projects/{id}/sketches/{number}", params={"revision": revision})
+        shown = read_mesh(answer)[0]
+        added = [c["kind"] for c in shown["curves"][count:]]
+        assert added == kinds if kinds else added, curve
+        count += len(added)
+    letters = next(c for c in shown["curves"] if c["kind"] == "text")
+    assert len(letters["outlines"]) >= 4, "a font is installed"
+    for wrong in (
+        {"type": "polygon", "sides": 4},
+        {"type": "conic", "start": [0.0, 0.0], "end": [20.0, 0.0], "apex": [10.0, 9.0], "rho": 1.5},
+        {"type": "airfoil", "at": [0.0, 0.0], "chord": 50, "dat": "/etc/passwd"},
+        {"type": "airfoil", "at": [0.0, 0.0], "chord": 50},
+    ):
+        answer = api.command(id, revision, action="add_curves", sketch=number, curves=[wrong])
+        assert error(answer) == (422, "command_failed"), wrong
+
+
+def test_a_sketch_lies_on_a_scan_or_stands_across_it(api):
+    id = api.with_scan()["id"]
+    (scan,) = api.get(id)["parts"]
+    middle = [(a + b) / 2 for a, b in zip(scan["bounds"]["min"], scan["bounds"]["max"], strict=True)]
+    ray = {"origin": [middle[0], middle[1], 1000.0], "direction": [0.0, 0.0, -1.0], "tolerance": 0.5}
+    revision = api.get(id)["revision"]
+    found = api.http.post(
+        f"/api/v1/projects/{id}/pick", json={"expectedRevision": revision, "kind": "sketch", **ray}
+    )
+    hit = api.ok(found)
+    assert (hit["part"], hit["body"], hit["flat"], hit["near"]) == (scan["id"], None, False, False)
+
+    def shown(**fields):
+        nonlocal revision
+        on = {"part": scan["id"], "point": hit["point"], **fields}
+        made = api.ok(api.command(id, revision, action="create_sketch", on=on))
+        revision += 1
+        url = f"/api/v1/projects/{id}/sketches/{made['result']['id']}"
+        return read_mesh(api.http.get(url, params={"revision": revision}))[0]
+
+    over = shown()
+    assert abs(over["plane"]["normal"][2]) > 0.9 and over["surface"] == []
+    assert shown(facing=[0.0, 0.0, -1.0])["plane"]["normal"][2] < -0.9
+    fin = shown(across=True, angle=30.0)
+    assert abs(fin["plane"]["xDir"][2]) > 0.9, "x goes away from the scan"
+    assert fin["surface"] and all(len(line) > 1 for line in fin["surface"])
+    api.ok(api.command(id, revision, action="select_brush", view=FROM_ABOVE, path=[[0.5, 0.5]], radius=15.0))
+    revision += 1
+    api.ok(api.command(id, revision, action="create_sketch", on={"part": scan["id"], "useSelection": True}))
+    refused = api.command(id, revision + 1, action="create_sketch", on={"part": 99})
+    assert error(refused) == (422, "command_failed")
+
+
 def test_a_sketch_goes_on_a_construction_plane():
     where = {"on": {"plane": 3}, "offset": "2 mm"}
     action = TypeAdapter(Action).validate_python({"action": "create_sketch", **where})

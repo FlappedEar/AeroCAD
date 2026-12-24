@@ -33,8 +33,8 @@ Every request may carry an `id`, which the response repeats. Responses have `ok`
 | `face` | `part`, `origin`, `direction`, `section` or null, `mode` and what else `part.face_orientation` takes | the result of that command for the face that the ray hits on this part |
 | `heat` | `name` (`inspect.deviation` or `inspect.thickness`), `params`, `maxTriangles` | the part as a mesh buffer with a value per vertex, and the statistics of that command |
 | `preview` | `name` (`feature.*`), `params` | what that command would show: `parts` that change or appear, each with the layout of a mesh buffer, `gone`, `broken` (later features that would fail), `warnings` and `pulled`, where an arrow drags the size of a fillet, chamfer, shell or press/pull; the buffers follow each other in the payload |
-| `pick` | `origin`, `direction`, `section` or null, `kind` (`body`, `edge`, `face`, `plane`, `target`, `axis`), optional `before`, `among` and `tolerance` | the part and `body` that the ray hits (null for one that is not of the timeline) and a `point` that names its nearest edge or face; `same`: which of the references `among` mean that one too. The last three kinds answer a `plane` or an `axis` ([API](api.md#features-and-the-timeline)) |
-| `sketch` | `sketch` | `plane` (`origin`, `normal`, `xDir`, `yDir`), `curves` and `constraints` as `sketch.curves` lists them, `degreesOfFreedom`, `onFace`, and `profiles`, each with `area`, `centroid` and the layout of a mesh buffer; the buffers follow each other in the payload |
+| `pick` | `origin`, `direction`, `section` or null, `kind` (`body`, `edge`, `face`, `plane`, `target`, `sketch`, `axis`), optional `before`, `among` and `tolerance` | the part and `body` that the ray hits (null for one that is not of the timeline) and a `point` that names its nearest edge or face; `same`: which of the references `among` mean that one too. The last four kinds answer a `plane` or an `axis` ([API](api.md#features-and-the-timeline)) |
+| `sketch` | `sketch` | `plane` (`origin`, `normal`, `xDir`, `yDir`), `curves` and `constraints` as `sketch.curves` lists them, `degreesOfFreedom`, `onFace`, `over` and `surface` (the lines of the surface under a sketch across it, computed once), and `profiles`, each with `area`, `centroid` and the layout of a mesh buffer; the buffers follow each other in the payload |
 | `trySketch` | `name` (`sketch.*`), `params` with the `sketch` | `curves`, `constraints` and `degreesOfFreedom` as that command would leave them |
 | `section` | `origin`, `normal` | curves of the cut and their closed surface as a mesh buffer, `parts` with length, area and number of surface triangles, which follow each other in the order of `parts` |
 | `selection` | `part`, `maxTriangles` | the selected triangles of a part as a mesh buffer, reduced when there are more |
@@ -61,7 +61,7 @@ application do). So there is no preview that another tab, a save or a copy could
 goes away. The history with what can be redone, hidden sketches and selected areas are as before.
 
 `pick` follows its ray on the real model, whatever the browser shows. While a feature is edited, `before` names it, and
-edges and faces are those of the body as it was before that feature. Sketches and construction geometry are looked through, except by the kinds `plane`, `target` and `axis`.
+edges and faces are those of the body as it was before that feature. Sketches and construction geometry are looked through, except by the kinds `plane`, `target`, `sketch` and `axis`. A scan has holes: a click with the kind `sketch` that hits nothing means the surface nearest to the ray, within 4° and 8 times the tolerance.
 
 A file is read and a surface computed on a thread of its own, as the desktop application does, and requests are
 answered meanwhile. After a fit `finish` compares the scan, the selection and the options with those that were fitted. When they
