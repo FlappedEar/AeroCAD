@@ -689,6 +689,34 @@ def test_verify_finds_damage_in_a_copy_of_the_data(start, settings):
     assert not result["ok"] and len(result["problems"]) == 2, "wrong checksum, and it does not open"
 
 
+def test_verify_accepts_a_fitted_surface_whose_triangles_were_made_anew(start, settings):
+    """The engine rebuilds what was made in the project when it opens the file. A backup with such a
+    project is as good as any other, but a scan that lost triangles still is not."""
+    api = start()
+    state = api.with_scan()
+    id, part = state["id"], state["parts"][0]["id"]
+    api.ok(api.command(id, 1, action="select_brush", view=FROM_ABOVE, path=[[0.5, 0.5]], radius=15.0))
+    api.ok(fit(api, id, 2, kind="smooth", part=part, tolerance=0.5))
+    assert fitted(api, id)["fit"]["state"] == "finished"
+    api.ok(api.save(id, 3))
+    only_scan = api.with_scan()["id"]
+    api.ok(api.save(only_scan, 1))
+    start.stop(api)
+
+    def recorded(project, **other):
+        with contextlib.closing(sqlite3.connect(settings.data / "catalogue.sqlite")) as db, db:
+            row = db.execute("SELECT summary FROM revisions WHERE project = ?", (project,)).fetchone()
+            summary = json.dumps(json.loads(row[0]) | other)
+            db.execute("UPDATE revisions SET summary = ? WHERE project = ?", (summary, project))
+        return asyncio.run(verify.verify(settings, settings.data))["problems"]
+
+    assert recorded(id) == []
+    assert recorded(id, triangles=9) == [], "as after another version of the engine"
+    assert len(recorded(id, parts=1)) == 1
+    recorded(id, parts=2)
+    assert len(recorded(only_scan, triangles=9)) == 1
+
+
 def test_verify_finds_a_save_the_catalogue_lost(start, settings):
     api = start()
     kept, lost = api.with_scan("Kept")["id"], api.with_scan("Lost")["id"]
