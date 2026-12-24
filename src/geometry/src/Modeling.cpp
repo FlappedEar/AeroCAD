@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "aerocad/geometry/Modeling.hpp"
 
+#include "Unify.hpp"
+
 #include "aerocad/geometry/OcctShape.hpp"
 #include "aerocad/geometry/Tessellation.hpp"
 #include "aerocad/core/MeshCheck.hpp"
@@ -75,7 +77,6 @@
 #include <GeomAPI_ProjectPointOnSurf.hxx>
 #include <GProp_GProps.hxx>
 #include <Standard_Failure.hxx>
-#include <ShapeUpgrade_UnifySameDomain.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
@@ -98,6 +99,8 @@
 #include <optional>
 
 namespace aerocad::geometry {
+
+using detail::unify;
 
 namespace {
 
@@ -132,13 +135,6 @@ auto guarded(const char* what, Fn&& fn)
 bool hasSubShapes(const TopoDS_Shape& s, TopAbs_ShapeEnum type)
 {
     return TopExp_Explorer(s, type).More();
-}
-
-TopoDS_Shape unify(const TopoDS_Shape& s)
-{
-    ShapeUpgrade_UnifySameDomain unifier(s, true, true, false);
-    unifier.Build();
-    return unifier.Shape();
 }
 
 std::string surfaceType(const TopoDS_Face& f)
@@ -883,11 +879,8 @@ Shape extrude(const Shape& faces, const core::Vec3& direction, double distance, 
                     throw ModelingError("Extrude with taper failed");
                 result = fuse.Shape();
             }
-            if (pieces.size() > 1) {
-                ShapeUpgrade_UnifySameDomain unify(result, true, true, true);
-                unify.Build();
-                result = unify.Shape();
-            }
+            if (pieces.size() > 1)
+                result = unify(result, true);
             return wrapShape(result);
         });
     }
@@ -1501,9 +1494,7 @@ TopoDS_Shape shellByInnerOffset(const TopoDS_Shape& s, const TopTools_ListOfShap
         BRepAlgoAPI_Cut cut(s, tool);
         if (!cut.IsDone())
             return {};
-        ShapeUpgrade_UnifySameDomain unify(cut.Shape());
-        unify.Build();
-        return unify.Shape();
+        return unify(cut.Shape());
     } catch (const Standard_Failure&) {
         return {};
     }
