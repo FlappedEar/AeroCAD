@@ -29,11 +29,17 @@ export function Measure({ project, view, onClose }: {
   const [result, setResult] = useState<Measurement | null>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  /** Only the answer to the newest click counts. */
-  const newest = useRef(0);
+  /** Clicks are measured one after another: what one hit decides what the next one means. */
+  const clicks = useRef(Promise.resolve());
+  const waiting = useRef(0);
+  const held = useRef<Pick[]>([]);
+  /** Clicks from before the last Clear do not count. */
+  const round = useRef(0);
 
   const clear = useCallback(() => {
-    ++newest.current;
+    ++round.current;
+    waiting.current = 0;
+    held.current = [];
     setPicks([]);
     setResult(null);
     setMessage("");
@@ -46,23 +52,29 @@ export function Measure({ project, view, onClose }: {
   useEffect(() => {
     const scene = view.current;
     if (!scene) return;
-    scene.onPoint = async (ray) => {
-      const next = [...(picks.length === 1 ? picks : []), { ...ray, pick: filter }];
-      const turn = ++newest.current;
-      setMessage("");
+    scene.onPoint = (ray) => {
+      const mine = round.current;
+      ++waiting.current;
       setBusy(true);
-      try {
-        const answer = await measure(project.id, project.revision, next);
-        if (turn !== newest.current) return;
-        setPicks(next);
-        setResult(answer);
-      } catch (e) {
-        if (turn === newest.current) setMessage((e as Error).message);
-      }
-      if (turn === newest.current) setBusy(false);
+      clicks.current = clicks.current.then(async () => {
+        if (mine !== round.current) return;
+        const next = [...(held.current.length === 1 ? held.current : []), { ...ray, pick: filter }];
+        setMessage("");
+        try {
+          const answer = await measure(project.id, project.revision, next);
+          if (mine !== round.current) return;
+          held.current = next;
+          setPicks(next);
+          setResult(answer);
+        } catch (e) {
+          if (mine !== round.current) return;
+          setMessage((e as Error).message);
+        }
+        if (!--waiting.current) setBusy(false);
+      });
     };
     return () => void (scene.onPoint = null);
-  }, [view, picks, filter, project.id, project.revision]);
+  }, [view, filter, project.id, project.revision]);
 
   useEffect(() => {
     const scene = view.current;
@@ -73,12 +85,12 @@ export function Measure({ project, view, onClose }: {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || (e.target instanceof HTMLElement && e.target.closest("input, dialog, [popover]"))) return;
-      if (picks.length) clear();
+      if (picks.length || busy) clear();
       else onClose();
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [picks, clear, onClose]);
+  }, [picks, busy, clear, onClose]);
 
   const hint = !picks.length
     ? "Click something in the view."
