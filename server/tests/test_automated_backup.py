@@ -315,3 +315,52 @@ def test_interrupted_attempt_remains_visible_and_lock_is_released(scheduled, mon
         scheduled.run("backup")
     with staging.lock():
         assert scheduled.run("status")["backup"]["result"] == "incomplete"
+
+
+def test_scheduled_policy():
+    # Hourly starts can fall in the same 3h window through timer jitter or manual starts.
+    # A slow repository instead pushes the fourth attempt outside that window.
+    from configparser import ConfigParser
+
+    unit = ConfigParser(interpolation=None)
+    unit.read(SCRIPTS / "aerocad-backup@.service")
+    assert unit["Unit"]["StartLimitIntervalSec"] == "0"
+    assert unit["Service"]["Restart"] == "no"
+    assert unit["Service"]["ExecStart"].endswith(" --scheduled %i")
+
+
+@pytest.mark.parametrize(
+    "action,error,phase,count",
+    [
+        ("backup", "timeout", "repository", 3),
+        ("restore-check", "repository_failed", "repository", 3),
+        ("backup", "release_busy", "lock", 3),
+        ("backup", "timeout", "upload", 1),
+        ("restore-check", "timeout", "restore", 1),
+        ("status", "repository_failed", "repository", 1),
+        ("status", "stale", "status", 1),
+    ],
+)
+def test_scheduled_attempts(auto, action, error, phase, count, monkeypatch, capsys):
+    import time
+
+    clock = 0
+    starts = []
+
+    def advance(seconds):
+        nonlocal clock
+        clock += seconds
+
+    def attempt(self, requested):
+        assert requested == action
+        starts.append(clock)
+        advance(3600)
+        return {"ok": False, "error": error, "phase": phase}
+
+    monkeypatch.setattr(auto.Run, "run", attempt)
+    monkeypatch.setattr(time, "sleep", advance)
+    monkeypatch.setattr(sys, "argv", ["automated_backup.py", "--scheduled", action])
+    assert auto.main() == (75 if count == 3 else 1)
+    assert starts == [0, 4500, 9000][:count]
+    assert clock == starts[-1] + 3600
+    assert len(capsys.readouterr().out.splitlines()) == count

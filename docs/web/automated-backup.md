@@ -113,13 +113,19 @@ This package does not send notifications.
 | --- | --- |
 | `release_busy` | An update, rollback or another run holds the release lock, or the installed state changed while starting. Wait for it. Never break the lock. |
 | `configuration_failed` | Check ownership, paths, key, configured repository ID, installation and data marker. Never reinitialise a missing target. |
-| `repository_failed`, `timeout` or `upload_failed` | Check NAS reachability, authentication, ID, locks, quota and logs. A repository open failure or timeout and a busy release return 75. Systemd retries after 15 minutes, at most three starts in three hours. |
+| `repository_failed`, `timeout` or `upload_failed` | Check NAS reachability, authentication, ID, locks, quota and logs. A repository open failure or timeout and a busy release return 75. The scheduled command makes up to three attempts with a 15-minute pause between them. The release lock is free during each pause. Manual commands run once. |
 | `insufficient_space` | Check free space and inodes on staging, temporary storage and NAS. Local checks reserve 2 GiB beyond the catalogue or estimated restore size. Concurrent writes, WAL growth and cache use can still exhaust space. Inspect failed drills before making room. |
 | `repository_check_failed` | An uploaded snapshot may exist. It earns no successful backup receipt. Investigate with a read-only check before relying on it. |
 | `restore_failed`, `image_failed` or `verification_failed` | Compare the release image and manifest, then examine the isolated `checks/weekly-*` directory if created. Record the failure and try a known good ID in another empty directory. Never point a drill at live data. |
 
+Each timer starts one service with automatic restarts and start rate limits disabled.
+The hourly check runs once even on stale receipts. It can also run manually between ticks.
+Only scheduled backup and restore checks retry a busy lock or a failed repository open.
+An upload or restore timeout stops immediately because it can leave partial work.
+A one-hour repository timeout on every attempt ends after 3 h 30 min including both pauses.
+
 Other handled failures return 1. Each restic subprocess has a one-hour timeout and systemd limits
-a job to four hours. Unexpected termination can leave scratch directories or a repository lock.
+the whole invocation, pauses included, to four hours. Unexpected termination can leave scratch directories or a repository lock.
 Confirm all writers are gone before operator intervention. No automatic unlock, repair or pruning runs.
 
 ## Retention preview

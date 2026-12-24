@@ -15,6 +15,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -247,17 +248,26 @@ class Run:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=[*LIMITS, "status", "retention-dry-run"])
+    parser.add_argument("--scheduled", action="store_true", help="retry transient preflight failures")
     args = parser.parse_args()
     os.umask(0o077)
-    # All diagnostics, including release helpers, pass through the same safe JSON interface.
-    with contextlib.redirect_stdout(io.StringIO()):
-        result = Run(ROOT, STATE).run(args.action)
-    print(json.dumps(result, sort_keys=True), flush=True)
-    if result.get("error") in ("release_busy", "repository_failed") or (
-        result.get("error") == "timeout" and result["phase"] == "repository"
-    ):
-        return 75
-    return 0 if result["ok"] else 1
+    attempts = 3 if args.scheduled and args.action in LIMITS else 1
+    for attempt in range(attempts):
+        if attempt:
+            # Run.run has exited its lock context. A release can proceed during backoff.
+            time.sleep(15 * 60)
+        with contextlib.redirect_stdout(io.StringIO()):
+            result = Run(ROOT, STATE).run(args.action)
+        print(json.dumps(result, sort_keys=True), flush=True)
+        if result["ok"]:
+            return 0
+        error = result.get("error")
+        if args.action not in LIMITS or not (
+            error in ("release_busy", "repository_failed")
+            or (error == "timeout" and result["phase"] == "repository")
+        ):
+            return 1
+    return 75
 
 
 if __name__ == "__main__":
