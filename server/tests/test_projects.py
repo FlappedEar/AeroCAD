@@ -1091,3 +1091,58 @@ def test_a_running_fit_is_cancelled_or_discarded_and_changes_nothing(start):
     assert time.monotonic() - since < 10
     reopened = start().get(id)
     assert reopened["fit"] is None and reopened["recovery"]["revision"] == revision
+
+
+def test_a_fitted_surface_can_be_recovered_after_a_restart(start):
+    """The server adds the surface on its own, so no request tells the catalogue about it."""
+    api = start(autosave=0)
+    state = api.with_scan()
+    id, part = state["id"], state["parts"][0]["id"]
+    path = [[0.5, 0.5]]
+    api.ok(api.command(id, 1, action="select_brush", view=FROM_ABOVE, path=path, radius=15.0))
+    api.ok(api.save(id, 2))
+    api.ok(fit(api, id, 2, kind="smooth", part=part, tolerance=0.5))
+    now = fitted(api, id)
+    assert now["fit"]["state"] == "finished" and now["revision"] == 3
+    start.stop(api)
+
+    again = start()
+    after = again.get(id)
+    assert after["lostChanges"] and len(after["parts"]) == 1
+    # Another revision than the one with the surface, which a tab may still show.
+    assert after["recovery"]["revision"] == 3 and after["revision"] == 4
+    restored = again.ok(recover(again, id, "restore", 3))
+    assert [p["name"] for p in restored["parts"]] == [p["name"] for p in now["parts"]]
+
+
+@pytest.mark.parametrize("end", ["failed", "cancelled"])
+def test_a_fit_without_a_result_leaves_nothing_to_recover(start, end):
+    api = start(autosave=0)
+    id = api.create()["id"]
+    asset = api.ok(api.upload(id, "waves.stl", waves(150)))["id"]
+    part = api.ok(api.command(id, 0, action="import", asset=asset))["project"]["parts"][0]["id"]
+    api.ok(api.save(id, 1))
+    # Without a selection there is no smooth surface; patches take more than a minute.
+    api.ok(fit(api, id, 1, kind="smooth" if end == "failed" else "patches", part=part, tolerance=0.05))
+    if end == "cancelled":
+        api.ok(api.http.post(f"/api/v1/projects/{id}/fit/cancel"))
+    assert fitted(api, id)["fit"]["state"] == end
+    start.stop(api)
+    after = start().get(id)
+    assert not after["lostChanges"] and after["recovery"] is None and after["revision"] == 1
+
+
+def test_a_copy_newer_than_the_catalogue_is_offered(start, settings):
+    """The catalogue missed the last change: its write failed, or an older server did not make it."""
+    api = start(autosave=0)
+    state = api.with_scan()
+    id, part = state["id"], state["parts"][0]["id"]
+    api.ok(api.save(id, 1))
+    api.ok(api.command(id, 1, action="rename", part=part, name="Newer"))
+    start.stop(api)
+    with contextlib.closing(sqlite3.connect(settings.data / "catalogue.sqlite")) as db, db:
+        db.execute("UPDATE projects SET revision = clean")
+    again = start()
+    after = again.get(id)
+    assert after["lostChanges"] and after["recovery"]["revision"] == 2 and after["revision"] == 3
+    assert again.ok(recover(again, id, "restore", 2))["parts"][0]["name"] == "Newer"
