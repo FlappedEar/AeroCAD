@@ -9,6 +9,7 @@ add_library(aerocad_geometry STATIC
     src/Sketch.cpp
     src/SketchText.cpp
     src/Modeling.cpp
+    src/Unify.cpp
     src/Inspect.cpp
     src/SurfaceFit.cpp
     src/RegionFit.cpp

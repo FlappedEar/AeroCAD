@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "aerocad/geometry/Offset.hpp"
 
+#include "Unify.hpp"
+
 #include "aerocad/geometry/OcctShape.hpp"
 
 #include <BRepAlgoAPI_Common.hxx>
@@ -15,7 +17,6 @@
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
-#include <ShapeUpgrade_UnifySameDomain.hxx>
 #include <optional>
 #include <TopExp.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
@@ -244,9 +245,7 @@ TopoDS_Shape extendRoot(const TopoDS_Shape& outline, const Handle(Geom_Surface)&
     if (!fuse.IsDone() || fuse.HasErrors())
         return outline;
     // One face, its collinear edges (a leading edge and its continuation) merged.
-    ShapeUpgrade_UnifySameDomain unify(fuse.Shape(), true, true, false);
-    unify.Build();
-    const TopoDS_Shape merged = unify.Shape();
+    const TopoDS_Shape merged = detail::unify(fuse.Shape());
     TopExp_Explorer faces(merged, TopAbs_FACE);
     if (!faces.More())
         return outline;
