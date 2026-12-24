@@ -128,6 +128,25 @@ test("isolate, colour, duplicate and delete a part from its menu", async ({ app 
   await choose(1, "Unisolate");
   await shown(app, 2 * 9375);
 
+  // The isolated part is deleted: the way back stays, and what was hidden before stays hidden.
+  await choose(1, "Duplicate");
+  await expect(rows).toHaveCount(3);
+  const third = app.getByTestId("part").nth(2);
+  await rows.nth(1).click();
+  await app.keyboard.press("v");
+  await shown(app, 2 * 9375);
+  await choose(2, "Isolate");
+  await shown(app, 9375);
+  await app.keyboard.press("Delete");
+  await expect(third).toBeHidden();
+  await expect(app.getByText("Isolated: a deleted part")).toBeVisible();
+  await app.getByRole("button", { name: "Exit" }).click();
+  await expect(app.getByText("Isolated:")).toBeHidden();
+  await shown(app, 9375);
+  await rows.nth(1).click();
+  await app.keyboard.press("v");
+  await shown(app, 2 * 9375);
+
   await rows.nth(1).click({ button: "right" });
   await menu.getByRole("menuitemradio", { name: "#c94f45" }).click();
   const icon = app.getByTestId("part").nth(1).locator("> .icon");
