@@ -881,7 +881,10 @@ std::optional<Worker::Hit> Worker::cast(core::Vec3 origin, const core::Vec3& dir
     for (const model::Part& part : parts) {
         if (onCut || !counts(part))
             continue;
-        const auto found = m_session.inspect().bvh(part.mesh)->raycast(origin, direction, nearest, fromCut);
+        // The meshes made for one click must not push the tree of a big scan out of the cache.
+        const auto tree = scene && part.kind == model::PartKind::Body ? std::make_shared<const core::MeshBvh>(part.mesh)
+                                                                      : m_session.inspect().bvh(part.mesh);
+        const auto found = tree->raycast(origin, direction, nearest, fromCut);
         if (found && (hitPart == nullptr || found->t < nearest)) {
             nearest = found->t;
             hitPart = &part;
