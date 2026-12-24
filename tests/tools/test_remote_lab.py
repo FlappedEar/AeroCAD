@@ -1,0 +1,144 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The lab client and promotion boundary, without SSH or a Docker daemon."""
+
+import contextlib
+import hashlib
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+WEB = Path(__file__).resolve().parents[2] / "deploy/web"
+KEY = "20261224T120000-0123456789"
+SHA = "1" * 40
+
+
+def module(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_loader(name, loader)
+    result = importlib.util.module_from_spec(spec)
+    loader.exec_module(result)
+    return result
+
+
+lab = module("remote", WEB / "remote")
+promotion = module("promotion", WEB / "lab/promotion.py")
+
+
+class Lab(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name)
+        change = patch.object(lab, "BASE", base)
+        change.start()
+        self.addCleanup(change.stop)
+        self.job = lab.Job(KEY)
+        (base / "logs").mkdir()
+        self.job.log.touch()
+        self.job.out.mkdir(parents=True)
+        self.job.update(
+            job=KEY,
+            status="passed",
+            mode="build",
+            tests=dict.fromkeys(promotion.REQUIRED, "passed"),
+            commit=SHA,
+            imageId="sha256:" + "2" * 64,
+        )
+        self.files = {name: "3" * 64 for name in (*promotion.FILES, "image.tar.gz")}
+
+    def manifest(self):
+        data = json.dumps({"commit": SHA, "imageId": self.job.state["imageId"], "files": self.files}).encode()
+        self.job.update(manifest=hashlib.sha256(data).hexdigest())
+        return data
+
+    def test_only_full_sha_before_ssh(self):
+        for args in (
+            ["quick", "HEAD"],
+            ["build", SHA[:10]],
+            ["build", SHA, "--previous", SHA],
+            ["build", SHA, "--jobs", "100"],
+            ["build", SHA, "--previous", "other"],
+        ):
+            with (
+                self.subTest(args=args),
+                patch("sys.argv", ["remote", "example", *args]),
+                contextlib.redirect_stderr(io.StringIO()),
+                self.assertRaises(SystemExit) as result,
+            ):
+                lab.cli()
+            self.assertEqual(result.exception.code, 2)
+
+    def test_no_path_traversal_or_cross_job_cleanup(self):
+        for key in ("../data", "latest", KEY + "/", KEY + "\n"):
+            with self.assertRaises(RuntimeError):
+                lab.Job(key)
+        other = lab.Job(KEY[:-1] + "a")
+        self.assertNotEqual(other.project, self.job.project)
+        self.assertNotEqual(other.out, self.job.out)
+
+    def test_retention_ignores_active_jobs_and_foreign_paths(self):
+        self.job.update(status="running")
+        other = lab.BASE / "logs/another.json"
+        other.write_text("not a job")
+        os.utime(self.job.path, (0, 0))
+        lab.expire()
+        self.assertTrue(self.job.out.exists())
+        self.job.update(status="failed")
+        os.utime(self.job.path, (0, 0))
+        with patch.object(lab, "run") as call:
+            lab.expire()
+        self.assertEqual(call.call_args.args[-1], self.job.out)
+        self.assertTrue(other.exists())
+        self.assertFalse(self.job.log.exists())
+
+    def test_failure_retains_the_step_and_log(self):
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(ValueError), self.job.step("unit"):
+            raise ValueError()
+        self.assertEqual(lab.Job(KEY).state["tests"]["unit"], "failed")
+        self.assertTrue(self.job.log.exists())
+
+    def test_preflight_refuses_system_docker(self):
+        with (
+            patch.object(lab, "read", return_value='{"DockerRootDir":"/var/lib/docker"}'),
+            patch.object(os.path, "ismount", return_value=True),
+            patch.object(os, "uname") as uname,
+        ):
+            uname.return_value.machine = "x86_64"
+            with self.assertRaisesRegex(RuntimeError, "Wrong Docker"):
+                lab.preflight()
+
+    def test_promotion_requires_full_success_on_exact_commit(self):
+        data = self.manifest()
+        self.assertEqual(promotion.validate(self.job.state, SHA, data)["files"], self.files)
+        for override in (
+            {"status": "running"},
+            {"status": "cancelled"},
+            {"mode": "quick"},
+            {"mode": "test"},
+            {"tests": {"gateway": "passed"}},
+            {"commit": "a" * 40},
+            {"imageId": "sha256:" + "a" * 64},
+            {"manifest": "0" * 64},
+            {"tests": {**self.job.state["tests"], "openfoam": "skipped"}},
+        ):
+            with self.subTest(override=override), self.assertRaises(ValueError):
+                promotion.validate({**self.job.state, **override}, SHA, data)
+
+    def test_unexpected_path_is_refused_even_with_a_new_digest(self):
+        self.files["../unexpected"] = "a" * 64
+        with self.assertRaises(ValueError):
+            promotion.validate(self.job.state, SHA, self.manifest())
+
+    def test_corruption_after_success_is_refused(self):
+        folder = self.job.out / "bundle"
+        folder.mkdir()
+        (folder / "manifest.json").write_bytes(self.manifest())
+        (folder / "compose.yaml").write_text("changed")
+        with self.assertRaisesRegex(ValueError, "Changed compose.yaml"):
+            promotion.export(self.job, SHA, False)
