@@ -643,7 +643,8 @@ TEST_CASE("An area is selected on the original geometry", "[worker]")
     fs::remove(file);
 
     // The part in front is painted, and only it; what a section cuts away is not there.
-    const auto dome = execute(worker, "document.import", {{"path", models + "dome.step"}}).at("id").get<std::uint64_t>();
+    const auto dome =
+        execute(worker, "document.import", {{"path", models + "dome.step"}}).at("id").get<std::uint64_t>();
     execute(worker, "part.transform", {{"id", dome}, {"translate", {0, 0, 200}}});
     const auto hits = [&](Json params) { return execute(worker, "selection.pick_region", params).at("id"); };
     const Json middle{{"view", flat}, {"path", {{0.5, 0.5}}}};
@@ -654,7 +655,8 @@ TEST_CASE("An area is selected on the original geometry", "[worker]")
 
     Json beside = middle;
     beside["view"]["eye"] = {5000, 0, 500};
-    const Frame missed = ask(worker, {{"id", 5}, {"op", "execute"}, {"name", "selection.pick_region"}, {"params", beside}});
+    const Frame missed =
+        ask(worker, {{"id", 5}, {"op", "execute"}, {"name", "selection.pick_region"}, {"params", beside}});
     CHECK(missed.header.at("error") == "There is no surface at this point");
 }
 
@@ -734,6 +736,83 @@ TEST_CASE("A surface is fitted beside other requests and applied only while it s
     const Json second = send(smooth);
     if (send({{"op", "fitStatus"}}).at("data").at("running") == true)
         CHECK(second.at("error") == "Another surface is being fitted");
+}
+
+TEST_CASE("The filled cut of an open mesh is measured where it is drawn", "[worker]")
+{
+    // Upright tubes without end faces, 32 quads each; `quads` leaves out the rest of the last one.
+    TempDir dir;
+    const auto tubes = [&](const std::string& name, const std::vector<double>& radii, double from, double to,
+                           int quads = 32) {
+        std::ofstream file(dir.path / (name + ".stl"));
+        const auto corner = [&](double radius, int i, double z) {
+            const double angle = 2.0 * 3.14159265358979 * (i % 32) / 32;
+            file << "vertex " << radius * std::cos(angle) << ' ' << radius * std::sin(angle) << ' ' << z << '\n';
+        };
+        file << "solid tube\n";
+        for (const double r : radii) {
+            for (int i = 0; i < quads; ++i) {
+                for (const bool upper : {false, true}) {
+                    file << "facet normal 0 0 0\nouter loop\n";
+                    corner(r, i, from);
+                    corner(r, i + 1, upper ? to : from);
+                    corner(r, upper ? i : i + 1, to);
+                    file << "endloop\nendfacet\n";
+                }
+            }
+        }
+        file << "endsolid tube\n";
+        file.close();
+        return (dir.path / (name + ".stl")).string();
+    };
+    Worker worker;
+    const auto load = [&](const std::string& path) {
+        return execute(worker, "document.import", {{"path", path}}).at("id").get<std::uint64_t>();
+    };
+    const Json half{{"origin", {0, 0, 0}}, {"normal", {0, 0, 1}}}; // what is above Z = 0 is cut away
+    const auto click = [&](double x, double z, const char* pick = "point") {
+        const Json ray{
+            {"origin", {x, 0, z}}, {"direction", {0, 0, z > 0 ? -1 : 1}}, {"pick", pick}, {"tolerance", 0.5}};
+        return ask(worker, {{"id", 4}, {"op", "measure"}, {"picks", {ray}}, {"section", half}}).header;
+    };
+    const auto height = [&](const Json& answer) {
+        INFO(answer.dump());
+        REQUIRE(answer.at("ok") == true);
+        return answer.at("data").at("a").at("point").at(2).get<double>();
+    };
+    const auto nothing = [](const Json& answer) {
+        return answer.value("error", "") == "There is no surface at this point";
+    };
+
+    const auto tube = load(tubes("tube", {10}, -20, 20));
+    const Json drawn = ask(worker, {{"id", 3}, {"op", "section"}, {"origin", {0, 0, 0}}, {"normal", {0, 0, 1}}}).header;
+    REQUIRE(drawn.at("data").at("parts").at(0).at("triangles").get<int>() == 30);
+    CHECK(height(click(0, 100)) == Catch::Approx(0).margin(1e-9));
+    CHECK(height(click(9, 100)) == Catch::Approx(0).margin(1e-9));
+    CHECK(click(0, 100, "body").at("data").at("a").at("part") == tube);
+    CHECK(height(click(0, -100)) == Catch::Approx(0).margin(1e-9)); // through the open end below
+    CHECK(nothing(click(11, 100)));
+
+    // Another part behind the cut does not count, one in front of it does.
+    const auto inner = load(tubes("inner", {2}, -15, -5));
+    const std::string box = std::string(AEROCAD_TEST_DATA_DIR) + "/../../web/tests/box.brep"; // from 0 to 10 x 4 x 2
+    const auto brick = load(box);
+    execute(worker, "part.transform", {{"id", brick}, {"translate", {-1, -1, -10}}});
+    CHECK(click(0, 100, "body").at("data").at("a").at("part") == tube);
+    CHECK(height(click(0, -100)) == Catch::Approx(-10));
+    execute(worker, "part.set_visible", {{"id", tube}, {"visible", false}});
+    CHECK(height(click(0, 100)) == Catch::Approx(-8));
+    execute(worker, "part.remove", {{"id", inner}});
+    execute(worker, "part.remove", {{"id", brick}});
+
+    // A hole in the cut stays a hole, and a contour that is not closed has no surface.
+    const auto ring = load(tubes("ring", {10, 4}, -20, 20));
+    CHECK(height(click(7, 100)) == Catch::Approx(0).margin(1e-9));
+    CHECK(nothing(click(0, 100)));
+    CHECK(nothing(click(0, -100)));
+    execute(worker, "part.remove", {{"id", ring}});
+    load(tubes("open", {10}, -20, 20, 24));
+    CHECK(nothing(click(0, 100)));
 }
 
 TEST_CASE("The geometry digest follows the geometry, not the name", "[worker]")
