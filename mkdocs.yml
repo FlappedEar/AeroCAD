@@ -86,7 +86,9 @@ nav:
       - Gateway API: web/api.md
       - Browser client: web/client.md
       - Solver: web/solver.md
+      - Remote builds and tests: web/remote.md
       - Staging deployment: web/deployment.md
+      - Scheduled backups and recovery: web/automated-backup.md
       - Parity matrix: web/parity.md
   - Developers:
       - Building: building.md

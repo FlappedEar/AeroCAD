@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# One-time bootstrap for the SSH operator on an Ubuntu Docker host.
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+base=/srv/lab/aerocad
+account=aerocad-lab
+owner=${SUDO_USER:?Run via sudo from the SSH operator account}
+[[ $EUID == 0 && $owner =~ ^[a-z_][a-z0-9_-]*$ && $owner != root && $owner != "$account" ]]
+[[ $(uname -m) == x86_64 && -e /sys/fs/cgroup/cgroup.controllers ]]
+mountpoint -q /srv/lab
+[[ $(realpath /srv/lab) == /srv/lab && ! -L $base ]]
+command -v dockerd-rootless.sh restic git docker rootlesskit visudo >/dev/null
+docker compose version
+docker buildx version
+docker info --format 'System Docker (read only) {{.DockerRootDir}} {{json .DriverStatus}}'
+df -h /srv/lab /var/lib/docker /var/lib/containerd
+docker ps --format '{{.Names}} {{.ID}} {{.Status}}'
+exec 9>/run/lock/aerocad-lab-install.lock
+flock -n 9
+if [[ -e $base ]]; then
+    [[ $(stat -c '%u:%a' "$base") == 0:755 && $(cat "$base/.operator") == "$owner" ]] ||
+        { echo 'Refusing a foreign lab directory' >&2; exit 1; }
+else
+    if getent passwd "$account" || getent group "$account"; then
+        echo 'Account already in use' >&2; exit 1
+    fi
+    install -d -m755 "$base"
+    echo "$owner" >"$base/.operator"
+fi
+if ! command -v newuidmap >/dev/null || ! command -v slirp4netns >/dev/null; then
+    NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --no-upgrade uidmap slirp4netns
+fi
+if ! id "$account" >/dev/null 2>&1; then
+    useradd -M -U -d "$base/home" -s /usr/sbin/nologin "$account"
+fi
+uid=$(id -u "$account")
+[[ $(getent passwd "$account" | cut -d: -f6-7) == "$base/home:/usr/sbin/nologin" ]]
+[[ $(id -Gn "$account") == "$account" && $uid -ge 1000 ]]
+for map in /etc/subuid /etc/subgid; do
+    awk -F: -v u="$account" '$1==u && $3>=65536 {ok=1} END{exit !ok}' "$map"
+done
+for dir in home cache builds test-data artifacts logs; do
+    if [[ ! -d $base/$dir ]]; then
+        install -d -o "$account" -g "$account" -m700 "$base/$dir"
+    fi
+done
+# Only the SSH operator can publish the trusted controller. No lab file runs as host root.
+install -d -o "$owner" -g "$account" -m2750 "$base/control"
+cpus=${LAB_CPUS:-6}
+memory=${LAB_MEMORY_GIB:-14}
+[[ $cpus =~ ^[2-8]$ && $memory =~ ^(8|9|1[0-9]|2[0-4])$ ]]
+slice=user-$uid.slice
+install -d "/etc/systemd/system/$slice.d"
+cat >"/etc/systemd/system/$slice.d/aerocad.conf" <<EOF
+[Slice]
+CPUQuota=${cpus}00%
+CPUWeight=30
+MemoryMax=${memory}G
+MemorySwapMax=0
+TasksMax=4096
+EOF
+cat >/etc/systemd/user/aerocad-lab.service <<EOF
+[Unit]
+Description=Rootless Docker for AeroCAD lab
+ConditionUser=$account
+ConditionPathIsMountPoint=/srv/lab
+
+[Service]
+Type=notify
+NotifyAccess=all
+Environment=TMPDIR=$base/cache/tmp DOCKER_TMPDIR=$base/cache/tmp
+ExecStart=/usr/bin/dockerd-rootless.sh --data-root=$base/cache/docker --feature containerd-snapshotter=false --storage-driver=overlay2 --host=unix://%t/aerocad.sock
+Delegate=yes
+Restart=on-failure
+TimeoutStartSec=90
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=default.target
+EOF
+runtime=/run/user/$uid
+as_lab() {
+    runuser -u "$account" -- env HOME="$base/home" XDG_RUNTIME_DIR="$runtime" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" DOCKER_HOST="unix://$runtime/aerocad.sock" "$@"
+}
+as_lab mkdir -p "$base/cache/tmp"
+systemctl daemon-reload
+loginctl enable-linger "$account"
+systemctl start "user@$uid.service"
+as_lab systemctl --user daemon-reload
+as_lab systemctl --user enable --now aerocad-lab.service || {
+    journalctl -n50 --no-pager "_UID=$uid" _SYSTEMD_USER_UNIT=aerocad-lab.service
+    exit 1
+}
+as_lab docker info --format 'Lab Docker {{.DockerRootDir}} {{.Driver}} {{.CgroupDriver}} {{json .SecurityOptions}}'
+[[ $(as_lab docker info --format '{{.DockerRootDir}}') == "$base/cache/docker" ]]
+as_lab docker info --format '{{json .SecurityOptions}}' | grep -q rootless
+# Only as the locked lab user, never as root. Never pass the operator environment.
+cat >/usr/local/bin/aerocad-lab <<'EOF'
+#!/bin/bash
+set -eu
+[[ $(id -un) == aerocad-lab && ${1:-} =~ ^[0-9a-f]{64}$ ]] || exit 64
+base=/srv/lab/aerocad
+file=$base/control/$1
+[[ $(sha256sum "$file" | cut -d' ' -f1) == "$1" ]] || exit 65
+shift
+cd "$base"
+runtime=/run/user/$(id -u)
+exec /usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 HOME="$base/home" \
+    TMPDIR="$base/cache/tmp" XDG_RUNTIME_DIR="$runtime" DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" \
+    DOCKER_HOST="unix://$runtime/aerocad.sock" /usr/bin/python3 -I -B -u "$file" "$@"
+EOF
+chmod 755 /usr/local/bin/aerocad-lab
+tmp=$(mktemp /etc/sudoers.d/.aerocad.XXXXXX)
+trap 'rm -f "$tmp"' EXIT
+printf '%s ALL=(%s) NOPASSWD: /usr/local/bin/aerocad-lab\n' "$owner" "$account" >"$tmp"
+chmod 440 "$tmp"
+visudo -cf "$tmp"
+mv "$tmp" /etc/sudoers.d/aerocad-lab
+systemctl show "$slice" -p MemoryMax -p CPUQuotaPerSecUSec
+echo 'AeroCAD lab ready'

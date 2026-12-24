@@ -63,7 +63,8 @@ it (0.5 GB, 1.9 GB unpacked) when the solver is first turned on.
 The solver is off until it is turned on; the choice is remembered:
 
 ```bash
-deploy/web/ship <server> --solver on      # or --solver off, which keeps the runs
+# On the server, only when authorized to change staging settings
+sudo python3 "$bundle/aerocad_release.py" deploy-staging "$bundle" --solver on
 ```
 
 An update leaves the solver alone unless its script, its settings or its image changed. If one of these changed while

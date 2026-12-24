@@ -11,6 +11,8 @@ import type { View } from "./view";
 export type HeatAt = HeatOrder & {
   /** The end of the scale of a deviation in mm; null: the largest one. */
   range: number | null;
+  /** A new computation can retry the same geometry. A scale edit keeps this number. */
+  attempt: number;
 };
 export type HeatResult = { layout: Heat["layout"] | null; range: Range; error: string };
 
@@ -53,7 +55,7 @@ export function useHeat(project: Project | null, at: HeatAt | null, view: RefObj
       }
     })();
     return () => abort.abort();
-  }, [id, on, at?.kind, at?.part, reference, at?.kind === "deviation" ? at.tolerance : 0]);
+  }, [id, on, at?.attempt, at?.kind, at?.part, reference, at?.kind === "deviation" ? at.tolerance : 0]);
 
   const heat = answer?.heat ?? null;
   const range = heat && at ? scale(at, heat.layout) : null;
@@ -119,7 +121,10 @@ export function HeatMap({ project, selected, at, result, onChange, onClose }: {
       <form onSubmit={(e) => {
         e.preventDefault();
         if (!ready) return;
-        onChange(deviation ? { kind, part: part.id, reference: reference!.id, tolerance, range } : { kind, part: part.id, range: null });
+        const attempt = (at?.attempt ?? 0) + 1;
+        onChange(deviation
+          ? { kind, part: part.id, reference: reference!.id, tolerance, range, attempt }
+          : { kind, part: part.id, range: null, attempt });
       }}>
         <div className="choice" role="group" aria-label="Shows">
           <button type="button" className="tool" aria-pressed={deviation} onClick={() => setKind("deviation")}><Icon name="deviation" /> Deviation</button>
