@@ -5,6 +5,7 @@ import {
   cancelTask,
   getProject,
   listen,
+  newRequestId,
   recover,
   runCommand,
   saveProject,
@@ -93,6 +94,8 @@ export function Editor({ id, leave, onLoggedOut }: {
   const undecided = useRef<Notice | null>(null);
   const naming = useRef<Promise<unknown> | null>(null);
   const view = useRef<View | null>(null);
+  // Events may precede the POST response. Only the initiating workflow reports its own outcome.
+  const startedHere = useRef("");
   /** The task that this page has started, and one of somebody else (or from before a reload) that it saw. */
   const ours = useRef<{ id: string; ended: (task: Task | null) => void } | null>(null);
   const watched = useRef("");
@@ -162,7 +165,8 @@ export function Editor({ id, leave, onLoggedOut }: {
       let end = Promise.resolve<Task | null>(null);
       await change(async (current) => {
         try {
-          const begun = await startTask(id, current.revision, order);
+          startedHere.current = newRequestId();
+          const begun = await startTask(id, current.revision, order, startedHere.current);
           const now = latest.current ?? current;
           // The events can have overtaken the answer.
           const known = now.task?.id === begun.id ? now.task : begun;
@@ -189,7 +193,7 @@ export function Editor({ id, leave, onLoggedOut }: {
       watched.current = "";
       return own.ended(own.id === task?.id ? task : null);
     }
-    if (!task || own) return;
+    if (!task || own || task.id === startedHere.current) return;
     if (running(task)) return void (watched.current = task.id);
     if (watched.current === task.id || task.state === "failed") setNotice(outcome(task));
     watched.current = "";
