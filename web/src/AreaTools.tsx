@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Selecting an area of a scan, as in the desktop application (SelectionToolbar.qml): smooth region,
 // lasso and brush. The engine selects triangles of the original mesh; the browser only sends the path.
-import { useEffect, useRef, useState, type RefObject } from "react";
-import type { Command, CommandResult, FitOrder, Look, OnScreen, Part, Plane, Project, SelectionMode } from "./api";
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from "react";
+import type { Command, CommandResult, FitMethod, FitOrder, Look, OnScreen, Part, Plane, Project, SelectionMode, Side } from "./api";
 import { number } from "./App";
 import { Icon } from "./icons";
 import type { View } from "./view";
@@ -18,6 +18,9 @@ const MODES: { mode: SelectionMode; name: string }[] = [
   { mode: "add", name: "Add" },
   { mode: "subtract", name: "Remove" },
 ];
+
+const METHODS: Record<FitMethod, string> = { auto: "Automatic", plane: "Plane", unfold: "Unfold" };
+const SIDES: Record<Side, string> = { outside: "Out of the surface", inside: "Into the surface", both: "Both sides" };
 
 /** The engine fits one smooth surface to at most this many (kMaxSelectionFitTriangles in SurfaceCommands.cpp). */
 const MOST = 200_000;
@@ -48,6 +51,8 @@ export function AreaTools({ project, part, section, view, onRun, onFit, onSelect
   const [through, setThrough] = useState(false);
   const [tolerance, setTolerance] = useState(0.25);
   const [crease, setCrease] = useState(30);
+  const [method, setMethod] = useState<FitMethod>("auto");
+  const [rings, setRings] = useState(6);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(0);
 
@@ -61,6 +66,7 @@ export function AreaTools({ project, part, section, view, onRun, onFit, onSelect
     const result = await onRun(command);
     setBusy((n) => n - 1);
     if (result?.id !== undefined) onSelect(result.id);
+    return result;
   };
 
   const draw = (path: OnScreen[], look: Look) => {
@@ -177,6 +183,7 @@ export function AreaTools({ project, part, section, view, onRun, onFit, onSelect
           {change("Clear", (id) => ({ action: "clear_selection", part: id }))}
         </form>
       </section>
+      {subject?.exact && <SurfaceTools key={subject.id} part={subject} busy={!!busy} onRun={run} />}
       <section aria-label="Fit">
         <h2>Fit a surface</h2>
         <form onSubmit={(e) => e.preventDefault()}>
@@ -189,14 +196,24 @@ export function AreaTools({ project, part, section, view, onRun, onFit, onSelect
             Crease (°)
             <input type="number" min="1" max="180" value={Number.isNaN(crease) ? "" : crease} onChange={(e) => setCrease(e.target.valueAsNumber)} />
           </label>
+          <label title="How the area is laid flat for a smooth surface. Unfold follows any bend, Plane has no folds; Automatic tries Unfold first">
+            Method
+            <select value={method} onChange={(e) => setMethod(e.target.value as FitMethod)}>
+              {Object.entries(METHODS).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+            </select>
+          </label>
+          <label title="Each patch is fitted to this many rings of triangles past its seam, so that neighbours meet smoothly. 0 fits each one alone">
+            Blend rings
+            <input type="number" min="0" max="50" value={Number.isNaN(rings) ? "" : rings} onChange={(e) => setRings(e.target.valueAsNumber)} />
+          </label>
           <button type="button" className="primary" disabled={!ready || !chosen || large}
             title="One smooth exact surface on the selected area, as a new part. The scan is kept"
-            onClick={() => onFit({ kind: "smooth", part: subject!.id, tolerance })}>
+            onClick={() => onFit({ kind: "smooth", part: subject!.id, tolerance, method })}>
             Smooth surface
           </button>
-          <button type="button" disabled={!ready || !within(crease, 1, 180)}
+          <button type="button" disabled={!ready || !within(crease, 1, 180) || !within(rings, 0, 50) || !Number.isInteger(rings)}
             title="Splits the area at its sharp edges, fits a surface to each patch and sews them together. A closed scan becomes a solid"
-            onClick={() => onFit({ kind: "patches", part: subject!.id, tolerance, creaseAngle: crease })}>
+            onClick={() => onFit({ kind: "patches", part: subject!.id, tolerance, creaseAngle: crease, blendRings: rings })}>
             {chosen ? "Patches" : "Patches (all)"}
           </button>
         </form>
@@ -210,5 +227,46 @@ export function AreaTools({ project, part, section, view, onRun, onFit, onSelect
         Selected on the original geometry, also while a preview is shown. It is saved with the project, and Undo takes every step back.
       </p>
     </aside>
+  );
+}
+
+/** What a fitted surface becomes, as in the desktop application: a clearance surface or a solid. */
+function SurfaceTools({ part, busy, onRun }: {
+  part: Part;
+  busy: boolean;
+  onRun: (command: Command) => Promise<CommandResult | null>;
+}) {
+  const [side, setSide] = useState<Side>("outside");
+  const values = (e: FormEvent<HTMLFormElement>, name: string) => {
+    e.preventDefault();
+    return Number(new FormData(e.currentTarget).get(name));
+  };
+  return (
+    <section aria-label="Surface">
+      <h2>Offset and thicken {part.name}</h2>
+      <form onSubmit={(e) => {
+        const distance = values(e, "distance");
+        if (distance) void onRun({ action: "offset_surface", part: part.id, distance });
+      }}>
+        <label title="A copy this far along the side the surface faces, for example a clearance to a body. Negative: to the other side">
+          Clearance (mm)
+          <input name="distance" type="number" min="-10000" max="10000" step="any" defaultValue="2" required />
+        </label>
+        <button className="low" disabled={busy}>Offset</button>
+      </form>
+      <form onSubmit={(e) => void onRun({ action: "thicken_surface", part: part.id, thickness: values(e, "thickness"), side })}>
+        <label>
+          Thickness (mm)
+          <input name="thickness" type="number" min="0.001" max="10000" step="any" defaultValue="3" required />
+        </label>
+        <label>
+          Direction
+          <select value={side} onChange={(e) => setSide(e.target.value as Side)}>
+            {Object.entries(SIDES).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+          </select>
+        </label>
+        <button className="primary wide" disabled={busy} title="A closed solid, as a new part. The surface is hidden inside it">Thicken</button>
+      </form>
+    </section>
   );
 }
