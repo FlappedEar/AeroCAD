@@ -5,7 +5,7 @@
 
 import * as THREE from "three";
 import { toCreasedNormals } from "three/addons/utils/BufferGeometryUtils.js";
-import type { Bounds, Look, Mesh, OnScreen, Plane, Ray, Vec3 } from "./api";
+import type { Bounds, Cut, Look, Mesh, OnScreen, Plane, Ray, Vec3 } from "./api";
 import { dragMove, type Move, type Scheme } from "./navigation";
 
 const ORBIT_PER_PIXEL = THREE.MathUtils.degToRad(0.3);
@@ -81,6 +81,8 @@ export class View {
   /** What every material is clipped by: the section, or nothing. */
   private clipping: THREE.Plane[] = [];
   private cutSurface: THREE.Group | null = null;
+  /** The same surface for picking, in groups with the number of the part that was cut. */
+  private cutPick: THREE.Mesh<THREE.BufferGeometry, THREE.Material[]> | null = null;
   private readonly marks = document.createElementNS(SVG, "svg");
   private marked: Marks = { points: [] };
 
@@ -101,7 +103,9 @@ export class View {
 
     this.readColors();
     this.fit(null, HOME);
-    new ResizeObserver(() => this.resize()).observe(host);
+    const observer = new ResizeObserver(() => this.resize());
+    observer.observe(host);
+    this.stop.signal.addEventListener("abort", () => observer.disconnect());
     this.resize();
     this.listen();
   }
@@ -252,12 +256,15 @@ export class View {
   }
 
   /** The curves of the section and the surface inside the closed ones, from the engine. */
-  showCut(data: Mesh | null) {
+  showCut(data: Cut | null) {
     this.cutSurface?.traverse((o) => {
       if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) (o.geometry.dispose(), o.material.dispose());
     });
     this.cutSurface?.removeFromParent();
     this.cutSurface = null;
+    this.cutPick?.removeFromParent(); // its geometry is the one above
+    this.cutPick?.material.forEach((m) => m.dispose());
+    this.cutPick = null;
     if (data) {
       const surface = new THREE.BufferGeometry();
       surface.setAttribute("position", new THREE.BufferAttribute(data.positions, 3));
@@ -270,6 +277,14 @@ export class View {
       );
       this.cutSurface.position.set(...data.layout.origin);
       this.scene.add(this.cutSurface);
+      let start = 0;
+      for (const [i, { triangles }] of data.layout.parts.entries()) {
+        surface.addGroup(start, triangles * 3, i);
+        start += triangles * 3;
+      }
+      this.cutPick = new THREE.Mesh(surface, data.layout.parts.map(({ id }) => pickMaterial(id)));
+      this.cutPick.position.copy(this.cutSurface.position);
+      this.pickScene.add(this.cutPick);
     }
     this.host.dataset.cut = data ? `${data.layout.triangleCount} ${data.layout.segmentCount}` : ""; // for browser tests
     this.paint();
@@ -801,6 +816,7 @@ export class View {
 
   private requestFrame() {
     cancelAnimationFrame(this.frame);
+    if (this.stop.signal.aborted) return; // disposing removes the parts, which would draw once more
     this.frame = requestAnimationFrame(() => this.draw());
   }
 

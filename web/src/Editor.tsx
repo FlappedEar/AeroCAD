@@ -361,7 +361,9 @@ export function Editor({ id, leave, onLoggedOut }: {
         <button
           className="primary"
           title={`Save (${keys("S")})`}
-          disabled={project.saving || (!project.dirty && project.savedRevision !== null)}
+          disabled={project.saving || (!project.dirty && project.savedRevision !== null && renaming === null)}
+          // The name field keeps the focus until the click, or this button would be disabled in between.
+          onMouseDown={(e) => e.preventDefault()}
           onClick={save}
         >
           Save
@@ -370,9 +372,9 @@ export function Editor({ id, leave, onLoggedOut }: {
 
       <aside className="tree" aria-label="Parts">
         <h2>Parts</h2>
-        {isolated && (
+        {project.isolated !== null && (
           <p className="isolated" role="status">
-            Isolated: {isolated.name} <button className="tool" onClick={() => run({ action: "unisolate" })}>Exit</button>
+            Isolated: {isolated?.name ?? "a deleted part"} <button className="tool" onClick={() => run({ action: "unisolate" })}>Exit</button>
           </p>
         )}
         <ul>

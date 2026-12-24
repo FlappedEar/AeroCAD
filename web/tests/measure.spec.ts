@@ -53,6 +53,37 @@ test("measures points and the distance between them", async ({ app }) => {
   await expect.poll(async () => Number(await text.getAttribute("x"))).toBeGreaterThan(before + 90);
   await expect(app.getByTestId("part")).not.toHaveClass(/selected/);
 
+  // Both clicks count, also when the second comes before the answer to the first. So it does when the
+  // first one hit nothing: then the second is the first thing.
+  await panel.getByRole("button", { name: "Clear" }).click();
+  let held = 0;
+  await app.route("**/measure", async (route) => {
+    if (!held++) await new Promise((r) => setTimeout(r, 700));
+    await route.continue();
+  });
+  await click(app, 100, 0);
+  await click(app, 180, 0);
+  await expect(panel.getByRole("region", { name: "Second" })).toBeVisible();
+  await expect(panel.getByRole("status")).toHaveText("The next click starts again.");
+  expect(await value(app, "ΔX")).toBeCloseTo(dx, 0);
+  await panel.getByRole("button", { name: "Clear" }).click();
+  held = 0;
+  await app.mouse.click(box.x + 20, box.y + 20);
+  await click(app, 100, 0);
+  await expect(panel.getByRole("region", { name: "First" })).toBeVisible();
+  await expect(panel.getByRole("status")).toHaveText("Click a second thing for the distance.");
+  await expect(panel.getByRole("region", { name: "Second" })).toBeHidden();
+  // Escape while the answer is on its way drops the click.
+  held = 0;
+  await click(app, 180, 0);
+  await expect(panel.getByRole("status")).toHaveText("Measuring…");
+  await app.keyboard.press("Escape");
+  await expect(panel.getByRole("status")).toHaveText("Click something in the view.");
+  await app.waitForTimeout(900);
+  await expect(panel.getByLabel("Result")).toHaveCount(0);
+  await expect(panel.getByRole("region", { name: "First" })).toBeHidden();
+  await app.unroute("**/measure");
+
   // Beside the model.
   await app.mouse.click(box.x + 20, box.y + 20);
   await expect(panel.getByRole("status")).toHaveText("There is no surface at this point");

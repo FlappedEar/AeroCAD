@@ -197,7 +197,7 @@ export type RunResults = {
 };
 
 /** What the plane cuts of one part. Only closed curves have an area. */
-export type SectionPart = { id: number; length: number; area: number; curves: number; closed: number };
+export type SectionPart = { id: number; length: number; area: number; curves: number; closed: number; triangles: number };
 
 export type MeshLayout = {
   vertexCount: number;

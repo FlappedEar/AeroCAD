@@ -269,6 +269,28 @@ def test_unsaved_changes_are_copied_and_can_be_restored(start, settings):
     assert names(start().get(id)) == ["First"]
 
 
+def test_a_server_that_stops_during_a_copy_keeps_it(start):
+    api = start(autosave=0.2)
+    state = api.with_scan()
+    id, part = state["id"], state["parts"][0]["id"]
+    answers = api.http.app.state.sessions.open[id].worker._process.stdout
+    read, copying = answers.readexactly, threading.Event()
+
+    async def slowly(size):
+        copying.set()
+        await asyncio.sleep(0.5)
+        return await read(size)
+
+    answers.readexactly = slowly
+    # The browser asks for nothing here, so the next answer that is read is that of the copy.
+    assert copying.wait(10)
+    start.stop(api)
+    again = start()
+    after = again.get(id)
+    assert after["recovery"]["revision"] == 1 and after["lostChanges"]
+    assert [p["id"] for p in again.ok(recover(again, id, "restore", 1))["parts"]] == [part]
+
+
 def test_a_restored_copy_is_offered_again_until_it_is_safe(start, settings):
     api = start(autosave=0)
     state = api.with_scan()

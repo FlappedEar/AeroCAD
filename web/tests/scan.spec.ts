@@ -42,10 +42,16 @@ test("checks and repairs a broken mesh", async ({ app }) => {
   await panel.getByRole("button", { name: "Repair" }).click();
   await expect(panel.getByRole("status")).toHaveText("Repair: nothing to fix.");
 
+  /** How far the camera is from the origin, where one corner of the box stays. */
+  const distance = async () =>
+    Math.hypot(...(await app.getByTestId("viewport").getAttribute("data-camera"))!.split(" ").slice(0, 3).map(Number));
+  await app.waitForTimeout(500); // the camera arrives
+  const near = await distance();
   await panel.getByLabel("This part is in").selectOption("cm");
   await panel.getByRole("button", { name: "Convert" }).click();
   await expect(panel.getByRole("status")).toHaveText("Converted from cm to mm (scaled by 10).");
   await expect(app.getByTestId("size")).toHaveText("100 × 200 × 300 mm");
+  await expect.poll(async () => (await distance()) / near, "the view follows the part").toBeCloseTo(10, 0);
   await app.keyboard.press("ControlOrMeta+z");
   await expect(app.getByTestId("size")).toHaveText("10 × 20 × 30 mm");
 
