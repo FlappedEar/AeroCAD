@@ -24,7 +24,10 @@ struct MeshBuffer {
 
 /// `origin` is the centre of the mesh, so float32 keeps sub-micrometre detail for parts far
 /// from the document origin. It is reported in double precision, in millimetres.
-[[nodiscard]] MeshBuffer packMesh(const core::TriangleMesh& mesh, const std::vector<core::Vec3>& segments);
+/// `groups` are numbers of triangles that follow each other in the mesh: each group stays together and
+/// in its place. Without them the whole mesh is one.
+[[nodiscard]] MeshBuffer packMesh(const core::TriangleMesh& mesh, const std::vector<core::Vec3>& segments,
+                                  std::vector<std::size_t> groups = {});
 
 /// Digest of the exact geometry (double precision vertices, triangles and lines). It is the
 /// same after a save and a reopen, so it validates browser caches across restarts.

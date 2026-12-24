@@ -36,6 +36,7 @@ export function Viewport(props: {
   current.current = props;
   const [full, setFull] = useState(false);
   const [loading, setLoading] = useState(0);
+  const [overtaken, setOvertaken] = useState(0);
   /** What arrived and what is expected of the meshes that are on their way, by part. */
   const transfers = useRef(new Map<number, [received: number, total: number]>());
   const [transfer, setTransfer] = useState("");
@@ -137,18 +138,22 @@ export function Viewport(props: {
     for (const [id, key] of wanted) {
       if (!key || areas.current.has(id)) continue;
       const abort = new AbortController();
+      const { revision } = project;
       areas.current.set(id, { key, abort });
-      fetchSelection(project.id, id, project.revision, abort.signal)
+      fetchSelection(project.id, id, revision, abort.signal)
         .then((mesh) => abort.signal.aborted || scene.setSelection(id, mesh))
         .catch((e) => {
           if (abort.signal.aborted) return;
           areas.current.delete(id);
-          // Stale: the next state of the project is on its way and loads it again.
-          if (e instanceof ApiError && e.code === "stale_revision") return;
+          if (e instanceof ApiError && e.code === "stale_revision") {
+            // The next state of the project loads it again. If it has come already, it saw this request.
+            if (current.current.project.revision !== revision) setOvertaken((n) => n + 1);
+            return;
+          }
           current.current.onError(`The selected area cannot be shown: ${(e as Error).message}`);
         });
     }
-  }, [project, view]);
+  }, [project, view, overtaken]);
 
   useEffect(() => view.current?.select(selected), [selected, view]);
   useEffect(() => {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Selecting an area: drawn in the browser, decided by the engine on the original mesh.
 import type { Page } from "@playwright/test";
-import { createWithScan, expect, save, test } from "./server";
+import { createWithScan, expect, part, rename, save, test } from "./server";
 
 const viewport = (page: Page) => page.getByTestId("viewport");
 const panel = (page: Page) => page.getByRole("complementary", { name: "Select area" });
@@ -137,4 +137,44 @@ test("the same stroke selects the same triangles in both projections, and turnin
   await app.mouse.up({ button: "right" });
   await expect(viewport(app)).not.toHaveAttribute("data-camera", camera!);
   expect(await selected(app)).toBe(flat);
+});
+
+test("the area of a hidden part stays hidden when the project is opened", async ({ app }) => {
+  await open(app, "Hidden area");
+  await panel(app).getByRole("button", { name: "Region", exact: true }).click();
+  await app.mouse.click(...(await middle(app)));
+  const area = await selected(app, 0);
+  await app.keyboard.press("Escape");
+  await app.getByRole("button", { name: "Hide dome_scan" }).click();
+  await expect(viewport(app)).toHaveAttribute("data-area", "0");
+  await save(app);
+
+  const answer = app.waitForResponse(/\/selection\?/);
+  await app.reload();
+  await (await answer).finished();
+  await app.waitForTimeout(500); // the view has drawn it, if it wants to
+  await expect(viewport(app)).toHaveAttribute("data-area", "0");
+  await app.getByRole("button", { name: "Show dome_scan" }).click();
+  await expect(viewport(app)).toHaveAttribute("data-area", String(area));
+});
+
+test("an area whose request was overtaken by another change is asked for again", async ({ app }) => {
+  await open(app, "Overtaken");
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  const statuses: number[] = [];
+  app.on("response", (r) => void (r.url().includes("/selection?") && statuses.push(r.status())));
+  await app.route(/\/selection\?/, async (route) => {
+    await held;
+    await route.continue();
+  }, { times: 1 });
+  await panel(app).getByRole("button", { name: "Region", exact: true }).click();
+  await app.mouse.click(...(await middle(app)));
+  const count = panel(app).locator('dt:text-is("Triangles") + dd');
+  await expect(count).not.toHaveText(/^0/);
+  await rename(app, "Renamed");
+  await expect(part(app)).toHaveText("Renamed");
+  release();
+  await expect.poll(() => statuses).toEqual([409, 200]);
+  await expect(viewport(app)).toHaveAttribute("data-area", (await count.textContent())!.replace(/ of .*|,/g, ""));
 });
