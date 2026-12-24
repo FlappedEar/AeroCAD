@@ -794,7 +794,7 @@ for (const fin of [false, true]) {
       await dialog.getByLabel("Count").fill("2");
       await dialog.getByLabel("Spacing").fill("8");
     } else {
-      await dialog.getByLabel("Side", { exact: true }).selectOption("Outside");
+      await dialog.getByRole("combobox", { name: "Side", exact: true }).selectOption("outside");
       await dialog.getByLabel("Ridge height").fill("1");
       await dialog.getByLabel("Fade out").fill("5");
       await dialog.getByLabel("End thickness").fill("1.5");
