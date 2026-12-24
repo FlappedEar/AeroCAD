@@ -24,6 +24,7 @@ The full plan with milestones M0 to M8 is [PLAN.md](https://github.com/FlappedEa
 | Scan tools: check, repair, scale, orient | in review, see [Browser client](client.md) | CAD-323 |
 | Orthographic view, mouse schemes, touch | in review, see [Navigation](client.md#navigation) | CAD-324 |
 | Selecting an area of a scan | in review, see [Browser client](client.md) | CAD-325 |
+| Fitting surfaces with progress and cancel | in review, see [Browser client](client.md) | CAD-326 |
 | Solver prototype | runs real OpenFOAM on the home server, see [Solver](solver.md) | CAD-312 |
 
 What each workflow still needs is in the [parity matrix](parity.md).

@@ -241,6 +241,10 @@ class Store:
     def copy_path(self, project: str, revision: int) -> Path:
         return self.root / "autosave" / f"{project}.{revision:08d}.copy.aerocad"
 
+    def last_copy(self, project: str) -> int:
+        copies = (self.root / "autosave").glob(f"{project}.*.copy.aerocad")
+        return max(map(copy_revision, copies), default=0)
+
     def drop_copies(self, project: str, *but: Path) -> None:
         for path in (self.root / "autosave").glob(f"{project}.*.copy.aerocad"):
             if path not in but:
@@ -287,10 +291,6 @@ class Store:
 
     def record_answer(self, project: str, request: str, payload: str, revision: int, answer: dict) -> None:
         with self.transaction() as db:
-            db.execute(
-                "UPDATE projects SET revision = ?, modified = ? WHERE id = ?",
-                (revision, time.time(), project),
-            )
             db.execute(
                 "INSERT INTO requests VALUES(?,?,?,?,?,?)",
                 (project, request, payload, revision, json.dumps(answer), time.time()),

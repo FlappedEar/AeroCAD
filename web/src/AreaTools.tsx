@@ -2,7 +2,7 @@
 // Selecting an area of a scan, as in the desktop application (SelectionToolbar.qml): smooth region,
 // lasso and brush. The engine selects triangles of the original mesh; the browser only sends the path.
 import { useEffect, useRef, useState, type RefObject } from "react";
-import type { Command, CommandResult, Look, OnScreen, Part, Plane, Project, SelectionMode } from "./api";
+import type { Command, CommandResult, FitOrder, Look, OnScreen, Part, Plane, Project, SelectionMode } from "./api";
 import { number } from "./App";
 import { Icon } from "./icons";
 import type { View } from "./view";
@@ -19,16 +19,20 @@ const MODES: { mode: SelectionMode; name: string }[] = [
   { mode: "subtract", name: "Remove" },
 ];
 
+/** The engine fits one smooth surface to at most this many (kMaxSelectionFitTriangles in SurfaceCommands.cpp). */
+const MOST = 200_000;
+
 const two = (value: number) => Number(value.toPrecision(2));
 const area = (value: number) => value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const within = (value: number, low: number, high: number) => value >= low && value <= high; // false for NaN
 
-export function AreaTools({ project, part, section, view, onRun, onSelect, onClose }: {
+export function AreaTools({ project, part, section, view, onRun, onFit, onSelect, onClose }: {
   project: Project;
   part: Part | undefined;
   section: Plane | null;
   view: RefObject<View | null>;
   onRun: (command: Command) => Promise<CommandResult | null>;
+  onFit: (order: FitOrder) => void;
   onSelect: (part: number) => void;
   onClose: () => void;
 }) {
@@ -42,6 +46,8 @@ export function AreaTools({ project, part, section, view, onRun, onSelect, onClo
   });
   const [connected, setConnected] = useState(true);
   const [through, setThrough] = useState(false);
+  const [tolerance, setTolerance] = useState(0.25);
+  const [crease, setCrease] = useState(30);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(0);
 
@@ -98,6 +104,9 @@ export function AreaTools({ project, part, section, view, onRun, onSelect, onClo
   }, [tool, onClose]);
 
   const chosen = subject?.selection;
+  const fitting = project.fit?.state === "running" || project.fit?.state === "stopping";
+  const ready = !!subject && !subject.exact && !fitting && within(tolerance, 1e-4, 1e3);
+  const large = (chosen?.triangles ?? 0) > MOST;
   const change = (text: string, command: (id: number) => Command, needs = true) => (
     <button type="button" disabled={!subject || (needs && !chosen)} onClick={() => run(command(subject!.id))}>{text}</button>
   );
@@ -167,6 +176,35 @@ export function AreaTools({ project, part, section, view, onRun, onSelect, onClo
           {change("Invert", (id) => ({ action: "invert_selection", part: id }), false)}
           {change("Clear", (id) => ({ action: "clear_selection", part: id }))}
         </form>
+      </section>
+      <section aria-label="Fit">
+        <h2>Fit a surface</h2>
+        <form onSubmit={(e) => e.preventDefault()}>
+          <label title="How far the surface may be from the scan. Less follows the scan more closely, but may be bumpier">
+            Tolerance (mm)
+            <input type="number" min="0.0001" step="any" value={Number.isNaN(tolerance) ? "" : tolerance}
+              onChange={(e) => setTolerance(e.target.valueAsNumber)} />
+          </label>
+          <label title="Patches end where neighbouring triangles bend more than this">
+            Crease (°)
+            <input type="number" min="1" max="180" value={Number.isNaN(crease) ? "" : crease} onChange={(e) => setCrease(e.target.valueAsNumber)} />
+          </label>
+          <button type="button" className="primary" disabled={!ready || !chosen || large}
+            title="One smooth exact surface on the selected area, as a new part. The scan is kept"
+            onClick={() => onFit({ kind: "smooth", part: subject!.id, tolerance })}>
+            Smooth surface
+          </button>
+          <button type="button" disabled={!ready || !within(crease, 1, 180)}
+            title="Splits the area at its sharp edges, fits a surface to each patch and sews them together. A closed scan becomes a solid"
+            onClick={() => onFit({ kind: "patches", part: subject!.id, tolerance, creaseAngle: crease })}>
+            {chosen ? "Patches" : "Patches (all)"}
+          </button>
+        </form>
+        {large && (
+          <p className="warning">
+            Too large for one smooth surface: {number(chosen!.triangles)} triangles, at most {number(MOST)}. Select a smaller area.
+          </p>
+        )}
       </section>
       <p className="muted note">
         Selected on the original geometry, also while a preview is shown. It is saved with the project, and Undo takes every step back.

@@ -2,16 +2,21 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent, type FormEvent, type RefObject } from "react";
 import {
   ApiError,
+  cancelFit,
   getProject,
   listen,
   recover,
   runCommand,
   saveProject,
+  startFit,
   UNITS,
   uploadFile,
   type Bounds,
   type Command,
   type CommandResult,
+  type Deviation,
+  type Fit,
+  type FitOrder,
   type Part,
   type Project,
 } from "./api";
@@ -33,10 +38,22 @@ const UNITLESS = /\.(stl|obj|ply|brep)$/i;
 const MAC = navigator.platform.startsWith("Mac");
 const keys = (key: string) => (MAC ? `⌘${key}` : `Ctrl+${key}`);
 
-type Notice = { text: string; kind: "error" | "warning"; offer?: { label: string; accept: () => void } };
+type Notice = { text: string; kind: "error" | "warning" | "done"; offer?: { label: string; accept: () => void } };
 
 const length = (mm: number) => mm.toLocaleString("en-US", { maximumFractionDigits: 2 });
 const size = ({ size: [x, y, z] }: Bounds) => `${length(x)} × ${length(y)} × ${length(z)} mm`;
+
+/** Two decimals do not tell 0.249 from 0.251 against a tolerance of 0.25. */
+const deviation = ({ maxDeviation: d, tolerance }: Deviation) =>
+  `${(Number(d.toFixed(2)) <= tolerance) === (d <= tolerance) ? d.toFixed(2) : d.toFixed(3)} mm`;
+
+const fitted = ({ kind, result }: Fit) => {
+  const r = result!;
+  const shape = kind === "patches" ? `${r.faces} ${r.faces === 1 ? "patch" : "patches"}, ${r.solid ? "a closed solid" : `open, ${r.freeEdges} free edges`}. At` : "At";
+  const verdict = `${r.withinTolerance ? "within" : "more than"} the tolerance of ${r.tolerance} mm`;
+  const warnings = r.withinTolerance ? [] : r.warnings;
+  return [`Fitted “${r.name}”: ${shape} most ${deviation(r)} from the scan (${verdict}).`, ...warnings].join(" ");
+};
 
 /** The field in which a part is being renamed. */
 const draft = () => document.querySelector<HTMLInputElement>("input[data-draft]");
@@ -64,6 +81,8 @@ export function Editor({ id, leave, onLoggedOut }: {
   const undecided = useRef<Notice | null>(null);
   const naming = useRef<Promise<unknown> | null>(null);
   const view = useRef<View | null>(null);
+  const watched = useRef(""); // the surface fit that this page has seen running
+  const ordered = useRef(""); // and the one that was started here
 
   const section = useSection(project, cut, view);
 
@@ -123,6 +142,37 @@ export function Editor({ id, leave, onLoggedOut }: {
     },
     [id, change, clearNotice],
   );
+
+  const fit = useCallback(
+    (order: FitOrder) => {
+      clearNotice();
+      return change(async (current) => {
+        ordered.current = (await startFit(id, current.revision, order)).id;
+        return latest.current ?? current; // events may have told more since
+      });
+    },
+    [id, change, clearNotice],
+  );
+
+  const now = project?.fit;
+  useEffect(() => {
+    if (!now) return;
+    if (now.state === "running" || now.state === "stopping") return void (watched.current = now.id);
+    const [seen, own] = [watched.current === now.id || ordered.current === now.id, ordered.current === now.id];
+    watched.current = ordered.current = "";
+    if (now.state === "failed") return setNotice({ text: `No surface was fitted: ${now.message}`, kind: "error" });
+    if (!seen) return;
+    if (now.state === "cancelled") return setNotice({ text: "The surface fit was cancelled.", kind: "done" });
+    if (own) {
+      setSelected(now.result!.id);
+      // As in the desktop application: the scan would cover the surface.
+      if (now.kind === "smooth") {
+        void run({ action: "clear_selection", part: now.part });
+        void run({ action: "set_visible", part: now.part, visible: false });
+      }
+    }
+    setNotice({ text: fitted(now), kind: now.result!.withinTolerance ? "done" : "warning" });
+  }, [now?.id, now?.state]);
 
   /** `from` is the name the user saw when they began to type. When somebody else has given the part
    *  another name since, that one stays until the user decides. */
@@ -296,6 +346,7 @@ export function Editor({ id, leave, onLoggedOut }: {
     undecided.current = null;
     setNotice(null);
   };
+  const fitting = now?.state === "running" || now?.state === "stopping";
   const hidden = project.parts.filter((p) => !p.visible);
   const isolated = project.parts.find((p) => p.id === project.isolated);
   const menuPart = project.parts.find((p) => p.id === menu?.part);
@@ -408,6 +459,14 @@ export function Editor({ id, leave, onLoggedOut }: {
               <dd data-testid="size">{part.bounds ? size(part.bounds) : "empty"}</dd>
               <dt>Type</dt>
               <dd>{part.exact ? "Exact CAD body" : "Mesh"}</dd>
+              {part.fit && (
+                <>
+                  <dt title="Largest distance between the surface and the scan it was fitted to">Deviation</dt>
+                  <dd className={part.fit.withinTolerance ? "" : "warning"} data-testid="deviation">
+                    {deviation(part.fit)} (allowed {part.fit.tolerance})
+                  </dd>
+                </>
+              )}
               {part.file && <><dt>File</dt><dd>{part.file}</dd></>}
             </dl>
           </section>
@@ -426,7 +485,7 @@ export function Editor({ id, leave, onLoggedOut }: {
         <ScanTools project={project} part={part} section={section.plane} view={view} onRun={run} onClose={close} />
       )}
       {panel === "area" && (
-        <AreaTools project={project} part={part} section={section.plane} view={view} onRun={run} onSelect={setSelected} onClose={close} />
+        <AreaTools project={project} part={part} section={section.plane} view={view} onRun={run} onFit={fit} onSelect={setSelected} onClose={close} />
       )}
       {panel === "section" && cut && (
         <Section project={project} at={cut} result={section.result} onChange={setCut} onClose={endSection} />
@@ -452,6 +511,14 @@ export function Editor({ id, leave, onLoggedOut }: {
           </p>
         )}
         {busy && <p className="notice" role="status">{busy}</p>}
+        {now && fitting && (
+          <p className="notice" role="status" aria-label="Surface fit">
+            {now.state === "stopping" ? "Cancelling the fit…" : `Fitting ${now.kind === "smooth" ? "a surface" : "patches"} to ${number(now.triangles)} triangles…`}
+            {now.total > 1 && ` ${now.done} of ${now.total}`}
+            <progress max={now.total > 1 ? now.total : undefined} value={now.total > 1 ? now.done : undefined} />
+            <button disabled={now.state === "stopping"} onClick={() => cancelFit(id).catch(fail)}>Cancel</button>
+          </p>
+        )}
         {notice && (
           <p className={`notice ${notice.kind}`} role="alert">
             {notice.text}

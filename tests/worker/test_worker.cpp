@@ -660,6 +660,84 @@ TEST_CASE("An area is selected on the original geometry", "[worker]")
     CHECK(missed.header.at("error") == "There is no surface at this point");
 }
 
+TEST_CASE("A surface is fitted beside other requests and applied only while it still belongs", "[worker]")
+{
+    Worker worker;
+    const auto scan = execute(worker, "document.import", {{"path", kScan}}).at("id").get<std::uint64_t>();
+    const auto send = [&](Json header) { return ask(worker, std::move(header)).header; };
+    const Json regions{{"op", "fit"}, {"name", "surface.fit_regions"}, {"params", {{"id", scan}}}};
+    const Json smooth{{"op", "fit"},
+                      {"name", "surface.fit_selection"},
+                      {"params", {{"id", scan}, {"tolerance", 0.5}}}};
+    const auto wait = [&] {
+        for (int i = 0; i < 6000; ++i) {
+            const Json status = send({{"op", "fitStatus"}});
+            REQUIRE(status.at("ok") == true);
+            if (status.at("data").at("running") == false)
+                return;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        FAIL("The fit does not end");
+    };
+    const auto history = [&] { return state(worker).at("history"); };
+
+    CHECK(send({{"op", "fitStatus"}}).at("ok") == false);
+    CHECK(send({{"op", "fitApply"}}).at("ok") == false);
+    CHECK(send({{"op", "fit"}, {"name", "document.new"}, {"params", {{"id", scan}}}}).at("ok") == false);
+
+    // Without a selection there is nothing to compute: the command itself says why.
+    CHECK(send(smooth).at("data").at("triangles") == 0);
+    wait();
+    CHECK(send({{"op", "fitApply"}}).at("error").get<std::string>().find("Select a region") != std::string::npos);
+
+    // The top of the dome, found on the scan itself.
+    const Json flat{{"eye", {0, 0, 500}}, {"forward", {0, 0, -1}}, {"up", {0, 1, 0}}, {"fov", 40},
+                    {"aspect", 1},        {"orthographic", true},  {"height", 200}};
+    const auto paint = [&](double radius) {
+        execute(worker, "selection.brush", {{"view", flat}, {"path", {{0.5, 0.5}}}, {"radius", radius}});
+    };
+    paint(15);
+    const Json before = history();
+    CHECK(send(smooth).at("data").at("triangles").get<std::size_t>() > 10);
+    wait();
+    CHECK(history() == before); // computing changes nothing
+
+    // A name is not what was fitted, so the surface is still right.
+    REQUIRE(send(smooth).at("ok") == true);
+    execute(worker, "part.rename", {{"id", scan}, {"name", "Renamed"}});
+    wait();
+    const Json applied = send({{"op", "fitApply"}});
+    INFO(applied.dump());
+    REQUIRE(applied.at("ok") == true);
+    Json parts = state(worker).at("parts");
+    REQUIRE(parts.size() == 2);
+    CHECK(parts.at(0).at("fit").is_null());
+    CHECK(parts.at(1).at("fit").at("tolerance") == 0.5);
+    CHECK(parts.at(1).at("fit").at("maxDeviation").get<double>() < 1.0);
+    CHECK(parts.at(1).at("hasBrep") == true);
+    execute(worker, "edit.undo"); // one step
+    CHECK(state(worker).at("parts").size() == 1);
+
+    // Another selection, or cancel, even when the computation had already ended.
+    REQUIRE(send(smooth).at("ok") == true);
+    paint(25);
+    wait();
+    CHECK(send({{"op", "fitApply"}}).value("error", "").find("was changed") != std::string::npos);
+    REQUIRE(send(smooth).at("ok") == true);
+    wait();
+    CHECK(send({{"op", "fitCancel"}}).at("ok") == true);
+    CHECK(send({{"op", "fitApply"}}).at("error") == "The surface fit was cancelled");
+    CHECK(state(worker).at("parts").size() == 1);
+    CHECK(send({{"op", "fitApply"}}).at("ok") == false); // and it is gone
+
+    // A worker that ends does not wait for the fit to come to its end.
+    execute(worker, "selection.clear", {{"id", scan}});
+    REQUIRE(send(regions).at("ok") == true);
+    const Json second = send(smooth);
+    if (send({{"op", "fitStatus"}}).at("data").at("running") == true)
+        CHECK(second.at("error") == "Another surface is being fitted");
+}
+
 TEST_CASE("The filled cut of an open mesh is measured where it is drawn", "[worker]")
 {
     // Upright tubes without end faces, 32 quads each; `quads` leaves out the rest of the last one.

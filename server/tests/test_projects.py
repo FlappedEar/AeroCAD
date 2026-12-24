@@ -3,6 +3,7 @@ import asyncio
 import contextlib
 import errno
 import json
+import math
 import os
 import sqlite3
 import struct
@@ -710,6 +711,34 @@ def test_verify_finds_damage_in_a_copy_of_the_data(start, settings):
     assert not result["ok"] and len(result["problems"]) == 2, "wrong checksum, and it does not open"
 
 
+def test_verify_accepts_a_fitted_surface_whose_triangles_were_made_anew(start, settings):
+    """The engine rebuilds what was made in the project when it opens the file. A backup with such a
+    project is as good as any other, but a scan that lost triangles still is not."""
+    api = start()
+    state = api.with_scan()
+    id, part = state["id"], state["parts"][0]["id"]
+    api.ok(api.command(id, 1, action="select_brush", view=FROM_ABOVE, path=[[0.5, 0.5]], radius=15.0))
+    api.ok(fit(api, id, 2, kind="smooth", part=part, tolerance=0.5))
+    assert fitted(api, id)["fit"]["state"] == "finished"
+    api.ok(api.save(id, 3))
+    only_scan = api.with_scan()["id"]
+    api.ok(api.save(only_scan, 1))
+    start.stop(api)
+
+    def recorded(project, **other):
+        with contextlib.closing(sqlite3.connect(settings.data / "catalogue.sqlite")) as db, db:
+            row = db.execute("SELECT summary FROM revisions WHERE project = ?", (project,)).fetchone()
+            summary = json.dumps(json.loads(row[0]) | other)
+            db.execute("UPDATE revisions SET summary = ? WHERE project = ?", (summary, project))
+        return asyncio.run(verify.verify(settings, settings.data))["problems"]
+
+    assert recorded(id) == []
+    assert recorded(id, triangles=9) == [], "as after another version of the engine"
+    assert len(recorded(id, parts=1)) == 1
+    recorded(id, parts=2)
+    assert len(recorded(only_scan, triangles=9)) == 1
+
+
 def test_verify_finds_a_save_the_catalogue_lost(start, settings):
     api = start()
     kept, lost = api.with_scan("Kept")["id"], api.with_scan("Lost")["id"]
@@ -913,3 +942,207 @@ def test_an_area_is_selected_on_the_original_mesh(api):
     ):
         assert error(api.command(id, revision, **bad)) == (422, "invalid_request"), bad
     assert api.get(id) == now
+
+
+FROM_ABOVE = {
+    "eye": [0.0, 0.0, 500.0],
+    "forward": [0.0, 0.0, -1.0],
+    "up": [0.0, 1.0, 0.0],
+    "fov": 40.0,
+    "aspect": 1.0,
+    "orthographic": True,
+    "height": 200.0,
+}
+
+
+def fit(api, project, revision, request="fit-request-1", **fields):
+    body = {"expectedRevision": revision, "requestId": request, "fit": fields}
+    return api.http.post(f"/api/v1/projects/{project}/fit", json=body)
+
+
+def fitted(api, project, seconds=60):
+    """The project when its fit has ended."""
+    for _ in range(seconds * 20):
+        now = api.get(project)
+        if now["fit"]["state"] not in ("running", "stopping"):
+            return now
+        time.sleep(0.05)
+    raise AssertionError("The fit does not end")
+
+
+def waves(size):
+    """A rough height field as a binary STL: fitting patches to it takes a while."""
+    step = 200 / size
+
+    def point(i, j):
+        z = 12 * math.sin(i * step / 9) * math.cos(j * step / 11) + ((i * 7919 + j * 104729) % 97) / 400
+        return (i * step - 100, j * step - 100, z)
+
+    out = bytearray(80) + struct.pack("<I", 2 * size * size)
+    for i in range(size):
+        for j in range(size):
+            a, b, c, d = point(i, j), point(i + 1, j), point(i + 1, j + 1), point(i, j + 1)
+            for corners in ((a, b, c), (a, c, d)):
+                out += struct.pack("<12fH", 0, 0, 0, *(x for p in corners for x in p), 0)
+    return bytes(out)
+
+
+def test_a_surface_is_fitted_to_the_selected_area(api):
+    state = api.with_scan()
+    id, part = state["id"], state["parts"][0]["id"]
+    assert state["fit"] is None
+
+    # Nothing is selected: the reason comes from the engine, and nothing is changed.
+    assert api.ok(fit(api, id, 1, kind="smooth", part=part))["state"] == "running"
+    refused = fitted(api, id)
+    assert refused["fit"]["state"] == "failed" and "Select a region" in refused["fit"]["message"]
+    assert refused["revision"] == 1
+
+    path = [[0.5, 0.5]]
+    api.ok(api.command(id, 1, action="select_brush", view=FROM_ABOVE, path=path, radius=15.0))
+    assert error(fit(api, id, 1, "fit-request-2", kind="smooth", part=part)) == (409, "stale_revision")
+    with api.events(id) as events:
+        assert events.receive_json()["fit"]["state"] == "failed"
+        started = api.ok(fit(api, id, 2, "fit-request-2", kind="smooth", part=part, tolerance=0.5))
+        assert started["triangles"] == api.get(id)["parts"][0]["selection"]["triangles"]
+        while (event := events.receive_json())["fit"]["state"] == "running":
+            pass
+        assert event["fit"]["state"] == "finished" and event["revision"] == 3
+    # The answer got lost and the browser asks again: that is not another surface.
+    assert api.ok(fit(api, id, 2, "fit-request-2", kind="smooth", part=part, tolerance=0.5)) == event["fit"]
+
+    now = api.get(id)
+    scan, surface = now["parts"]
+    result = now["fit"]["result"]
+    assert (result["id"], result["name"]) == (surface["id"], surface["name"])
+    assert result["withinTolerance"] and 0 < result["maxDeviation"] < 0.5
+    assert surface["exact"] and surface["fit"]["maxDeviation"] == result["maxDeviation"]
+    assert scan == state["parts"][0] | {"selection": scan["selection"]}  # the scan is as it was
+
+    saved = api.ok(api.save(id, 3))
+    api.kill_worker(id)
+    reopened = api.get(id)
+    assert reopened["parts"][1]["fit"] == surface["fit"] and reopened["parts"][1]["exact"]
+    assert reopened["revision"] == saved["revision"]
+    removed = api.ok(api.command(id, 3, action="remove", part=surface["id"]))["project"]
+    assert [p["id"] for p in removed["parts"]] == [part]
+
+    for bad in (
+        {"kind": "smooth", "part": part, "tolerance": 0.0},
+        {"kind": "smooth"},
+        {"kind": "x", "part": part},
+        {"kind": "patches", "part": part, "creaseAngle": 0.0},
+        {"kind": "patches", "part": part, "id": 1},
+    ):
+        assert error(fit(api, id, 4, "fit-request-3", **bad)) == (422, "invalid_request"), bad
+
+
+def test_a_running_fit_is_cancelled_or_discarded_and_changes_nothing(start):
+    api = start()
+    id = api.create()["id"]
+    for revision, size in enumerate((150, 30)):  # fitting takes more than a minute, and some seconds
+        asset = api.ok(api.upload(id, "waves.stl", waves(size)))["id"]
+        state = api.ok(api.command(id, revision, action="import", asset=asset))["project"]
+    large, small = (p["id"] for p in state["parts"])
+
+    def running(request, revision, part=large):
+        started = api.ok(fit(api, id, revision, request, kind="patches", part=part, tolerance=0.05))
+        assert started["state"] == "running" and started["triangles"] == (45_000 if part == large else 1800)
+
+    running("fit-request-1", 2)
+    assert error(fit(api, id, 2, "fit-request-2", kind="patches", part=small)) == (409, "fit_running")
+    # The project is not blocked meanwhile, and what is no part of the fit may change.
+    api.ok(api.save(id, 2))
+    assert api.ok(api.command(id, 2, action="rename", part=large, name="Waves"))["revision"] == 3
+    assert api.get(id)["fit"]["state"] == "running"
+    stopping = api.ok(api.http.post(f"/api/v1/projects/{id}/fit/cancel"))
+    assert stopping["state"] == "stopping"
+    now = fitted(api, id)
+    assert now["fit"]["state"] == "cancelled"
+    assert (now["revision"], len(now["parts"]), now["history"]["undoLabel"]) == (3, 2, "Rename waves")
+
+    # The scan is changed while its surface is computed.
+    running("fit-request-3", 3, small)
+    api.ok(api.command(id, 3, action="flip_normals", part=small))
+    now = fitted(api, id)
+    assert now["fit"]["state"] == "failed" and "was changed" in now["fit"]["message"]
+    assert (now["revision"], len(now["parts"])) == (4, 2)
+
+    # The modelling process dies: said so, and the project opens again.
+    running("fit-request-4", 4)
+    api.kill_worker(id)
+    now = fitted(api, id)
+    assert now["fit"]["state"] == "failed" and len(now["parts"]) == 2 and now["lostChanges"]
+
+    # Cancelled when another request has already found the process dead.
+    running("fit-request-6", now["revision"])
+    session = api.http.app.state.sessions.open[id]
+    dead, session.worker = session.worker, None
+    assert api.ok(api.http.post(f"/api/v1/projects/{id}/fit/cancel"))["state"] == "stopping"
+    dead.kill()
+    now = fitted(api, id)
+    assert now["fit"]["state"] == "cancelled" and len(now["parts"]) == 2
+
+    # The server stops: the changes are copied as always, and it does not wait for the fit.
+    revision = api.ok(api.command(id, now["revision"], action="rename", part=large, name="Again"))["revision"]
+    running("fit-request-5", revision)
+    since = time.monotonic()
+    start.stop(api)
+    assert time.monotonic() - since < 10
+    reopened = start().get(id)
+    assert reopened["fit"] is None and reopened["recovery"]["revision"] == revision
+
+
+def test_a_fitted_surface_can_be_recovered_after_a_restart(start):
+    """The server adds the surface on its own, so no request tells the catalogue about it."""
+    api = start(autosave=0)
+    state = api.with_scan()
+    id, part = state["id"], state["parts"][0]["id"]
+    path = [[0.5, 0.5]]
+    api.ok(api.command(id, 1, action="select_brush", view=FROM_ABOVE, path=path, radius=15.0))
+    api.ok(api.save(id, 2))
+    api.ok(fit(api, id, 2, kind="smooth", part=part, tolerance=0.5))
+    now = fitted(api, id)
+    assert now["fit"]["state"] == "finished" and now["revision"] == 3
+    start.stop(api)
+
+    again = start()
+    after = again.get(id)
+    assert after["lostChanges"] and len(after["parts"]) == 1
+    # Another revision than the one with the surface, which a tab may still show.
+    assert after["recovery"]["revision"] == 3 and after["revision"] == 4
+    restored = again.ok(recover(again, id, "restore", 3))
+    assert [p["name"] for p in restored["parts"]] == [p["name"] for p in now["parts"]]
+
+
+@pytest.mark.parametrize("end", ["failed", "cancelled"])
+def test_a_fit_without_a_result_leaves_nothing_to_recover(start, end):
+    api = start(autosave=0)
+    id = api.create()["id"]
+    asset = api.ok(api.upload(id, "waves.stl", waves(150)))["id"]
+    part = api.ok(api.command(id, 0, action="import", asset=asset))["project"]["parts"][0]["id"]
+    api.ok(api.save(id, 1))
+    # Without a selection there is no smooth surface; patches take more than a minute.
+    api.ok(fit(api, id, 1, kind="smooth" if end == "failed" else "patches", part=part, tolerance=0.05))
+    if end == "cancelled":
+        api.ok(api.http.post(f"/api/v1/projects/{id}/fit/cancel"))
+    assert fitted(api, id)["fit"]["state"] == end
+    start.stop(api)
+    after = start().get(id)
+    assert not after["lostChanges"] and after["recovery"] is None and after["revision"] == 1
+
+
+def test_a_copy_newer_than_the_catalogue_is_offered(start, settings):
+    """The catalogue missed the last change: its write failed, or an older server did not make it."""
+    api = start(autosave=0)
+    state = api.with_scan()
+    id, part = state["id"], state["parts"][0]["id"]
+    api.ok(api.save(id, 1))
+    api.ok(api.command(id, 1, action="rename", part=part, name="Newer"))
+    start.stop(api)
+    with contextlib.closing(sqlite3.connect(settings.data / "catalogue.sqlite")) as db, db:
+        db.execute("UPDATE projects SET revision = clean")
+    again = start()
+    after = again.get(id)
+    assert after["lostChanges"] and after["recovery"]["revision"] == 2 and after["revision"] == 3
+    assert again.ok(recover(again, id, "restore", 2))["parts"][0]["name"] == "Newer"
