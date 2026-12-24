@@ -22,7 +22,7 @@ State: **done** (browser test in `web/tests`), **planned** (milestone of [PLAN.m
 | Align, calibrate, transform, scale | `part.align/calibrate/transform/scale` | gizmo, point picking (`TransformGizmo`, `ScanPanel`) | M3 | done for imported parts (moving a body of the timeline: M4) |
 | Region selection | `selection.*` | live brush preview, lasso capture (`AppController`, `SelectionToolbar`) | M3 | done; the preview is the stroke, not the triangles |
 | Surface fitting | `surface.fit_selection/fit_regions/offset/thicken` | background fit with staging, progress, cancel, stale results (`ScanController`) | M3 | done |
-| Measure and inspect | `inspect.*`, `geometry.measure` | measure panel, section display, heat maps (`InspectGeometry`) | M3 | started: measure, section (kept dimensions, heat maps planned) |
+| Measure and inspect | `inspect.*`, `geometry.measure` | measure panel, section display, heat maps (`InspectGeometry`) | M3 | done |
 | Sketch | `sketch.*`, `frame.*` | the whole overlay: drawing, snapping, inference, trim preview, constraint glyphs (`SketchOverlay`, `SketchConstraintLayer`) | M4 | planned |
 | Solids and timeline | `feature.*`, `timeline.*`, `parameter.*`, `body.*` | feature dialogs, live preview, face and edge picking (`FeatureDialog`, `TimelineBar`) | M4 | planned |
 | Parts on a scan, fins, aero shape | `surface.part_from_sketch/fin_from_sketch/trim_by_sketch` | guide steps, defaults, drawing on the scan (`ContextActions`, `GuidePanel`) | M5 | planned |

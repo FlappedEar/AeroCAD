@@ -16,7 +16,8 @@ namespace aerocad::worker {
 /// (3 per point, also relative to `origin`). Each of the three is compressed without loss with
 /// meshoptimizer's codecs; `positionBytes`, `indexBytes` and `segmentBytes` in the layout tell
 /// their sizes. Vertices and triangles come in an order that compresses and draws well, not in
-/// the order of the mesh, and a vertex without a triangle is left out.
+/// the order of the mesh, and a vertex without a triangle is left out. With `values`, a compressed
+/// float32 per vertex comes last (`valueBytes`).
 struct MeshBuffer {
     nlohmann::json layout;
     std::string bytes;
@@ -27,7 +28,7 @@ struct MeshBuffer {
 /// `groups` are numbers of triangles that follow each other in the mesh: each group stays together and
 /// in its place. Without them the whole mesh is one.
 [[nodiscard]] MeshBuffer packMesh(const core::TriangleMesh& mesh, const std::vector<core::Vec3>& segments,
-                                  std::vector<std::size_t> groups = {});
+                                  std::vector<std::size_t> groups = {}, const std::vector<float>* values = nullptr);
 
 /// Digest of the exact geometry (double precision vertices, triangles and lines). It is the
 /// same after a save and a reopen, so it validates browser caches across restarts.

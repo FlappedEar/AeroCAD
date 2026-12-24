@@ -22,6 +22,7 @@ explains the rules that a schema cannot express.
 | `GET /api/v1/projects/{id}/parts/{part}/selection?revision=` | The selected triangles of a part as a mesh, at most 400 000. |
 | `POST /api/v1/projects/{id}/measure` | Measures what one or two clicks hit, see [below](#measuring-and-sections). |
 | `POST /api/v1/projects/{id}/section` | The cut of a plane through the visible parts, see [below](#measuring-and-sections). |
+| `POST /api/v1/projects/{id}/parts/{part}/deviation`, `…/thickness` | A part with a value at every vertex, see [below](#dimensions-and-heat-maps). |
 | `GET`, `POST /api/v1/projects/{id}/simulations` | State of the solver and all runs; start one (`202`). |
 | `GET /api/v1/projects/{id}/simulations/{run}` | One run with its results. |
 | `POST /api/v1/projects/{id}/simulations/{run}/cancel` | End it. |
@@ -93,6 +94,21 @@ each part that is cut. With `section` in a measure request, rays pass through th
 filled cut is a point without a part.
 
 Both only read: they make no revision and other tabs do not notice.
+
+## Dimensions and heat maps
+
+The action `keep_dimension` keeps a measurement: `picks` and `section` as in a measure request, and `show`: `distance` or
+`angle` of two picks, `thickness`, `radius` or `length` of one. `remove_dimension` takes one away (`dimension`),
+`remove_dimensions` all. `dimensions` in the state of the project has `id`, `show`, `value`, `unit` (`mm`, `deg`), `pointA`
+and `pointB` of each, measured on the parts as they are now, or `error` when that is not possible any more. As in the
+desktop application they are saved with the project, but they are no steps of the undo history.
+
+`POST …/parts/{part}/deviation` with `{expectedRevision, reference, tolerance}` answers with the distance of a part to
+another one (positive outside), `POST …/parts/{part}/thickness` with `{expectedRevision}` with its wall thickness. The answer is a
+mesh with one more block, a float32 in mm for every vertex (`valueBytes`), which is NaN where there is no value. The
+layout also has `stats` (`min`, `max`, `mean`, `rms`, `minAt`, `maxAt`), `noValue` and, for a deviation,
+`withinTolerance` in percent. All of this is computed on the original geometry; only the drawn mesh is reduced. It changes
+nothing. For a scan of 3.6 million triangles it took 2.4 s the first time and 0.4 s after that on an Apple M-series Mac.
 
 ## Scan tools
 

@@ -21,6 +21,7 @@ The full plan with milestones M0 to M8 is [PLAN.md](https://github.com/FlappedEa
 | ViewCube, isolate, part actions | in review, see [Browser client](client.md) | CAD-319 |
 | Copies and recovery of unsaved changes | in review, see [Browser client](client.md) | CAD-320 |
 | Measure, section view | in review, see [Browser client](client.md) | CAD-321, CAD-322 |
+| Kept dimensions, heat maps | in review, see [Browser client](client.md) | CAD-339 |
 | Scan tools: check, repair, scale, orient | in review, see [Browser client](client.md) | CAD-323 |
 | Orthographic view, mouse schemes, touch | in review, see [Navigation](client.md#navigation) | CAD-324 |
 | Selecting an area of a scan | in review, see [Browser client](client.md) | CAD-325 |

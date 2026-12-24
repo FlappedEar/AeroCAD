@@ -21,7 +21,7 @@
 namespace aerocad::worker {
 
 /// Bumped when a request or response changes in a way an older gateway would misread.
-inline constexpr int kProtocolVersion = 8;
+inline constexpr int kProtocolVersion = 9;
 
 /// Answers the gateway's requests on one live Session, in order. Requests:
 ///
@@ -34,6 +34,8 @@ inline constexpr int kProtocolVersion = 8;
 ///   {id, op: "face", part, origin, direction, section?, mode, ...}   part.face_orientation for what a ray
 ///                                               hits on this part; the rest are the parameters of that command
 ///   {id, op: "section", origin, normal}         the cut through the visible parts as a MeshBuffer
+///   {id, op: "heat", name, params, maxTriangles}   inspect.deviation or inspect.thickness: the part as a
+///                                               MeshBuffer with a value per vertex (NaN = none), and statistics
 ///   {id, op: "selection", part, maxTriangles}   the selected triangles of a part as a MeshBuffer
 ///   {id, op: "begin", name, params}             starts document.import, surface.fit_selection or
 ///                                               surface.fit_regions on a thread
@@ -45,7 +47,8 @@ inline constexpr int kProtocolVersion = 8;
 ///
 /// `selection.pick_region` and `selection.brush` also take `view` (as selection.lasso), `path` (points
 /// in that view, from 0 to 1) and `section` in place of `id` and points: what lies under the path is
-/// looked up on the original geometry.
+/// looked up on the original geometry. `inspect.add_dimension` takes `picks` and `section`, as `measure`,
+/// in place of `a` and `b`.
 ///
 /// Responses repeat `id` and carry `ok` plus `data` or `error`. A failing request leaves the
 /// session usable. Commands that run programs, reach the network, delete files or install
@@ -84,7 +87,6 @@ private:
     };
     struct Reduced {
         std::weak_ptr<const core::TriangleMesh> source;
-        std::size_t budget = 0;
         std::shared_ptr<const core::TriangleMesh> mesh;
     };
 
@@ -130,10 +132,13 @@ private:
     [[nodiscard]] const Isolation* isolation() const;
     [[nodiscard]] const std::string& digestOf(const model::Part& part);
     [[nodiscard]] nlohmann::json state();
+    [[nodiscard]] const nlohmann::json& dimensions();
+    [[nodiscard]] std::shared_ptr<const core::TriangleMesh> shownMesh(const model::Part& part, std::size_t budget);
     [[nodiscard]] Frame mesh(const nlohmann::json& request);
     [[nodiscard]] const Cut& cutOf(const model::Part& part, const core::CutPlane& plane);
     [[nodiscard]] Frame section(const core::CutPlane& plane);
     [[nodiscard]] Frame selection(const nlohmann::json& request);
+    [[nodiscard]] Frame heat(const nlohmann::json& request);
     [[nodiscard]] const nlohmann::json& selectionOf(const model::Part& part);
     [[nodiscard]] nlohmann::json fitOf(const model::Part& part) const;
     [[nodiscard]] nlohmann::json onSurface(const std::string& name, nlohmann::json params);
@@ -145,8 +150,10 @@ private:
 
     commands::Session m_session;
     std::map<model::PartId, Geometry> m_geometry;
-    std::map<model::PartId, Reduced> m_reduced;
+    std::map<std::pair<model::PartId, std::size_t>, Reduced> m_reduced; ///< By part and most triangles.
     std::map<model::PartId, Selected> m_selected;
+    std::string m_measured; ///< What m_dimensions was measured on.
+    nlohmann::json m_dimensions = nlohmann::json::array();
     core::CutPlane m_cutPlane; ///< The plane of m_cuts.
     std::map<model::PartId, Cut> m_cuts;
     std::vector<Isolation> m_isolations; ///< Oldest first; which one counts depends on what was undone.

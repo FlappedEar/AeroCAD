@@ -30,13 +30,18 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
   the log. It goes on without the page. Charts and 3D fields are not there yet ([Solver](solver.md)).
 - Measure (I): one click gives position, length, area, radius and, on solids and closed meshes, the wall thickness; a
   second one gives the distance, ΔX, ΔY, ΔZ and the angle. *Whole part* picks parts and tells whether two solids
-  overlap. Points are measured on the original scan, also while a preview is shown. A measurement is not saved and
-  disappears with any change of the project. Kept dimensions are not there yet.
+  overlap. Points are measured on the original scan, also while a preview is shown. A measurement
+  disappears with any change of the project. *Keep in view* makes it a dimension: it is drawn in the view, follows its
+  parts and is saved with the project. It is no undo step; the panel lists the dimensions and removes them.
 - Section: a plane parallel to XZ, YZ or XY, moved with a slider or a number, hides one half. The curves of the cut, its
   length and its area come from the original geometry. It is filled where its curves are closed, also in a tube without
   ends; the cut of an open scan is only a curve.
   Clicks and measuring ignore what is cut away; the filled cut is in front of what lies behind it. The section stays
   while you measure and is not saved.
+- Heat map: colours a part by its distance to another one (red outside, blue inside) or by its wall thickness (red thin, grey
+  where there is no wall behind). The panel shows the extremes, the mean and the share within a tolerance; the scale is
+  automatic or typed. The values come from the original geometry, also while a preview is shown. The map stays while other tools are
+  used, is computed again when a part changes, and is not saved.
 - Scan tools for the selected part: *Mesh* lists open boundaries, flipped, non-manifold, duplicate and degenerate
   geometry. *Repair* fixes it and fills holes up to a number of edges. *Units and scale* converts a file that was read
   in the wrong unit, or scales the part so that two picked points have their true distance. *Orient* turns a picked

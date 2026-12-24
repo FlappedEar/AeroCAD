@@ -78,6 +78,8 @@ label { display: grid; gap: 4px; }
 .toolbar { border-bottom: 1px solid var(--border); }
 .toolbar h1 { margin: 0 12px 0 4px; overflow: hidden; text-overflow: ellipsis; }
 .toolbar .primary { margin-left: 12px; }
+/* Only icons where the names would push Save out of the window; they stay readable for a screen reader. */
+@media (max-width: 1240px) { .toolbar .named { font-size: 0; gap: 0; } }
 footer { gap: 16px; border-top: 1px solid var(--border); font-size: 11px; color: var(--muted); overflow: hidden; }
 footer button, footer select { height: 18px; padding: 0 6px; font-size: 11px; width: auto; }
 footer label { display: flex; align-items: center; gap: 4px; }
@@ -131,6 +133,15 @@ dd { text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-n
 .marks .handle.lit rect { fill: var(--accent); }
 .marks text.said { text-anchor: start; }
 .marks text { fill: var(--text); font-size: 13px; font-weight: 600; text-anchor: middle; paint-order: stroke; stroke: var(--raised); stroke-width: 4px; }
+.marks .kept { opacity: 0.85; }
+.marks line.kept { stroke-width: 1.5; }
+.legend {
+  position: absolute; left: 12px; top: 12px; margin: 0; padding: 8px; display: grid; grid-template-columns: 16px auto; gap: 4px 6px;
+  font-size: 11px; font-variant-numeric: tabular-nums; background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
+}
+.legend figcaption { grid-column: 1 / -1; font-weight: 600; }
+.legend div { height: 160px; border-radius: 2px; }
+.legend p { display: grid; align-content: space-between; }
 .hint { position: absolute; inset: 0; display: grid; place-content: center; color: var(--muted); font-size: 15px; pointer-events: none; }
 .overlay { position: absolute; left: 12px; bottom: 12px; display: grid; gap: 8px; justify-items: start; }
 .chip {

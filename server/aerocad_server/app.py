@@ -17,7 +17,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from .actions import Action, Name, Placement, Plane, Task, Vector, asset_name, check_upload
+from .actions import Action, Name, PartId, Pick, Placement, Plane, Task, Vector, asset_name, check_upload
 from .auth import COOKIE, LIFETIME, Auth
 from .config import Settings
 from .errors import ApiError
@@ -68,15 +68,6 @@ class Save(_Body):
     expectedRevision: Annotated[int, Field(ge=0)]
 
 
-class Pick(_Body):
-    """A click: the ray from the eye through the pixel. The engine finds what it hits."""
-
-    origin: Vector
-    direction: Vector
-    pick: Literal["auto", "point", "body"] = "auto"
-    tolerance: Annotated[float, Field(gt=0, le=1e6)]
-
-
 class Section(Plane):
     expectedRevision: Annotated[int, Field(ge=0)]
 
@@ -96,6 +87,17 @@ class TurnByFace(_Body):
     section: Plane | None = None
     mode: Literal["down", "front"]
     placement: Placement = Placement()
+
+
+class Thickness(_Body):
+    expectedRevision: Annotated[int, Field(ge=0)]
+
+
+class Deviation(Thickness):
+    """From another part. `tolerance` in mm: the share of points within it is reported."""
+
+    reference: PartId
+    tolerance: Annotated[float, Field(gt=0, le=1e6, allow_inf_nan=False)]
 
 
 class Recover(_Body):
@@ -152,11 +154,12 @@ class Guard:
         await self.app(scope, receive, with_headers)
 
 
-def mesh_answer(layout: dict, payload: bytes) -> bytes:
+def mesh_answer(layout: dict, payload: bytes, headers: dict | None = None) -> Response:
     """uint32 layout size, layout (JSON padded with spaces to 4 bytes), mesh buffer."""
     head = json.dumps(layout).encode()
     head += b" " * (-len(head) % 4)
-    return struct.pack("<I", len(head)) + head + payload
+    content = struct.pack("<I", len(head)) + head + payload
+    return Response(content, media_type="application/octet-stream", headers=headers)
 
 
 async def finish(operation):
@@ -339,7 +342,7 @@ def create_app(settings: Settings) -> FastAPI:
         headers = {"ETag": tag, "Cache-Control": "private, no-cache"}
         if layout is None:
             return Response(status_code=304, headers=headers)
-        return Response(mesh_answer(layout, payload), media_type="application/octet-stream", headers=headers)
+        return mesh_answer(layout, payload, headers)
 
     @app.get("/api/v1/projects/{project}/parts/{part}/check")
     async def check(project: str, part: int, revision: int):
@@ -348,13 +351,24 @@ def create_app(settings: Settings) -> FastAPI:
     @app.get("/api/v1/projects/{project}/parts/{part}/selection")
     async def selection(project: str, part: int, revision: int):
         layout, payload = await finish(sessions.selection(project, part, revision))
-        return Response(mesh_answer(layout, payload), media_type="application/octet-stream")
+        return mesh_answer(layout, payload)
 
     @app.post("/api/v1/projects/{project}/measure")
     async def measure(project: str, body: Measure):
         picks = [p.model_dump() for p in body.picks]
         section = body.section and body.section.model_dump()
         return await finish(sessions.measure(project, picks, section, body.expectedRevision))
+
+    @app.post("/api/v1/projects/{project}/parts/{part}/deviation")
+    async def deviation(project: str, part: int, body: Deviation):
+        params = {"measured": part, "reference": body.reference, "tolerance": body.tolerance}
+        heat = sessions.heat(project, "inspect.deviation", params, body.expectedRevision)
+        return mesh_answer(*await finish(heat))
+
+    @app.post("/api/v1/projects/{project}/parts/{part}/thickness")
+    async def thickness(project: str, part: int, body: Thickness):
+        heat = sessions.heat(project, "inspect.thickness", {"id": part}, body.expectedRevision)
+        return mesh_answer(*await finish(heat))
 
     @app.post("/api/v1/projects/{project}/parts/{part}/face")
     async def face(project: str, part: int, body: TurnByFace):
@@ -368,7 +382,7 @@ def create_app(settings: Settings) -> FastAPI:
         layout, payload = await finish(
             sessions.section(project, body.origin, body.normal, body.expectedRevision)
         )
-        return Response(mesh_answer(layout, payload), media_type="application/octet-stream")
+        return mesh_answer(layout, payload)
 
     # --- simulations -----------------------------------------------------------------------
 

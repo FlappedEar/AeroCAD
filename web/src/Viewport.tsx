@@ -3,6 +3,9 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { ApiError, fetchMesh, fetchSelection, type Part, type Project } from "./api";
 import { bytes, number } from "./App";
+import { HeatLegend, type HeatResult } from "./HeatMap";
+import type { HeatKind } from "./heat";
+import { dimensionLines } from "./Measure";
 import type { Navigation } from "./navigation";
 import { View } from "./view";
 import { turnCube, ViewCube } from "./ViewCube";
@@ -25,6 +28,7 @@ export function Viewport(props: {
   onError: (message: string) => void;
   view: RefObject<View | null>;
   navigation: Navigation;
+  heat: { kind: HeatKind; result: HeatResult | null } | null;
 }) {
   const { project, selected, view, navigation } = props;
   const host = useRef<HTMLDivElement>(null);
@@ -156,6 +160,7 @@ export function Viewport(props: {
   }, [project, view, overtaken]);
 
   useEffect(() => view.current?.select(selected), [selected, view]);
+  useEffect(() => view.current?.keep(dimensionLines(project.dimensions)), [project.dimensions, view]);
   useEffect(() => {
     if (!view.current) return;
     view.current.project(navigation.orthographic);
@@ -181,6 +186,7 @@ export function Viewport(props: {
           </span>
         )}
       </div>
+      {props.heat && <HeatLegend {...props.heat} />}
       <ViewCube view={view} cube={cube} />
     </div>
   );
