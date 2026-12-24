@@ -19,12 +19,12 @@ State: **done** (browser test in `web/tests`), **planned** (milestone of [PLAN.m
 | Isolate, colour, duplicate, remove, place | `part.*` | context menu, isolation state in the saved view | M2 | done |
 | Picking | `view.pick`, `selection.pick_region` | ray casts, pick filters, snap to mesh (`AppController`, `PickFilter`) | M2-M3 | done |
 | Mesh checks and repair | `mesh.*`, `part.check/convert_units/face_orientation` | cached checks in the background, size and open-mesh warnings (`AppController`) | M3 | done |
-| Align, calibrate, transform, scale | `part.align/calibrate/transform/scale` | gizmo, point picking (`TransformGizmo`, `ScanPanel`) | M3 | done for imported parts (moving a body of the timeline: M4) |
+| Align, calibrate, transform, scale | `part.align/calibrate/transform/scale` | gizmo, point picking (`TransformGizmo`, `ScanPanel`) | M3 | done for imported parts (moving a body of the timeline: M4, CAD-346) |
 | Region selection | `selection.*` | live brush preview, lasso capture (`AppController`, `SelectionToolbar`) | M3 | done; the preview is the stroke, not the triangles |
 | Surface fitting | `surface.fit_selection/fit_regions/offset/thicken` | background fit with staging, progress, cancel, stale results (`ScanController`) | M3 | done |
 | Measure and inspect | `inspect.*`, `geometry.measure` | measure panel, section display, heat maps (`InspectGeometry`) | M3 | done |
-| Sketch | `sketch.*`, `frame.*` | the whole overlay: drawing, snapping, inference, trim preview, constraint glyphs (`SketchOverlay`, `SketchConstraintLayer`) | M4 | planned |
-| Solids and timeline | `feature.*`, `timeline.*`, `parameter.*`, `body.*` | feature dialogs, live preview, face and edge picking (`FeatureDialog`, `TimelineBar`) | M4 | planned |
+| Sketch | `sketch.*`, `frame.*` | the whole overlay: drawing, snapping, inference, trim preview, constraint glyphs (`SketchOverlay`, `SketchConstraintLayer`) | M4 | planned (CAD-344, CAD-345, CAD-346) |
+| Solids and timeline | `feature.*`, `timeline.*`, `parameter.*`, `body.*` | feature dialogs, live preview, face and edge picking (`FeatureDialog`, `TimelineBar`) | M4 | started: the timeline, live preview, edge and face picking, box, cylinder, sphere, fillet, chamfer, shell, combine (extrude and revolve with the arrow to drag a size: CAD-344; parameters and the other features: CAD-346) |
 | Parts on a scan, fins, aero shape | `surface.part_from_sketch/fin_from_sketch/trim_by_sketch` | guide steps, defaults, drawing on the scan (`ContextActions`, `GuidePanel`) | M5 | planned |
 | Variants A/B | `variant.*` | closing editors on a switch, comparison view | M5 | planned |
 | Export check and export | `document.export*` | check dialog, approval state, per-solid files (`ExportCheckDialog`) | M5 | planned |

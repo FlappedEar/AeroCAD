@@ -5,7 +5,7 @@
 
 import * as THREE from "three";
 import { toCreasedNormals } from "three/addons/utils/BufferGeometryUtils.js";
-import type { Bounds, Cut, Heat, Look, Mesh, OnScreen, Plane, Ray, Vec3 } from "./api";
+import type { Bounds, Cut, Heat, Look, Mesh, OnScreen, Plane, Preview, Ray, Vec3 } from "./api";
 import { Gizmo } from "./gizmo";
 import { heatColors, type HeatKind, type Range } from "./heat";
 import { dragMove, type Move, type Navigation } from "./navigation";
@@ -32,6 +32,8 @@ type Shown = {
   exact: boolean;
   triangles: number;
   color: string;
+  /** Whether the project shows it; a preview can cover it. */
+  shown: boolean;
   /** How far the drawn surface can be from the original one: about an edge of a reduced mesh. */
   error: number;
   /** Where a move put it that the server has applied, until the moved mesh is there. */
@@ -88,6 +90,11 @@ export class View {
   private size = 300;
   private readonly parts = new Map<number, Shown>();
   private readonly selections = new Map<number, Selection>();
+  /** What a modelling tool would make, drawn in place of the parts that it changes or takes away. */
+  private readonly previews = new Map<number, Shown & { geometry: string }>();
+  private readonly covered = new Set<number>();
+  /** The command was sent: what is shown stays until the project has it. */
+  private accepted = false;
   /** Drawn in place of its part. */
   private heat: { part: number; mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>; values: Float32Array; error: number; settled: THREE.Matrix4 } | null = null;
   private grid: THREE.Group | null = null;
@@ -144,6 +151,7 @@ export class View {
     for (const id of [...this.selections.keys()]) this.setSelection(id, null);
     this.showCut(null);
     this.showHeat(null);
+    this.clearPreview();
     this.renderer.dispose();
     this.renderer.domElement.remove();
     this.marks.remove();
@@ -153,6 +161,19 @@ export class View {
 
   setPart(id: number, data: Mesh, color: string) {
     this.removePart(id);
+    this.parts.set(id, this.make(id, data, color));
+    this.arrange(id);
+  }
+
+  /** After a part has been added. */
+  private arrange(id: number) {
+    this.cover(id);
+    this.putAll();
+    this.clipParts();
+    this.paint();
+  }
+
+  private make(id: number, data: Mesh, color: string): Shown {
     const { layout } = data;
     const { geometry, material } = surface(data);
     // Moves the surface back a little, so edges on it are not half hidden.
@@ -173,17 +194,21 @@ export class View {
     pick.position.copy(mesh.position);
     this.scene.add(mesh);
     this.pickScene.add(pick);
-    this.parts.set(id, { mesh, edges, pick, exact: layout.exact, triangles: layout.triangleCount, color, error: layout.reduced ? edgeLength(data) : 0, settled: new THREE.Matrix4() });
-    this.placeSelection(id);
-    this.putAll();
-    this.clipParts();
-    this.paint();
+    return {
+      mesh, edges, pick, exact: layout.exact, triangles: layout.triangleCount, color, shown: true,
+      error: layout.reduced ? edgeLength(data) : 0, settled: new THREE.Matrix4(),
+    };
   }
 
   removePart(id: number) {
     const part = this.parts.get(id);
     if (!part) return;
     this.parts.delete(id);
+    this.discard(part);
+    this.requestFrame();
+  }
+
+  private discard(part: Shown) {
     this.scene.remove(part.mesh);
     this.pickScene.remove(part.pick);
     part.mesh.geometry.dispose();
@@ -194,7 +219,59 @@ export class View {
       part.edges.geometry.dispose();
       (part.edges.material as THREE.Material).dispose();
     }
-    this.requestFrame();
+  }
+
+  /** Shows what a feature would make, or the project again. */
+  showPreview(preview: Preview | null) {
+    if (!preview && this.accepted) return;
+    this.clearPreview();
+    if (preview) {
+      for (const data of preview.parts) {
+        const { part, geometry, color } = data.layout;
+        const shown = this.make(part, data, color);
+        shown.mesh.geometry.computeBoundingSphere();
+        this.previews.set(part, { ...shown, geometry });
+        this.covered.add(part);
+      }
+      for (const id of preview.gone) this.covered.add(id);
+      for (const id of this.covered) this.cover(id);
+      this.clipParts();
+    }
+    this.host.dataset.preview = [...this.previews.values()].map((p) => p.triangles).join(" "); // for browser tests
+    this.paint();
+  }
+
+  private clearPreview() {
+    this.accepted = false;
+    for (const part of this.previews.values()) this.discard(part);
+    this.previews.clear();
+    const covered = [...this.covered];
+    this.covered.clear();
+    for (const id of covered) this.cover(id);
+  }
+
+  /** The command behind the preview is on its way (or was refused): it stays until the project is there. */
+  acceptPreview(yes: boolean) {
+    this.accepted = yes;
+  }
+
+  /** The preview of a part becomes the part, when the project has got exactly that. */
+  adoptPreview(id: number, geometry: string): number | null {
+    const part = this.previews.get(id);
+    if (part?.geometry !== geometry) return null;
+    this.previews.delete(id);
+    this.covered.delete(id);
+    this.removePart(id);
+    this.parts.set(id, part);
+    this.arrange(id);
+    return part.triangles;
+  }
+
+  /** The project has arrived, so nothing else has to stand in for it. */
+  settlePreview() {
+    if (!this.accepted) return;
+    this.accepted = false;
+    this.showPreview(null);
   }
 
   /** The selected area, drawn over its part. It stays when the part gets another level of detail. */
@@ -366,7 +443,7 @@ export class View {
   }
 
   private clipParts() {
-    for (const { mesh, edges, pick } of this.parts.values())
+    for (const { mesh, edges, pick } of [...this.parts.values(), ...this.previews.values()])
       for (const o of [mesh, edges, pick]) if (o) (o.material as THREE.Material).clippingPlanes = this.clipping;
     for (const { mesh } of this.selections.values()) mesh.material.clippingPlanes = this.clipping;
     if (this.heat) this.heat.mesh.material.clippingPlanes = this.clipping;
@@ -411,7 +488,15 @@ export class View {
 
   setVisible(id: number, visible: boolean) {
     const part = this.parts.get(id);
-    if (!part || part.mesh.visible === visible) return;
+    if (!part || part.shown === visible) return;
+    part.shown = visible;
+    this.cover(id);
+  }
+
+  private cover(id: number) {
+    const part = this.parts.get(id);
+    if (!part) return;
+    const visible = part.shown && !this.covered.has(id);
     part.mesh.visible = part.pick.visible = visible;
     if (part.edges) part.edges.visible = visible;
     this.placeSelection(id);
@@ -480,7 +565,7 @@ export class View {
   }
 
   private paint() {
-    for (const [id, part] of this.parts) {
+    for (const [id, part] of [...this.parts, ...this.previews]) {
       const color = part.mesh.material.color;
       if (id === this.selected) color.copy(this.colors.selected);
       else if (part.color) color.set(part.color);
@@ -988,7 +1073,11 @@ export class View {
     const depth = this.toMiddle();
     const { at } = this.moving ?? {};
     const moved = at ? Math.hypot(...at.translate) + this.bounds.radius * at.scale : 0;
-    const reach = Math.max(this.bounds.radius * 4, moved * 1.5); // the grid, and a part that is being moved away
+    let reach = Math.max(this.bounds.radius * 4, moved * 1.5); // the grid, and a part that is being moved away
+    for (const { mesh } of this.previews.values()) {
+      const { center, radius } = mesh.geometry.boundingSphere!;
+      reach = Math.max(reach, center.clone().add(mesh.position).distanceTo(this.bounds.center) + radius);
+    }
     this.camera.far = Math.max(depth + reach, 1);
     this.camera.near = Math.max((depth - reach) * 0.98, this.camera.far * 1e-4);
     this.camera.updateProjectionMatrix();
@@ -1060,7 +1149,7 @@ export class View {
     this.drawMarks(camera);
     // For browser tests, which have no other way to see what the camera and the scene are.
     let triangles = 0;
-    for (const p of this.parts.values()) if (p.mesh.visible) triangles += p.triangles;
+    for (const p of [...this.parts.values(), ...this.previews.values()]) if (p.mesh.visible) triangles += p.triangles;
     this.host.dataset.triangles = String(triangles);
     let area = 0;
     for (const s of this.selections.values()) if (s.mesh.visible) area += s.triangles;

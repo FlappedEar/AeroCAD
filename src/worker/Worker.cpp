@@ -10,6 +10,7 @@
 #include "aerocad/core/MeshSimplify.hpp"
 #include "aerocad/core/Path.hpp"
 #include "aerocad/geometry/Inspect.hpp"
+#include "aerocad/geometry/Modeling.hpp"
 #include "aerocad/project/ProjectFile.hpp"
 
 #include <algorithm>
@@ -423,6 +424,28 @@ const Json& Worker::dimensions()
     return m_dimensions;
 }
 
+/// The features in order. The parameters are what a dialog needs to edit one; the curves of a sketch
+/// are asked for separately, because this comes after every command.
+Json Worker::timeline() const
+{
+    const cad::Design& design = m_session.design();
+    Json features = Json::array();
+    for (const cad::Feature& f : design.features()) {
+        const auto status = design.status(f.id);
+        const Json& report = status.report;
+        Json feature{{"id", f.id},
+                     {"type", f.type},
+                     {"name", f.name},
+                     {"suppressed", f.suppressed},
+                     {"status", std::string(cad::toString(status.state))},
+                     {"error", status.message},
+                     {"warnings", report.is_object() ? report.value("warnings", Json::array()) : Json::array()}};
+        feature["params"] = f.type == "sketch" ? Json::object() : f.params;
+        features.push_back(std::move(feature));
+    }
+    return {{"features", std::move(features)}, {"marker", design.marker()}};
+}
+
 Json Worker::state()
 {
     const Json info = execute(m_session, "project.info");
@@ -446,6 +469,7 @@ Json Worker::state()
             {"isolation", std::move(isolated)},
             {"parts", std::move(parts)},
             {"dimensions", dimensions()},
+            {"timeline", timeline()},
             {"bounds", execute(m_session, "document.bounds").at("bounds")},
             {"history", execute(m_session, "edit.history")}};
 }
@@ -570,6 +594,156 @@ Frame Worker::heat(const Json& request)
     frame.header["data"] = std::move(buffer.layout);
     frame.payload = std::move(buffer.bytes);
     return frame;
+}
+
+/// Runs a command, tells what the view would show, and takes it back, all in one request: other tabs,
+/// the history and the next command find the project as if nothing had been asked.
+Frame Worker::preview(const Json& request)
+{
+    const std::string name = request.at("name").get<std::string>();
+    const auto* info = m_session.registry().info(name);
+    if (info == nullptr || !info->modifiesDocument || !name.starts_with("feature."))
+        throw std::runtime_error("No preview of " + name);
+    struct Before {
+        std::string geometry;
+        bool visible = false;
+        std::shared_ptr<const core::TriangleSet> selection;
+    };
+    model::Document& document = m_session.document();
+    std::map<model::PartId, Before> before;
+    for (const model::Part& part : document.parts())
+        before[part.id] = {digestOf(part), part.visible, part.selection};
+    const auto failing = [this] {
+        std::map<cad::FeatureId, std::string> out;
+        const cad::Design& design = m_session.design();
+        for (const cad::Feature& f : design.features())
+            if (design.status(f.id).state == cad::FeatureStatus::State::Error)
+                out[f.id] = f.name;
+        return out;
+    };
+    const auto failed = failing();
+
+    Frame frame;
+    const auto takeBack = [&] {
+        m_session.cancelPreview();
+        // The timeline shows a sketch again that no feature uses any more, and drops the selection of a
+        // body that was another one meanwhile.
+        std::vector<model::PartId> touched;
+        for (const model::Part& part : document.parts())
+            if (const auto was = before.find(part.id);
+                was != before.end() && (part.visible != was->second.visible || part.selection != was->second.selection))
+                touched.push_back(part.id);
+        for (const auto id : touched)
+            document.modifyPart(id, [&](model::Part& part) {
+                part.visible = before.at(id).visible;
+                part.selection = before.at(id).selection;
+            });
+    };
+    try {
+        commands::CommandResult result = m_session.preview(name, request.value("params", Json::object()));
+        if (!result.ok)
+            throw std::runtime_error(result.error);
+        Json parts = Json::array();
+        static const core::TriangleMesh kEmpty;
+        for (const model::Part& part : document.parts()) {
+            const auto was = before.find(part.id);
+            const std::string digest = digestOf(part);
+            const bool same = was != before.end() && was->second.visible && was->second.geometry == digest;
+            if (was != before.end() && part.visible)
+                before.at(part.id).geometry.clear(); // still there
+            if (!part.visible || same)
+                continue;
+            MeshBuffer buffer = packMesh(part.mesh ? *part.mesh : kEmpty, part.edgeSegments);
+            const std::size_t triangles = part.mesh ? part.mesh->triangleCount() : 0;
+            buffer.layout.update({{"part", part.id},
+                                  {"geometry", digest},
+                                  {"sourceTriangles", triangles},
+                                  {"reduced", false},
+                                  {"exact", part.shape.has_value()},
+                                  {"color", part.color}});
+            parts.push_back(std::move(buffer.layout));
+            frame.payload += buffer.bytes;
+        }
+        Json gone = Json::array();
+        for (const auto& [id, was] : before)
+            if (was.visible && !was.geometry.empty())
+                gone.push_back(id);
+        Json broken = Json::array(); // later features that could not follow
+        for (const auto& [id, label] : failing())
+            if (!failed.contains(id))
+                broken.push_back(label);
+        const Json report = result.data.value("report", Json::object());
+        Json warnings = report.is_object() ? report.value("warnings", Json::array()) : Json::array();
+        frame.header["data"] = {{"parts", std::move(parts)},
+                                {"gone", std::move(gone)},
+                                {"broken", std::move(broken)},
+                                {"warnings", std::move(warnings)}};
+    } catch (...) {
+        takeBack();
+        throw;
+    }
+    takeBack();
+    return frame;
+}
+
+/// What a click means to a modelling tool. The view may show a preview, so the ray is followed on the
+/// real model, and the edge or face is looked up on the body that the feature works on.
+Json Worker::reference(const Json& request)
+{
+    const core::Vec3 direction = toVec(request.at("direction")).normalized();
+    if (direction.length() == 0.0)
+        throw std::runtime_error("The direction must not be zero");
+    const Json section = request.value("section", Json());
+    const auto cut = section.is_null() ? std::nullopt : std::optional(toPlane(section));
+    const auto hit = cast(toVec(request.at("origin")), direction, cut);
+    if (!hit)
+        throw std::runtime_error("There is no surface at this point");
+    const model::Part& part = *hit->part;
+    const std::string kind = request.at("kind").get<std::string>();
+    const bool body = part.kind == model::PartKind::Body;
+    Json out{{"part", part.id}, {"body", body ? Json(part.featureId) : Json(nullptr)}, {"point", vec(hit->point)}};
+    if (!body || kind == "body")
+        return out;
+    if (hit->onCut)
+        throw std::runtime_error("This is the inside of the body. Click on its surface");
+    // A feature is edited on the body as it was before it.
+    const cad::Design& now = m_session.design();
+    std::optional<cad::Design> earlier;
+    if (const Json before = request.value("before", Json()); !before.is_null()) {
+        const auto& features = now.features();
+        const auto at = std::ranges::find(features, before.get<cad::FeatureId>(), &cad::Feature::id);
+        const auto index = static_cast<std::size_t>(at - features.begin());
+        if (at != features.end() && index < now.marker()) {
+            earlier.emplace(now);
+            earlier->setMarker(index);
+        }
+    }
+    const auto& bodies = (earlier ? *earlier : now).bodies();
+    const auto found = bodies.find(part.featureId);
+    if (found == bodies.end())
+        throw std::runtime_error("This body is made later in the timeline");
+    const geometry::Shape& shape = found->second.shape;
+    const bool edge = kind == "edge";
+    const auto nearest = [&](const core::Vec3& at) {
+        return edge ? geometry::nearestEdge(shape, at) : geometry::nearestFace(shape, at);
+    };
+    const auto index = nearest(hit->point);
+    if (!index)
+        throw std::runtime_error(edge ? "The body has no edges" : "The body has no faces");
+    if (edge) // the middle finds the edge again, also after earlier dimensions have changed
+        for (const auto& e : geometry::edges(shape))
+            if (e.index == *index)
+                out["point"] = vec(e.middle);
+    Json same = Json::array();
+    std::size_t place = 0;
+    for (const Json& other : request.value("among", Json::array())) {
+        const auto of = other.is_object() ? nearest(toVec(other.at("point"))) : std::optional(other.get<std::size_t>());
+        if (of == index)
+            same.push_back(place);
+        ++place;
+    }
+    out["same"] = std::move(same);
+    return out;
 }
 
 /// Kept for the plane that was asked for last: a click on a section, or a stroke over it, needs the
@@ -825,6 +999,10 @@ Frame Worker::handle(const Frame& request)
             response = section(toPlane(r));
         } else if (op == "heat") {
             response = heat(r);
+        } else if (op == "preview") {
+            response = preview(r);
+        } else if (op == "pick") {
+            response.header["data"] = reference(r);
         } else if (op == "selection") {
             response = selection(r);
         } else if (op == "begin") {

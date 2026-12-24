@@ -33,6 +33,15 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
   overlap. Points are measured on the original scan, also while a preview is shown. A measurement
   disappears with any change of the project. *Keep in view* makes it a dimension: it is drawn in the view, follows its
   parts and is saved with the project. It is no undo step; the panel lists the dimensions and removes them.
+- *Create* makes a box, a cylinder or a sphere, *Modify* a fillet, chamfer or shell or combines bodies. The view shows the
+  result while numbers are typed, and a size that does not fit is said at once. *OK* (Enter) is one undo step; *Cancel*
+  (Esc) leaves the project as it was. Edges and faces are clicked in the view, and a second click leaves one out again. Fields take
+  expressions such as `2 * 3` or `1 in`.
+- An imported part becomes a body with *Convert to body* in its menu, or from the message when a tool needs one. This is a
+  step of its own; the desktop application does it silently while the dialog is open.
+- The timeline below the view: a double click or Enter edits a feature, F2 renames it, Del deletes it, dragging moves it, and the
+  marker rolls back what comes after it. A right click also suppresses. A feature that fails is red and says why.
+  Sketches and the other features are listed and can be edited in the desktop application for now.
 - Section: a plane parallel to XZ, YZ or XY, moved with a slider or a number, hides one half. The curves of the cut, its
   length and its area come from the original geometry. It is filled where its curves are closed, also in a tube without
   ends; the cut of an open scan is only a curve.

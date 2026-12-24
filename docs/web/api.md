@@ -12,9 +12,9 @@ explains the rules that a schema cannot express.
 | `GET /api/ready` | Data disk writable, catalogue readable, free space, a worker starts. Without login only `ready` or `unavailable` (503); with login also versions, commit, open and unsaved projects. |
 | `POST /api/v1/login`, `/logout` | Password to cookie and back. |
 | `GET`, `POST /api/v1/projects` | List, create. |
-| `GET /api/v1/projects/{id}` | Parts, bounds, units, history, revision, save state. |
+| `GET /api/v1/projects/{id}` | Parts, bounds, timeline, units, history, revision, save state. |
 | `POST /api/v1/projects/{id}/assets?name=` | Upload a file as the raw request body. |
-| `POST /api/v1/projects/{id}/commands` | One action: `import`, `rename`, `set_visible`, `set_color`, `isolate`, `unisolate`, `duplicate`, `remove`, `undo`, `redo`, the [scan tools](#scan-tools) and [selecting](#selecting-an-area). |
+| `POST /api/v1/projects/{id}/commands` | One action: `import`, `rename`, `set_visible`, `set_color`, `isolate`, `unisolate`, `duplicate`, `remove`, `undo`, `redo`, the [scan tools](#scan-tools), [selecting](#selecting-an-area) and [features](#features-and-the-timeline). |
 | `POST /api/v1/projects/{id}/save` | Durable save. |
 | `GET /api/v1/projects/{id}/parts/{part}/mesh?revision=&lod=` | Binary mesh. |
 | `GET /api/v1/projects/{id}/parts/{part}/check?revision=` | What is wrong with a mesh, see [below](#scan-tools). |
@@ -23,6 +23,8 @@ explains the rules that a schema cannot express.
 | `POST /api/v1/projects/{id}/measure` | Measures what one or two clicks hit, see [below](#measuring-and-sections). |
 | `POST /api/v1/projects/{id}/section` | The cut of a plane through the visible parts, see [below](#measuring-and-sections). |
 | `POST /api/v1/projects/{id}/parts/{part}/deviation`, `…/thickness` | A part with a value at every vertex, see [below](#dimensions-and-heat-maps). |
+| `POST /api/v1/projects/{id}/preview` | What a feature would show, see [below](#features-and-the-timeline). |
+| `POST /api/v1/projects/{id}/pick` | The body, edge or face that a click means, see [below](#features-and-the-timeline). |
 | `GET`, `POST /api/v1/projects/{id}/simulations` | State of the solver and all runs; start one (`202`). |
 | `GET /api/v1/projects/{id}/simulations/{run}` | One run with its results. |
 | `POST /api/v1/projects/{id}/simulations/{run}/cancel` | End it. |
@@ -109,6 +111,35 @@ mesh with one more block, a float32 in mm for every vertex (`valueBytes`), which
 layout also has `stats` (`min`, `max`, `mean`, `rms`, `minAt`, `maxAt`), `noValue` and, for a deviation,
 `withinTolerance` in percent. All of this is computed on the original geometry; only the drawn mesh is reduced. It changes
 nothing. For a scan of 3.6 million triangles it took 2.4 s the first time and 0.4 s after that on an Apple M-series Mac.
+
+## Features and the timeline
+
+`timeline` in the state of the project has the `features` in order (`id`, `type`, `name`, `suppressed`, `status`: `ok`,
+`error`, `suppressed` or `rolled_back`, `error`, `warnings`, `params`) and the `marker`, the number of features before it.
+`params` is null for types that cannot be edited here yet. A part that a feature has made has its number as `body`.
+
+| Action | Fields |
+|---|---|
+| `add_feature` | `feature`: `type` and `params`. It goes to the marker |
+| `edit_feature` | `id`, `feature` with all its parameters: what is left out is removed |
+| `rename_feature`, `suppress_feature`, `delete_feature` | `id`, and `name` or `suppressed` |
+| `move_feature` | `id`, `position` in the list without it. Refused when a feature would then fail |
+| `set_marker` | `position` |
+| `convert_to_body` | `part`: an imported part becomes a body and is hidden |
+
+Types: `box`, `cylinder`, `sphere`, `fillet`, `chamfer`, `shell`, `combine`, with the parameters of the engine's commands
+(`features.py` lists them; anything else is refused). A size is a number in mm or degrees, or an expression such as
+`"2 * 3 mm"` or `"width / 2"`. Edges and faces are `{point}`; the engine adds notes to them that help to find them again after
+a change of an earlier feature, and an edit sends these back.
+
+`preview` takes `{expectedRevision, command}` with an `add_feature` or `edit_feature` action. The answer is one layout with
+`parts`, each with the layout of a [mesh](#meshes) and its `part`, `geometry` and `color`; the buffers follow in that order.
+`gone` are the parts that disappear and `broken` the names of later features that could not follow. It makes no revision.
+When the same action is run afterwards, the part gets the same `geometry`, so the browser keeps what it has.
+
+`pick` takes a ray like a measure request, `kind` (`body`, `edge`, `face`), `before` (the feature that is being edited) and
+`among`, the references chosen so far. It answers `part`, `body` (null when the part is not of the timeline), `point` and `same`, the
+places in `among` that are the same edge or face.
 
 ## Scan tools
 
