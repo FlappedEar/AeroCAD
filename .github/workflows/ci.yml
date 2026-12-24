@@ -2,8 +2,8 @@
 #
 # Fast gate for every pull request and push to main: does it compile (warnings are
 # errors) and do the unit tests pass, on Linux (distribution packages) and macOS Apple
-# Silicon (Homebrew). No packaging and no GUI tests; the app smoke test
-# (ctest -L gui) and the OpenFOAM run (ctest -L openfoam) are for local runs.
+# Silicon (Homebrew). Desktop GUI runs use the separate manual dispatch. The GMK lab
+# runs the release, browser and OpenFOAM checks.
 name: CI
 
 on:
@@ -172,3 +172,4 @@ jobs:
             build/playwright/**/light.png
             build/playwright/**/dark.png
             build/playwright/**/surface-sketch.png
+            build/playwright/**/project-loading.png
