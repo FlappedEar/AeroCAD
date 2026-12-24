@@ -64,6 +64,14 @@ Keep the Linux and macOS desktop CI jobs. Interactive desktop checks, fine-mesh 
 studies and the Mac browser performance benchmark remain separate acceptance work.
 A software-rendered Chromium result on Linux cannot establish the Mac's frame rate.
 
+## Desktop regression on GitHub Actions
+
+Run `gh workflow run ci.yml --ref <pushed-branch> -f desktop_gui=true` to exercise all tests
+labelled `gui`, including the solver-backed reset, one at a time on Xvfb at 1600 × 1000 and
+96 DPI. Check the run SHA against the lab receipt and download the `desktop-gui` artifact for
+screenshots and the CTest log. The ordinary PR checks run separately and retain browser screenshots
+from public fixtures in `browser-evidence`. Neither workflow deploys a release.
+
 ## Release gate
 
 ```bash

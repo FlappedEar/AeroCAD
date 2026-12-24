@@ -16,7 +16,9 @@ The full plan with milestones M0 to M8 is [PLAN.md](https://github.com/FlappedEa
 | Project worker (`aerocad-worker`) | in review | CAD-308 |
 | Gateway: login, projects, uploads, revisions | in review, see [API](api.md) | CAD-309 |
 | Browser viewport, first working path | in review, see [Browser client](client.md) | CAD-310 |
-| Staging container and release tool | in review, staging runs on the server since 2026-12-24 with everything up to CAD-327, see [Staging deployment](deployment.md) | CAD-311 |
+| Staging container and release tool | in review, check the deployed revision independently using [Staging deployment](deployment.md) | CAD-311 |
+| Scheduled backup and restore checks | [Timer setup and recovery](automated-backup.md), installation requires a separate maintenance window | CAD-333 |
+| GMK lab and desktop verification | [Pinned builds and manual GUI run](remote.md), isolated from staging | CAD-341 |
 | Mesh compression | in review, see [Loading time](client.md#loading-time) | CAD-318 |
 | ViewCube, isolate, part actions | in review, see [Browser client](client.md) | CAD-319 |
 | Copies and recovery of unsaved changes | in review, see [Browser client](client.md) | CAD-320 |
