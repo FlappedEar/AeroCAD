@@ -444,10 +444,12 @@ class Sessions:
         async with self.locked(project) as s:
             if s.following and s.task["state"] == "running":
                 s.task = {**s.task, "state": "stopping"}
-                try:
-                    await s.worker.request("cancel")
-                except WorkerLost as e:
-                    raise self.lost(s, e) from e
+                # A process that has ended took the task with it, which _follow is about to notice.
+                if s.worker and s.worker.alive:
+                    try:
+                        await s.worker.request("cancel")
+                    except WorkerLost as e:
+                        raise self.lost(s, e) from e
                 s.notify()
             return s.task
 
