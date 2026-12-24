@@ -312,9 +312,9 @@ export function Editor({ id, leave, onLoggedOut }: {
 
       <aside className="tree" aria-label="Parts">
         <h2>Parts</h2>
-        {isolated && (
+        {project.isolated !== null && (
           <p className="isolated" role="status">
-            Isolated: {isolated.name} <button className="tool" onClick={() => run({ action: "unisolate" })}>Exit</button>
+            Isolated: {isolated?.name ?? "a deleted part"} <button className="tool" onClick={() => run({ action: "unisolate" })}>Exit</button>
           </p>
         )}
         <ul>
