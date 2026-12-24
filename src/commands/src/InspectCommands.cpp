@@ -322,8 +322,10 @@ Entity resolveEntity(CommandContext& ctx, const Json& j, const char* name)
         e.kind = key;
         e.sub = {kind, j[key].get<std::size_t>()};
         e.exact = true;
+        // An indexed face may carry the actual hit for a thickness measurement.
+        // Fall back to the representative point only for a selection without that hit.
         const auto props = geometry::subShapeProperties(*e.shape, e.sub);
-        e.point = props.point;
+        e.point = kind == geometry::SubShape::Kind::Face && j.contains("point") ? toVec(j.at("point")) : props.point;
     };
     for (const auto& [key, kind] : {std::pair{"face", geometry::SubShape::Kind::Face},
                                      std::pair{"edge", geometry::SubShape::Kind::Edge},
