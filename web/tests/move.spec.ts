@@ -162,3 +162,23 @@ test("a part changed in another window is not moved by mistake", async ({ app })
   await expect(field(app, "X (mm)")).toHaveValue("0");
   await expect(undo(app)).toHaveAttribute("title", /Undo Flip/);
 });
+
+test("a typed number counts at once", async ({ app }) => {
+  await start(app, "Typing");
+  const before = (await undo(app).getAttribute("title"))!;
+  await field(app, "Turn Y (°)").pressSequentially("5");
+  await expect(field(app, "Turn Y (°)")).toHaveValue(/5/);
+  await field(app, "Turn Y (°)").fill("");
+  // Past 90° the same turn has other angles; what is typed next must not build on those.
+  await field(app, "Turn Y (°)").pressSequentially("100");
+  await field(app, "Turn Y (°)").press("Backspace");
+  await field(app, "Turn Y (°)").press("Enter");
+  await expect(field(app, "Turn Y (°)")).toHaveValue("10");
+  await expect(field(app, "Turn X (°)")).toHaveValue("0");
+  await field(app, "Turn Y (°)").fill("0");
+  // Done without leaving the field first.
+  await field(app, "Z (mm)").fill("6");
+  await panel(app).getByRole("button", { name: "Done" }).click();
+  await expect(undo(app)).not.toHaveAttribute("title", before);
+  await expect(field(app, "Z (mm)")).toHaveValue("0");
+});

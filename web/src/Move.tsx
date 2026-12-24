@@ -186,7 +186,7 @@ export function Move({ project, part, section, view, unapplied, onRun, onClose }
   );
 }
 
-/** A number that counts when it is complete: on Enter, or when the field is left. */
+/** A number that counts while it is typed; one that makes no sense goes when the field is left. */
 function Value({ label, value, digits, valid = () => true, onChange }: {
   label: string;
   value: number;
@@ -194,18 +194,21 @@ function Value({ label, value, digits, valid = () => true, onChange }: {
   valid?: (value: number) => boolean;
   onChange: (value: number) => void;
 }) {
-  const text = String(Number(value.toFixed(digits)) || 0);
+  const [draft, setDraft] = useState<string | null>(null);
+  /** Every keystroke starts from what there was before the first one: "95" is not a change of "9". */
+  const first = useRef(onChange);
+  if (draft === null) first.current = onChange;
   return (
     <label>
       {label}
-      <input key={text} type="number" step="any" defaultValue={text}
-        onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-        onBlur={(e) => {
+      <input type="number" step="any" value={draft ?? String(Number(value.toFixed(digits)) || 0)}
+        onChange={(e) => {
           const typed = e.target.valueAsNumber;
-          if (e.target.value === text) return;
-          if (Math.abs(typed) <= 1e8 && valid(typed)) onChange(typed);
-          else e.target.value = text;
-        }} />
+          setDraft(e.target.value);
+          if (Math.abs(typed) <= 1e8 && valid(typed)) first.current(typed);
+        }}
+        onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+        onBlur={() => setDraft(null)} />
     </label>
   );
 }
