@@ -5,6 +5,7 @@
 
 #include "aerocad/BuildInfo.hpp"
 #include "aerocad/core/MeshSimplify.hpp"
+#include "aerocad/geometry/Inspect.hpp"
 #include "aerocad/project/ProjectFile.hpp"
 
 #include <algorithm>
@@ -37,6 +38,36 @@ core::Vec3 toVec(const Json& j)
 Json vec(const core::Vec3& v)
 {
     return Json::array({v.x, v.y, v.z});
+}
+
+core::CutPlane toPlane(const Json& j)
+{
+    const core::CutPlane plane{toVec(j.at("origin")), toVec(j.at("normal")).normalized()};
+    if (plane.normal.length() == 0.0)
+        throw std::runtime_error("The normal must not be zero");
+    return plane;
+}
+
+/// Whether a point of the plane is on the surface of a cut.
+bool covers(const core::TriangleMesh& surface, const core::CutPlane& plane, const core::Vec3& point)
+{
+    core::Vec3 u;
+    core::Vec3 v;
+    core::planeAxes(plane.normal, u, v);
+    const auto& vertices = surface.vertices();
+    return std::ranges::any_of(surface.triangles(), [&](const auto& triangle) {
+        // On the same side of all three edges.
+        bool left = false;
+        bool right = false;
+        for (std::size_t i = 0; i < 3; ++i) {
+            const core::Vec3 from = vertices[triangle[i]] - point;
+            const core::Vec3 to = vertices[triangle[(i + 1) % 3]] - point;
+            const double turn = from.dot(u) * to.dot(v) - to.dot(u) * from.dot(v);
+            left |= turn > 0.0;
+            right |= turn < 0.0;
+        }
+        return left != right;
+    });
 }
 
 /// Whether the ray origin + t * direction (t >= 0) meets the box.
@@ -109,8 +140,8 @@ Json Worker::run(const std::string& name, Json params)
         std::erase_if(m_isolations, [&](const Isolation& i) {
             return i.step != 0 && !history.isApplied(i.step) && !history.isExpired(i.step);
         });
-        m_isolations.push_back({data.at("id").get<model::PartId>(),
-                                data.at("hidden").get<std::vector<model::PartId>>(), history.topId(), 0});
+        m_isolations.push_back({data.at("id").get<model::PartId>(), data.at("hidden").get<std::vector<model::PartId>>(),
+                                history.topId(), 0});
     } else if (name == "part.unisolate" && before != nullptr && !data.at("shown").empty()) {
         const auto ended = std::find_if(m_isolations.rbegin(), m_isolations.rend(),
                                         [&](const Isolation& i) { return i.step == ending; });
@@ -215,45 +246,146 @@ Frame Worker::mesh(const Json& request)
     return frame;
 }
 
-/// What a click hits: the first visible surface along the ray, on the original geometry. The
-/// browser may draw a reduced mesh, so it cannot say this itself. As a selection of inspect.measure.
-Json Worker::pick(const Json& ray)
+/// Kept for the plane that was asked for last: a click on a section, or a stroke over it, needs the
+/// surface again that was drawn before.
+const Worker::Cut& Worker::cutOf(const model::Part& part, const core::CutPlane& plane)
 {
-    const core::Vec3 origin = toVec(ray.at("origin"));
+    if (m_cutPlane.origin != plane.origin || m_cutPlane.normal != plane.normal) {
+        m_cuts.clear();
+        m_cutPlane = plane;
+    }
+    Cut& cut = m_cuts[part.id];
+    if (cut.source.lock() == part.mesh)
+        return cut;
+    cut = {part.mesh, core::sectionCurves(*part.mesh, plane), {}};
+    try {
+        cut.surface = geometry::triangulateRegion(cut.curves, plane);
+    } catch (const std::bad_alloc&) {
+        m_cuts.erase(part.id);
+        throw;
+    } catch (const std::exception&) {
+        // The curves are right without the surface between them.
+    }
+    return cut;
+}
+
+/// The curves of the cut and, inside the closed ones, its surface. Made from the original meshes.
+Frame Worker::section(const core::CutPlane& plane)
+{
+    core::TriangleMesh cap;
+    std::vector<core::Vec3> segments;
+    std::vector<std::size_t> triangles; // of the surface, per part
+    Json parts = Json::array();
+    for (const model::Part& part : m_session.document().parts()) {
+        if (!part.visible || !part.mesh || part.mesh->isEmpty() || part.kind == model::PartKind::Sketch)
+            continue;
+        const auto& [source, curves, surface] = cutOf(part, plane);
+        if (curves.empty())
+            continue;
+        double length = 0.0;
+        std::size_t closed = 0;
+        for (const auto& curve : curves) {
+            const auto& points = curve.points;
+            for (std::size_t i = 0; i + (curve.closed ? 0 : 1) < points.size(); ++i) {
+                segments.push_back(points[i]);
+                segments.push_back(points[(i + 1) % points.size()]);
+            }
+            length += curve.length();
+            closed += curve.closed ? 1 : 0;
+        }
+        cap.append(surface);
+        triangles.push_back(surface.triangleCount());
+        parts.push_back({{"id", part.id},
+                         {"length", length},
+                         {"area", core::sectionArea(curves, plane)},
+                         {"curves", curves.size()},
+                         {"closed", closed},
+                         {"triangles", triangles.back()}});
+    }
+    MeshBuffer buffer = packMesh(cap, segments, triangles);
+    buffer.layout["parts"] = std::move(parts);
+    Frame frame;
+    frame.header["data"] = std::move(buffer.layout);
+    frame.payload = std::move(buffer.bytes);
+    return frame;
+}
+
+/// What a click hits: the first visible surface along the ray, on the original geometry. The
+/// browser may draw a reduced mesh, so it cannot say this itself. With a section, what is cut away
+/// does not count, and a click on its filled cut is a point on that. As a selection of inspect.measure.
+Json Worker::pick(const Json& ray, const std::optional<core::CutPlane>& cut)
+{
+    core::Vec3 origin = toVec(ray.at("origin"));
     const core::Vec3 direction = toVec(ray.at("direction")).normalized();
     if (direction.length() == 0.0)
         throw std::runtime_error("The direction must not be zero");
-    const model::Part* hitPart = nullptr;
-    std::optional<core::MeshRayHit> hit;
-    for (const model::Part& part : m_session.document().parts()) {
-        if (!part.visible || !part.mesh || part.mesh->isEmpty() || !meets(part.mesh->bounds(), origin, direction))
-            continue;
-        const auto found = m_session.inspect().bvh(part.mesh)->raycast(
-            origin, direction, hit ? hit->t : std::numeric_limits<double>::infinity());
-        if (found && (!hit || found->t < hit->t)) {
-            hit = found;
-            hitPart = &part;
+    double reach = std::numeric_limits<double>::infinity();
+    bool fromCut = false; // the ray enters the kept half through the plane
+    if (cut) {
+        const double depth = cut->distance(origin);
+        const double along = direction.dot(cut->normal);
+        if (along > 0.0) {
+            reach = -depth / along;
+        } else if (depth > 0.0) {
+            fromCut = along < 0.0;
+            reach = fromCut ? reach : -1.0;
+            origin = fromCut ? origin + direction * (depth / -along) : origin;
         }
     }
-    if (!hit)
+    const auto counts = [&](const model::Part& part) {
+        return reach >= 0.0 && part.visible && part.mesh && !part.mesh->isEmpty() &&
+               meets(part.mesh->bounds(), origin, direction);
+    };
+    const model::Part* hitPart = nullptr;
+    core::Vec3 point;
+    // The filled cut is what the browser draws, also in a mesh that is open somewhere else. The ray
+    // meets it where it enters the kept half, or where it leaves that.
+    const auto throughCut = [&](const core::Vec3& at) {
+        for (const model::Part& part : m_session.document().parts()) {
+            if (!counts(part) || part.kind == model::PartKind::Sketch || !covers(cutOf(part, *cut).surface, *cut, at))
+                continue;
+            hitPart = &part;
+            point = at;
+            return true;
+        }
+        return false;
+    };
+    bool onCut = fromCut && throughCut(origin);
+    double nearest = reach;
+    for (const model::Part& part : m_session.document().parts()) {
+        if (onCut || !counts(part))
+            continue;
+        const auto found = m_session.inspect().bvh(part.mesh)->raycast(origin, direction, nearest, fromCut);
+        if (found && (hitPart == nullptr || found->t < nearest)) {
+            nearest = found->t;
+            hitPart = &part;
+            point = found->point;
+        }
+    }
+    if (hitPart == nullptr && std::isfinite(reach))
+        onCut = throughCut(origin + direction * reach);
+    if (hitPart == nullptr)
         throw std::runtime_error("There is no surface at this point");
-    Json selection{{"part", hitPart->id}, {"point", vec(hit->point)}, {"pick", ray.value("pick", "auto")}};
+    const std::string pick = ray.value("pick", "auto");
+    if (onCut && pick != "body")
+        return {{"point", vec(point)}};
+    Json selection{{"part", hitPart->id}, {"point", vec(point)}, {"pick", pick}};
     if (ray.contains("tolerance"))
         selection["tolerance"] = ray.at("tolerance");
     return selection;
 }
 
-Json Worker::measure(const Json& picks)
+Json Worker::measure(const Json& picks, const std::optional<core::CutPlane>& cut)
 {
-    const Json a = pick(picks.at(0));
+    const Json a = pick(picks.at(0), cut);
     if (picks.size() == 1) {
         Json out = execute(m_session, "inspect.measure", {{"a", a}});
         out["a"]["point"] = a.at("point");
         return out;
     }
-    const Json b = pick(picks.at(1));
+    const Json b = pick(picks.at(1), cut);
     Json out;
-    if (a.at("pick") == "body" && b.at("pick") == "body" && a.at("part") != b.at("part")) {
+    if (a.value("pick", "") == "body" && b.value("pick", "") == "body" && a.at("part") != b.at("part")) {
         // As in the desktop application: two whole parts also tell whether they overlap.
         out = execute(m_session, "inspect.clearance", {{"a", a.at("part")}, {"b", b.at("part")}});
         out["a"] = execute(m_session, "inspect.measure", {{"a", a}}).at("a");
@@ -286,7 +418,11 @@ Frame Worker::handle(const Frame& request)
                 throw std::runtime_error("Command not available in the project worker: " + name);
             response.header["data"] = run(name, r.value("params", Json::object()));
         } else if (op == "measure") {
-            response.header["data"] = measure(r.at("picks"));
+            const Json cut = r.value("section", Json());
+            response.header["data"] =
+                measure(r.at("picks"), cut.is_null() ? std::nullopt : std::optional(toPlane(cut)));
+        } else if (op == "section") {
+            response = section(toPlane(r));
         } else if (op == "prepareRun") {
             // Only writes the OpenFOAM case. The solver service decides when it runs.
             Json params = r.value("params", Json::object());

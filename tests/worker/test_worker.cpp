@@ -48,7 +48,10 @@ Json execute(Worker& worker, const std::string& name, const Json& params = Json:
     return r.header.at("data");
 }
 
-Json state(Worker& worker) { return ask(worker, {{"id", 2}, {"op", "state"}}).header.at("data"); }
+Json state(Worker& worker)
+{
+    return ask(worker, {{"id", 2}, {"op", "state"}}).header.at("data");
+}
 
 /// The browser's side of a mesh buffer.
 struct Decoded {
@@ -89,9 +92,9 @@ std::vector<std::array<Corner, 3>> sorted(std::vector<std::array<Corner, 3>> tri
 }
 
 struct TempDir {
-    fs::path path = fs::temp_directory_path() /
-                    ("aerocad-worker-" + std::to_string(::getpid()) + "-" +
-                     std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::path path =
+        fs::temp_directory_path() / ("aerocad-worker-" + std::to_string(::getpid()) + "-" +
+                                     std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     TempDir() { fs::create_directories(path); }
     ~TempDir()
     {
@@ -128,7 +131,10 @@ std::string raw(std::uint32_t headerSize, std::uint64_t payloadSize, const std::
     return out + header;
 }
 
-std::string raw(const std::string& header) { return raw(static_cast<std::uint32_t>(header.size()), 0, header); }
+std::string raw(const std::string& header)
+{
+    return raw(static_cast<std::uint32_t>(header.size()), 0, header);
+}
 
 /// Reads a response frame from a pipe.
 Frame response(int fd)
@@ -188,9 +194,9 @@ TEST_CASE("Worker survives failing requests", "[worker]")
 TEST_CASE("Worker refuses commands that reach beyond the project", "[worker]")
 {
     Worker worker;
-    for (const char* name : {"simulation.run", "simulation.refine", "simulation.cancel", "simulation.environment",
-                             "simulation.propose_run", "simulation.set_engine", "simulation.install_engine",
-                             "simulation.delete"}) {
+    for (const char* name :
+         {"simulation.run", "simulation.refine", "simulation.cancel", "simulation.environment",
+          "simulation.propose_run", "simulation.set_engine", "simulation.install_engine", "simulation.delete"}) {
         INFO(name);
         REQUIRE(worker.session().registry().contains(name));
         const Frame r = ask(worker, {{"id", 1}, {"op", "execute"}, {"name", name}, {"params", Json::object()}});
@@ -420,7 +426,9 @@ TEST_CASE("An isolated part stays isolated until it is ended, undone or shown by
 TEST_CASE("A click is measured on the original geometry", "[worker]")
 {
     Worker worker;
-    const auto measure = [&](Json picks) { return ask(worker, {{"id", 3}, {"op", "measure"}, {"picks", picks}}).header; };
+    const auto measure = [&](Json picks) {
+        return ask(worker, {{"id", 3}, {"op", "measure"}, {"picks", picks}}).header;
+    };
     const auto down = [](double x, double y, const char* pick = "auto") {
         return Json{{"origin", {x, y, 500.0}}, {"direction", {0, 0, -3}}, {"pick", pick}, {"tolerance", 0.5}};
     };
@@ -473,6 +481,192 @@ TEST_CASE("A click is measured on the original geometry", "[worker]")
     CHECK(clearance.at("distance").get<double>() > 100);
     execute(worker, "part.set_visible", {{"id", dome}, {"visible", false}});
     CHECK(measure({down(1, 2)}).at("data").at("a").at("part") == scan);
+}
+
+TEST_CASE("A section is cut from the original geometry", "[worker]")
+{
+    Worker worker;
+    const auto cut = [&](Json origin, Json normal) {
+        return ask(worker, {{"id", 3}, {"op", "section"}, {"origin", origin}, {"normal", normal}});
+    };
+    const auto measure = [&](Json picks, Json section) {
+        return ask(worker, {{"id", 4}, {"op", "measure"}, {"picks", picks}, {"section", section}}).header;
+    };
+    const std::string models = std::string(AEROCAD_TEST_DATA_DIR) + "/models/";
+    const auto dome = execute(worker, "document.import", {{"path", models + "dome.step"}}).at("id");
+    const Json before = state(worker);
+    const Json bounds = before.at("parts").at(0).at("bounds");
+    const double x = bounds.at("max").at(0).get<double>();
+
+    // A closed part: the cut is filled, and its area is the engine's.
+    const Frame closed = cut({0, 0, 0}, {0, -2, 0});
+    REQUIRE(closed.header.at("ok") == true);
+    const Json& layout = closed.header.at("data");
+    REQUIRE(layout.at("parts").size() == 1);
+    CHECK(layout.at("parts").at(0).at("id") == dome);
+    CHECK(layout.at("parts").at(0).at("closed") == layout.at("parts").at(0).at("curves"));
+    const Decoded mesh = decode(layout, closed.payload);
+    double area = 0;
+    for (std::size_t i = 0; i < mesh.indices.size(); i += 3) {
+        const auto p = [&](std::size_t k, std::size_t axis) {
+            return static_cast<double>(mesh.positions[mesh.indices[i + k] * 3 + axis]);
+        };
+        area += std::abs((p(1, 0) - p(0, 0)) * (p(2, 2) - p(0, 2)) - (p(2, 0) - p(0, 0)) * (p(1, 2) - p(0, 2))) / 2;
+    }
+    CHECK(area > 100);
+    CHECK(area == Catch::Approx(layout.at("parts").at(0).at("area").get<double>()).epsilon(1e-3));
+    Json engine = execute(worker, "inspect.section", {{"plane", "xz"}, {"offset", 0}});
+    execute(worker, "inspect.section", {{"enabled", false}});
+    CHECK(engine.at("area").get<double>() == Catch::Approx(area).epsilon(1e-3));
+
+    // A click from the front goes through the half that is cut away, to a point on the cut.
+    const Json section{{"origin", {0, 0, 0}}, {"normal", {0, -1, 0}}};
+    const double z = [&] { // inside the wall of the dome, over its middle
+        const Json top = measure({Json{{"origin", {0, 0, 500}}, {"direction", {0, 0, -1}}}}, nullptr);
+        return top.at("data").at("a").at("point").at(2).get<double>() - 0.5;
+    }();
+    const Json front{{"origin", {0, -500, z}}, {"direction", {0, 1, 0}}, {"pick", "point"}, {"tolerance", 0.1}};
+    const Json whole = measure({front}, nullptr).at("data").at("a");
+    CHECK(whole.at("point").at(1).get<double>() < -1);
+    const Json onCut = measure({front}, section).at("data").at("a");
+    CHECK(onCut.at("point").at(1).get<double>() == Catch::Approx(0).margin(1e-9));
+    CHECK(onCut.at("point").at(2).get<double>() == Catch::Approx(z));
+    CHECK_FALSE(onCut.contains("part"));
+    Json body = front;
+    body["pick"] = "body";
+    CHECK(measure({body}, section).at("data").at("a").at("part") == dome);
+    // From behind, the surface before the plane is still there; beside it there is nothing.
+    Json back = front;
+    back["origin"] = {0, 500, z};
+    back["direction"] = {0, -1, 0};
+    CHECK(measure({back}, section).at("data").at("a").at("point").at(1).get<double>() > 1);
+    const Json down{{"origin", {x / 4, -x / 4, 500}}, {"direction", {0, 0, -1}}, {"tolerance", 0.1}};
+    CHECK(measure({down}, nullptr).at("ok") == true);
+    CHECK(measure({down}, section).at("error") == "There is no surface at this point");
+
+    // Another part inside the closed one, behind its filled cut: the cut is in front.
+    execute(worker, "part.set_visible", {{"id", dome}, {"visible", false}});
+    const std::string box = std::string(AEROCAD_TEST_DATA_DIR) + "/../../web/tests/box.brep"; // 10 x 4 x 2
+    const auto inner = execute(worker, "document.import", {{"path", box}, {"units", "cm"}}).at("id");
+    const auto outer = execute(worker, "document.import", {{"path", box}, {"units", "in"}}).at("id");
+    const Json between{{"origin", {0, 70, 0}}, {"normal", {0, 1, 0}}}; // the inner box ends at Y = 40
+    const Json fromBack{{"origin", {50, 500, 10}}, {"direction", {0, -1, 0}}, {"pick", "point"}, {"tolerance", 0.1}};
+    const Json cap = measure({fromBack}, between).at("data").at("a");
+    CHECK(cap.at("point").at(1).get<double>() == Catch::Approx(70));
+    CHECK_FALSE(cap.contains("part"));
+    Json wholePart = fromBack;
+    wholePart["pick"] = "body";
+    const Json owner = measure({wholePart}, between).at("data").at("a");
+    CHECK(owner.at("part") == outer);
+    CHECK(owner.at("point").at(1).get<double>() == Catch::Approx(70));
+    // Which triangles of the cut belong to which part.
+    const Json both = cut({0, 20, 0}, {0, 1, 0}).header.at("data");
+    REQUIRE(both.at("parts").size() == 2);
+    CHECK(both.at("parts").at(0).at("id") == inner);
+    const int ofInner = both.at("parts").at(0).at("triangles").get<int>();
+    CHECK(ofInner >= 2);
+    CHECK(both.at("parts").at(1).at("triangles").get<int>() == both.at("triangleCount").get<int>() - ofInner);
+    const Frame packed = cut({0, 20, 0}, {0, 1, 0});
+    const Decoded caps = decode(packed.header.at("data"), packed.payload);
+    const double middle = both.at("origin").at(0).get<double>();
+    double reachOfInner = 0;
+    double reachOfOuter = 0;
+    for (std::size_t i = 0; i < caps.indices.size(); ++i) {
+        double& reach = i < static_cast<std::size_t>(ofInner) * 3 ? reachOfInner : reachOfOuter;
+        reach = std::max(reach, middle + static_cast<double>(caps.positions[caps.indices[i] * 3]));
+    }
+    CHECK(reachOfInner == Catch::Approx(100));
+    CHECK(reachOfOuter == Catch::Approx(254));
+    execute(worker, "part.remove", {{"id", inner}});
+    execute(worker, "part.remove", {{"id", outer}});
+    execute(worker, "part.set_visible", {{"id", dome}, {"visible", true}});
+
+    // An open scan has curves and no surface between them; beside the model there is no cut.
+    execute(worker, "part.set_visible", {{"id", dome}, {"visible", false}});
+    execute(worker, "document.import", {{"path", kScan}});
+    const Json open = cut({0, 0, 0}, {0, 1, 0}).header.at("data");
+    CHECK(open.at("segmentCount").get<int>() > 50);
+    CHECK(open.at("triangleCount") == 0);
+    CHECK(open.at("parts").at(0).at("length").get<double>() > 200);
+    CHECK(cut({0, 5000, 0}, {0, 1, 0}).header.at("data").at("parts").empty());
+    CHECK(cut({0, 0, 0}, {0, 0, 0}).header.at("ok") == false);
+}
+
+TEST_CASE("The filled cut of an open mesh is measured where it is drawn", "[worker]")
+{
+    // Upright tubes without end faces, 32 quads each; `quads` leaves out the rest of the last one.
+    TempDir dir;
+    const auto tubes = [&](const std::string& name, const std::vector<double>& radii, double from, double to,
+                           int quads = 32) {
+        std::ofstream file(dir.path / (name + ".stl"));
+        const auto corner = [&](double radius, int i, double z) {
+            const double angle = 2.0 * 3.14159265358979 * (i % 32) / 32;
+            file << "vertex " << radius * std::cos(angle) << ' ' << radius * std::sin(angle) << ' ' << z << '\n';
+        };
+        file << "solid tube\n";
+        for (const double r : radii) {
+            for (int i = 0; i < quads; ++i) {
+                for (const bool upper : {false, true}) {
+                    file << "facet normal 0 0 0\nouter loop\n";
+                    corner(r, i, from);
+                    corner(r, i + 1, upper ? to : from);
+                    corner(r, upper ? i : i + 1, to);
+                    file << "endloop\nendfacet\n";
+                }
+            }
+        }
+        file << "endsolid tube\n";
+        file.close();
+        return (dir.path / (name + ".stl")).string();
+    };
+    Worker worker;
+    const auto load = [&](const std::string& path) {
+        return execute(worker, "document.import", {{"path", path}}).at("id").get<std::uint64_t>();
+    };
+    const Json half{{"origin", {0, 0, 0}}, {"normal", {0, 0, 1}}}; // what is above Z = 0 is cut away
+    const auto click = [&](double x, double z, const char* pick = "point") {
+        const Json ray{
+            {"origin", {x, 0, z}}, {"direction", {0, 0, z > 0 ? -1 : 1}}, {"pick", pick}, {"tolerance", 0.5}};
+        return ask(worker, {{"id", 4}, {"op", "measure"}, {"picks", {ray}}, {"section", half}}).header;
+    };
+    const auto height = [&](const Json& answer) {
+        INFO(answer.dump());
+        REQUIRE(answer.at("ok") == true);
+        return answer.at("data").at("a").at("point").at(2).get<double>();
+    };
+    const auto nothing = [](const Json& answer) {
+        return answer.value("error", "") == "There is no surface at this point";
+    };
+
+    const auto tube = load(tubes("tube", {10}, -20, 20));
+    const Json drawn = ask(worker, {{"id", 3}, {"op", "section"}, {"origin", {0, 0, 0}}, {"normal", {0, 0, 1}}}).header;
+    REQUIRE(drawn.at("data").at("parts").at(0).at("triangles").get<int>() == 30);
+    CHECK(height(click(0, 100)) == Catch::Approx(0).margin(1e-9));
+    CHECK(height(click(9, 100)) == Catch::Approx(0).margin(1e-9));
+    CHECK(click(0, 100, "body").at("data").at("a").at("part") == tube);
+    CHECK(height(click(0, -100)) == Catch::Approx(0).margin(1e-9)); // through the open end below
+    CHECK(nothing(click(11, 100)));
+
+    // Another part behind the cut does not count, one in front of it does.
+    const auto inner = load(tubes("inner", {2}, -15, -5));
+    const std::string box = std::string(AEROCAD_TEST_DATA_DIR) + "/../../web/tests/box.brep"; // from 0 to 10 x 4 x 2
+    const auto brick = load(box);
+    execute(worker, "part.transform", {{"id", brick}, {"translate", {-1, -1, -10}}});
+    CHECK(click(0, 100, "body").at("data").at("a").at("part") == tube);
+    CHECK(height(click(0, -100)) == Catch::Approx(-10));
+    execute(worker, "part.set_visible", {{"id", tube}, {"visible", false}});
+    CHECK(height(click(0, 100)) == Catch::Approx(-8));
+    execute(worker, "part.remove", {{"id", inner}});
+    execute(worker, "part.remove", {{"id", brick}});
+
+    // A hole in the cut stays a hole, and a contour that is not closed has no surface.
+    const auto ring = load(tubes("ring", {10, 4}, -20, 20));
+    CHECK(height(click(7, 100)) == Catch::Approx(0).margin(1e-9));
+    CHECK(nothing(click(0, 100)));
+    CHECK(nothing(click(0, -100)));
+    execute(worker, "part.remove", {{"id", ring}});
+    load(tubes("open", {10}, -20, 20, 24));
+    CHECK(nothing(click(0, 100)));
 }
 
 TEST_CASE("The geometry digest follows the geometry, not the name", "[worker]")

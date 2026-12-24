@@ -17,7 +17,8 @@ explains the rules that a schema cannot express.
 | `POST /api/v1/projects/{id}/commands` | One action: `import`, `rename`, `set_visible`, `set_color`, `isolate`, `unisolate`, `duplicate`, `remove`, `undo`, `redo`. |
 | `POST /api/v1/projects/{id}/save` | Durable save. |
 | `GET /api/v1/projects/{id}/parts/{part}/mesh?revision=&lod=` | Binary mesh. |
-| `POST /api/v1/projects/{id}/measure` | Measures what one or two clicks hit, see [below](#measuring). |
+| `POST /api/v1/projects/{id}/measure` | Measures what one or two clicks hit, see [below](#measuring-and-sections). |
+| `POST /api/v1/projects/{id}/section` | The cut of a plane through the visible parts, see [below](#measuring-and-sections). |
 | `GET`, `POST /api/v1/projects/{id}/simulations` | State of the solver and all runs; start one (`202`). |
 | `GET /api/v1/projects/{id}/simulations/{run}` | One run with its results. |
 | `POST /api/v1/projects/{id}/simulations/{run}/cancel` | End it. |
@@ -72,13 +73,20 @@ triangles; `reduced` in the layout says whether detail is missing. The ETag is t
 and the version of the format, so a rename or an undo to the same shape costs no transfer. A request for a revision in which the part had
 another shape gets `409`.
 
-## Measuring
+## Measuring and sections
 
 `{expectedRevision, picks: [pick, pick?]}`. A pick is a ray from the eye: `origin`, `direction`, `tolerance` (mm, how
 near to an edge or corner counts as on it) and `pick` (`auto`, `point` or `body`). The engine takes the first visible
 surface along the ray on the original geometry and answers like `inspect.measure` ([Inspect](../inspect.md)); `a.point`
-and `b.point` are the points that were hit. For two whole parts the answer also has `interference`. Measuring makes
-no revision.
+and `b.point` are the points that were hit. For two whole parts the answer also has `interference`.
+
+A section is a plane: `origin` and `normal`, which points to the half that is cut away. `POST …/section` with
+`{expectedRevision, origin, normal}` answers in the format of a mesh: the lines are the curves of the cut, the
+triangles the surface inside the closed ones, and `parts` in the layout has `length`, `area`, `curves` and `closed` of
+each part that is cut. With `section` in a measure request, rays pass through the half that is cut away; a click on the
+filled cut is a point without a part.
+
+Both only read: they make no revision and other tabs do not notice.
 
 ## Simulations
 

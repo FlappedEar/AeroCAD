@@ -473,13 +473,19 @@ class Sessions:
             layout["level"] = level
             return tag, layout, payload
 
-    async def measure(self, project: str, picks: list[dict], expected: int) -> dict:
+    async def measure(self, project: str, picks: list[dict], section: dict | None, expected: int) -> dict:
+        return (await self._look(project, expected, "measure", picks=picks, section=section))[0]
+
+    async def section(self, project: str, origin: list, normal: list, expected: int) -> tuple[dict, bytes]:
+        return await self._look(project, expected, "section", origin=origin, normal=normal)
+
+    async def _look(self, project: str, expected: int, op: str, **fields) -> tuple[dict, bytes]:
         """Reads only: no new revision and nothing for other tabs."""
         async with self.locked(project) as s:
             worker = await self.ready(s)
             self.require_current(s, expected)
             try:
-                return await worker.request("measure", picks=picks)
+                return await worker.request_with_payload(op, **fields)
             except WorkerFailed as e:
                 raise ApiError(422, "command_failed", self.public(str(e))) from e
             except WorkerLost as e:

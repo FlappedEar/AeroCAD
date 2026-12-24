@@ -30,6 +30,11 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
   second one gives the distance, ΔX, ΔY, ΔZ and the angle. *Whole part* picks parts and tells whether two solids
   overlap. Points are measured on the original scan, also while a preview is shown. A measurement is not saved and
   disappears with any change of the project. Kept dimensions are not there yet.
+- Section: a plane parallel to XZ, YZ or XY, moved with a slider or a number, hides one half. The curves of the cut, its
+  length and its area come from the original geometry. It is filled where its curves are closed, also in a tube without
+  ends; the cut of an open scan is only a curve.
+  Clicks and measuring ignore what is cut away; the filled cut is in front of what lies behind it. The section stays
+  while you measure and is not saved.
 - Unsaved changes are copied within a minute and when the server stops or is updated. After a crash or a restart the
   last save opens and a message offers the copy: *Restore* continues with it as an unsaved change, *Discard* deletes
   it. Until then it is kept, also when the work goes on or is saved.
@@ -63,7 +68,8 @@ Parts up to 400 000 triangles arrive complete. A bigger scan appears first with 
 and then with 1.5 million; *Show full detail* loads all of them. A reduced picture always says so.
 The reduction affects only the picture. A click for a tool is sent as a ray and the engine finds what it hits on the
 original geometry, so the same click gives the same point at every level of detail. On 3.2 million triangles the first
-click takes 2.1 s, because the engine builds a search index, and the next ones about 20 ms (one Mac, local server).
+click takes 2.1 s, because the engine builds a search index, and the next ones about 20 ms. The section moves with 60
+frames per second, and its curves follow 0.1 s after the plane rests (one Mac, local server).
 
 Small meshes are flat shaded so that facets stay visible; big scans and exact bodies are smooth. What lies
 under the pointer is found by drawing a single pixel that holds the part and its distance, so the cost does not

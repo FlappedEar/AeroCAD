@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Inspect > Measure, as in the desktop application: click one or two things in the view.
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { measure, type Measured, type Measurement, type Pick, type Project, type Vec3 } from "./api";
+import { measure, type Measured, type Measurement, type Pick, type Plane, type Project, type Vec3 } from "./api";
 import { Icon } from "./icons";
 import type { Marks, View } from "./view";
 
@@ -19,8 +19,9 @@ function marks({ a, b, pointA, pointB, distance, thickness }: Measurement): Mark
   return { points: [a.point, ...(b ? [b.point] : [])] };
 }
 
-export function Measure({ project, view, onClose }: {
+export function Measure({ project, section, view, onClose }: {
   project: Project;
+  section: Plane | null;
   view: RefObject<View | null>;
   onClose: () => void;
 }) {
@@ -46,8 +47,8 @@ export function Measure({ project, view, onClose }: {
     setBusy(false);
   }, []);
 
-  // Never an old value next to new geometry.
-  useEffect(clear, [project.revision, clear]);
+  // Never an old value next to new geometry, and a moved section gives a click another meaning.
+  useEffect(clear, [project.revision, section, clear]);
 
   useEffect(() => {
     const scene = view.current;
@@ -61,7 +62,7 @@ export function Measure({ project, view, onClose }: {
         const next = [...(held.current.length === 1 ? held.current : []), { ...ray, pick: filter }];
         setMessage("");
         try {
-          const answer = await measure(project.id, project.revision, next);
+          const answer = await measure(project.id, project.revision, next, section);
           if (mine !== round.current) return;
           held.current = next;
           setPicks(next);
@@ -74,7 +75,7 @@ export function Measure({ project, view, onClose }: {
       });
     };
     return () => void (scene.onPoint = null);
-  }, [view, filter, project.id, project.revision]);
+  }, [view, filter, section, project.id, project.revision]);
 
   useEffect(() => {
     const scene = view.current;
@@ -150,7 +151,7 @@ function Selection({ name, item }: { name: string; item: Measured }) {
     <section aria-label={name}>
       <h2>{name}: {type && type !== kind ? `${kind} (${type})` : kind}</h2>
       <dl>
-        <Row name="Part" value={partName} />
+        <Row name="Part" value={partName ?? "On the section"} />
         {kind === "point" && <Row name="X, Y, Z" value={place(point)} />}
         {radius !== undefined && <Row name="Radius" value={mm(radius)} />}
         {length !== undefined && <Row name="Length" value={mm(length)} />}

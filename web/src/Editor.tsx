@@ -16,6 +16,7 @@ import {
 import { bytes, number } from "./App";
 import { Icon } from "./icons";
 import { Measure } from "./Measure";
+import { newSection, Section, useSection, type SectionAt } from "./Section";
 import { Simulations } from "./Simulations";
 import { PartMenu, type MenuAt } from "./PartMenu";
 import type { View } from "./view";
@@ -48,7 +49,8 @@ export function Editor({ id, leave, onLoggedOut }: {
   const [connected, setConnected] = useState(true);
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState("");
-  const [panel, setPanel] = useState<"tunnel" | "measure" | null>(null);
+  const [panel, setPanel] = useState<"tunnel" | "measure" | "section" | null>(null);
+  const [cut, setCut] = useState<SectionAt | null>(null);
   const [menu, setMenu] = useState<MenuAt | null>(null);
   const latest = useRef<Project | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
@@ -57,6 +59,8 @@ export function Editor({ id, leave, onLoggedOut }: {
   const undecided = useRef<Notice | null>(null);
   const naming = useRef<Promise<unknown> | null>(null);
   const view = useRef<View | null>(null);
+
+  const section = useSection(project, cut, view);
 
   const show = useCallback((next: Project) => {
     // Answers can overtake each other; an older state never replaces a newer one.
@@ -264,6 +268,10 @@ export function Editor({ id, leave, onLoggedOut }: {
     );
 
   const toggle = (name: typeof panel) => setPanel(panel === name ? null : name);
+  const endSection = () => {
+    setCut(null);
+    if (panel === "section") setPanel(null);
+  };
   const drop = (e: DragEvent) => {
     e.preventDefault();
     const dropped = e.dataTransfer.files[0];
@@ -308,6 +316,14 @@ export function Editor({ id, leave, onLoggedOut }: {
         </button>
         <button className="tool" aria-pressed={panel === "measure"} title="Measure (I)" onClick={() => toggle("measure")}>
           <Icon name="measure" /> Measure
+        </button>
+        <button className="tool" aria-pressed={!!cut} title="Section view" disabled={!project.bounds && !cut}
+          onClick={() => {
+            if (panel === "section") return endSection();
+            if (!cut) setCut(newSection(project));
+            setPanel("section");
+          }}>
+          <Icon name="section" /> Section
         </button>
         <button className="tool" aria-pressed={panel === "tunnel"} onClick={() => toggle("tunnel")}>
           <Icon name="wind-tunnel" /> Wind tunnel
@@ -377,7 +393,10 @@ export function Editor({ id, leave, onLoggedOut }: {
         }}
         onError={(text) => setNotice({ text, kind: "error" })} />
       {panel === "tunnel" && <Simulations project={project} part={part} onClose={close} onError={fail} />}
-      {panel === "measure" && <Measure project={project} view={view} onClose={close} />}
+      {panel === "measure" && <Measure project={project} section={section.plane} view={view} onClose={close} />}
+      {panel === "section" && cut && (
+        <Section project={project} at={cut} result={section.result} onChange={setCut} onClose={endSection} />
+      )}
 
       <div className="notices">
         {!connected && <p className="notice warning" role="status">Connection lost. Reconnecting…</p>}
