@@ -760,3 +760,57 @@ test("Escape discards a late surface pick without adding a sketch", async ({ app
   await expect(chip(app, "Sketch1")).toHaveCount(0);
   expect(created).toBe(0);
 });
+
+for (const fin of [false, true]) {
+  const title = fin ? "Fin on surface" : "Part on surface";
+  test(`${title} follows a scan sketch through preview, edit and reopen`, async ({ app }) => {
+    await createWithScan(app, title);
+    await open(app, "Create", "Sketch");
+    if (fin) await panel(app, "Sketch").getByLabel("Across the surface, for a fin").check();
+    const box = (await view(app).boundingBox())!;
+    await app.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(curves(app)).toHaveText("0");
+    await still(app);
+    await tool(app, "Rectangle").click();
+    await click(app, fin ? [-3, -10] : [-15, -10], fin ? [20, 10] : [15, 10]);
+    await expect(profiles(app)).toHaveText("1");
+    await panel(app, "Sketch").getByRole("button", { name: "Finish sketch" }).click();
+
+    const dialog = panel(app, title);
+    const step = chip(app, fin ? "Fin1" : "PartOnSurface1");
+    const thickness = dialog.getByLabel("Thickness", { exact: true });
+    await open(app, "Create", title);
+    await expect(view(app)).toHaveAttribute("data-preview", /.+/);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(step).toHaveCount(0);
+    await expect(part(app)).toHaveCount(2);
+    await open(app, "Create", title);
+    if (fin) {
+      await dialog.getByLabel("Root fillet").fill("1");
+      await dialog.getByLabel("Count").fill("2");
+      await dialog.getByLabel("Spacing").fill("8");
+    } else {
+      await dialog.getByLabel("Side", { exact: true }).selectOption("Outside");
+      await dialog.getByLabel("Ridge height").fill("1");
+      await dialog.getByLabel("Fade out").fill("5");
+      await dialog.getByLabel("End thickness").fill("1.5");
+    }
+    await dialog.getByRole("button", { name: "OK" }).click();
+    await expect(step).toBeVisible();
+    await expect(part(app)).toHaveCount(fin ? 4 : 3);
+    await app.getByRole("button", { name: "Undo" }).click();
+    await expect(step).toHaveCount(0);
+    await app.getByRole("button", { name: "Redo" }).click();
+    await step.dblclick();
+    await thickness.fill("3");
+    await dialog.getByRole("button", { name: "OK" }).click();
+    await expect(dialog).toBeHidden();
+    await save(app);
+    await app.reload();
+    await step.dblclick();
+    await expect(thickness).toHaveValue("3");
+    await expect(dialog.getByLabel(fin ? "Spacing" : "Fade out")).toHaveValue(fin ? "8" : "5");
+    await expect(view(app)).toHaveAttribute("data-loading", "0");
+    await app.screenshot({ path: test.info().outputPath(fin ? "fin.png" : "lip.png") });
+  });
+}

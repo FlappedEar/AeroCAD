@@ -14,8 +14,8 @@ single pushed revision. See CAD-307 for job IDs, review findings and remaining a
 Integration does not change staging or activate backup timers. Keep independent review and both CI
 platforms as merge conditions. Do not merge the earlier QA snapshots.
 
-Next, start M5 from a surface sketch on the dome fixture. Carry the sketch and scan references through
-regeneration, make a lip and a fin, compare variants, then validate exports and reimport STL and STEP.
+M5 starts separately in CAD-366 with a lip and a fin on the dome scan. Verify preview cancellation,
+regeneration and reopened timeline references. Next compare variants, then validate exports and reimport STL and STEP.
 Keep the solver restart experiment in every full lab build. The complete wind tunnel UI remains M6.
 
 ## 1. What the user must be able to do

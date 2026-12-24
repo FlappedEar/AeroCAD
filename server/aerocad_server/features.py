@@ -439,6 +439,32 @@ class ConstructAxis(_Feature):
     point: Place | None = None
 
 
+class _OnSurface(_Feature):
+    """Reuse the scan or face recorded by the sketch. No separate part override."""
+
+    sketch: FeatureId
+    thickness: Number
+
+
+class PartOnSurface(_OnSurface):
+    side: Literal["inside", "outside", "both"] | None = None
+    ridge_height: Number | None = None
+    ridge_position: Number | None = None
+    ridge_width: Number | None = None
+    fade_in: Number | None = None
+    fade_out: Number | None = None
+    thickness_end: Number | None = None
+    along: Literal["auto", "x", "y"] | None = None
+
+
+class FinOnSurface(_OnSurface):
+    rootFillet: Number | None = None
+    count: Annotated[int, Field(ge=1, le=20)] | Expression | None = None
+    spacing: Number | None = None
+    mirror: bool | None = None
+    mirrorPlane: Literal["auto", "yz", "xz", "xy"] | None = None
+
+
 #: By the engine's type. Only of these does a browser get the parameters: others may hold paths of the server.
 FEATURES: dict[str, type[_Feature]] = {
     "box": Box,
@@ -474,6 +500,8 @@ FEATURES: dict[str, type[_Feature]] = {
     "boundary_fill": BoundaryFill,
     "plane": ConstructPlane,
     "axis": ConstructAxis,
+    "part_on_surface": PartOnSurface,
+    "fin_on_surface": FinOnSurface,
 }
 #: {type, params}
 Feature = Annotated[

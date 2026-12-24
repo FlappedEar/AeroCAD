@@ -172,3 +172,5 @@ jobs:
             build/playwright/**/light.png
             build/playwright/**/dark.png
             build/playwright/**/surface-sketch.png
+            build/playwright/**/lip.png
+            build/playwright/**/fin.png

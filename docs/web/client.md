@@ -87,7 +87,7 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
 
 | Menu | Features |
 |---|---|
-| *Create* | Extrude, Revolve, Sweep, Loft, Rib, Web, Box, Cylinder, Sphere, Torus, Coil, Pipe, Hole, Thread, Mirror, Rectangular pattern, Circular pattern, Pattern on path, Boundary fill |
+| *Create* | Extrude, Revolve, Sweep, Loft, Part on surface, Fin on surface, Rib, Web, Box, Cylinder, Sphere, Torus, Coil, Pipe, Hole, Thread, Mirror, Rectangular pattern, Circular pattern, Pattern on path, Boundary fill |
 | *Modify* | Press pull, Fillet, Chamfer, Shell, Draft, Scale, Combine, Split body, Split face, Replace face, Delete face, Move body, Align, Parameters |
 | *Construct* | Plane, Midplane, Tangent plane, Plane along path, Axis |
 
@@ -147,6 +147,24 @@ opens it again: what was made from it is rolled back until you finish, and comes
 | Delete | Removes the chosen curves or the chosen constraint |
 
 Like the desktop application, the client snaps to points and to the grid and adds no constraints by itself while you draw.
+
+### Make a lip or a fin on a scan
+
+Select *Create* → *Sketch* and click the scan where the part should sit. For a lip, draw a closed
+outline over the scan. Finish the sketch, then select *Create* → *Part on surface*. Set the thickness
+and the side that receives it. An end thickness above zero tapers the part. Set a ridge height to
+reveal the crest position, width and fade distances. Use the longer side or choose a sketch axis.
+Ridges and tapers require scan data.
+
+For a fin, select *Across the surface, for a fin* before clicking the scan. Draw a closed outline
+whose root crosses the surface line. Finish and select *Create* → *Fin on surface*. Set thickness
+and root fillet. Increase the count to set the spacing, or mirror across a symmetry plane.
+Check the preview and warnings, especially where a fillet has to shrink.
+
+Both tools start from the last sketch. Choose a different one if needed. A new part uses every closed
+profile and follows the surface recorded by that sketch. *Cancel* discards the preview. *OK* adds one
+timeline step, including any repeated fins. Double-click the step to change its dimensions.
+
 
 ## Navigation
 
