@@ -831,6 +831,7 @@ def test_every_kind_of_feature_is_made_and_edited(api):
     assert plane["params"]["offset"] == 20
 
     kinds = [
+        ("plane", {"base": plane["name"], "offset": 3}),
         ("plane", {"base": {"body": box, **side}, "base2": "YZ"}),
         ("plane", {"base": "XZ", "angle": 30, "about": {"feature": axis["id"]}}),
         ("plane", {"tangent": {"body": rod, **round_face}, "offset": 1}),
