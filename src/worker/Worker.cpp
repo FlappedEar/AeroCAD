@@ -118,8 +118,8 @@ Json Worker::run(const std::string& name, Json params)
         std::erase_if(m_isolations, [&](const Isolation& i) {
             return i.step != 0 && !history.isApplied(i.step) && !history.isExpired(i.step);
         });
-        m_isolations.push_back({data.at("id").get<model::PartId>(),
-                                data.at("hidden").get<std::vector<model::PartId>>(), history.topId(), 0});
+        m_isolations.push_back({data.at("id").get<model::PartId>(), data.at("hidden").get<std::vector<model::PartId>>(),
+                                history.topId(), 0});
     } else if (name == "part.unisolate" && before != nullptr && !data.at("shown").empty()) {
         const auto ended = std::find_if(m_isolations.rbegin(), m_isolations.rend(),
                                         [&](const Isolation& i) { return i.step == ending; });
@@ -229,6 +229,7 @@ Frame Worker::section(const core::CutPlane& plane)
 {
     core::TriangleMesh cap;
     std::vector<core::Vec3> segments;
+    std::vector<std::size_t> triangles; // of the surface, per part
     Json parts = Json::array();
     for (const model::Part& part : m_session.document().parts()) {
         if (!part.visible || !part.mesh || part.mesh->isEmpty() || part.kind == model::PartKind::Sketch)
@@ -247,11 +248,7 @@ Frame Worker::section(const core::CutPlane& plane)
             length += curve.length();
             closed += curve.closed ? 1 : 0;
         }
-        parts.push_back({{"id", part.id},
-                         {"length", length},
-                         {"area", core::sectionArea(curves, plane)},
-                         {"curves", curves.size()},
-                         {"closed", closed}});
+        const std::size_t before = cap.triangleCount();
         try {
             cap.append(geometry::triangulateRegion(curves, plane));
         } catch (const std::bad_alloc&) {
@@ -259,8 +256,15 @@ Frame Worker::section(const core::CutPlane& plane)
         } catch (const std::exception&) {
             // The curves are right without the surface between them.
         }
+        triangles.push_back(cap.triangleCount() - before);
+        parts.push_back({{"id", part.id},
+                         {"length", length},
+                         {"area", core::sectionArea(curves, plane)},
+                         {"curves", curves.size()},
+                         {"closed", closed},
+                         {"triangles", triangles.back()}});
     }
-    MeshBuffer buffer = packMesh(cap, segments);
+    MeshBuffer buffer = packMesh(cap, segments, triangles);
     buffer.layout["parts"] = std::move(parts);
     Frame frame;
     frame.header["data"] = std::move(buffer.layout);
@@ -293,24 +297,31 @@ Json Worker::pick(const Json& ray, const std::optional<core::CutPlane>& cut)
     }
     const model::Part* hitPart = nullptr;
     std::optional<core::MeshRayHit> hit;
+    bool onCut = false;
     for (const model::Part& part : m_session.document().parts()) {
-        if (reach < 0.0 || !part.visible || !part.mesh || part.mesh->isEmpty() || !meets(part.mesh->bounds(), origin, direction))
+        if (reach < 0.0 || !part.visible || !part.mesh || part.mesh->isEmpty() ||
+            !meets(part.mesh->bounds(), origin, direction))
             continue;
         const auto found =
-            m_session.inspect().bvh(part.mesh)->raycast(origin, direction, hit ? hit->t : reach, fromCut);
-        if (found && (!hit || found->t < hit->t)) {
+            m_session.inspect().bvh(part.mesh)->raycast(origin, direction, hit && !fromCut ? hit->t : reach, fromCut);
+        // Seen from inside a closed part: the ray came through its filled cut, which is in front of
+        // everything else.
+        onCut = found && fromCut && part.mesh->faceNormal(found->triangle).dot(direction) > 0.0 &&
+                m_session.inspect().closedMesh(part.mesh);
+        if (onCut || (found && (!hit || found->t < hit->t))) {
             hit = found;
             hitPart = &part;
         }
+        if (onCut)
+            break;
     }
     if (!hit)
         throw std::runtime_error("There is no surface at this point");
     const std::string pick = ray.value("pick", "auto");
-    // Seen from inside a closed part: the ray came through its filled cut.
-    if (fromCut && pick != "body" && hitPart->mesh->faceNormal(hit->triangle).dot(direction) > 0.0 &&
-        m_session.inspect().closedMesh(hitPart->mesh))
-        return {{"point", vec(origin)}};
-    Json selection{{"part", hitPart->id}, {"point", vec(hit->point)}, {"pick", pick}};
+    const core::Vec3 point = onCut ? origin : hit->point;
+    if (onCut && pick != "body")
+        return {{"point", vec(point)}};
+    Json selection{{"part", hitPart->id}, {"point", vec(point)}, {"pick", pick}};
     if (ray.contains("tolerance"))
         selection["tolerance"] = ray.at("tolerance");
     return selection;
