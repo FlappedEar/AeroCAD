@@ -2015,7 +2015,8 @@ def test_a_surface_feature_previews_without_hiding_its_source_and_regenerates(st
     )
     params = {"sketch": sketch, "thickness": "2 mm", **shaping}
     for invalid in ({"id": 99}, {"count": 21} if fin else {"side": "below"}):
-        assert error(add(api, id, revision, kind, **(params | invalid))) == (422, "invalid_request")
+        bad = {"type": kind, "params": params | invalid}
+        assert error(api.command(id, revision, action="add_feature", feature=bad)) == (422, "invalid_request")
     command = {"action": "add_feature", "feature": {"type": kind, "params": params}}
     body = {"expectedRevision": revision, "command": command}
     layout, mesh = read_mesh(api.http.post(f"/api/v1/projects/{id}/preview", json=body))

@@ -137,6 +137,9 @@ nothing. For a scan of 3.6 million triangles it took 2.4 s the first time and 0.
 Types, with the parameters of the engine's commands (`features.py` lists them; anything else is refused):
 
 - From sketches: `extrude`, `revolve`, `sweep`, `loft`, `rib`, `pipe`.
+- `part_on_surface` and `fin_on_surface` use the surface referenced by `sketch` and a positive `thickness`.
+  The former takes `side`, `thickness_end`, `ridge_height`, `ridge_position`, `ridge_width`, `fade_in`, `fade_out` and `along`.
+  The latter takes `rootFillet`, `count` (1–20), `spacing`, `mirror` and `mirrorPlane`. The client cannot override the source part.
 - Solids: `box`, `cylinder`, `sphere`, `torus`, `coil`, `boundary_fill`.
 - Changes of a body: `hole`, `thread`, `fillet`, `chamfer`, `shell`, `press_pull`, `draft`, `split`, `split_face`, `replace_face`,
   `delete_faces`, `combine`, `move`, `align`, `scale`.
