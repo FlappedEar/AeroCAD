@@ -696,8 +696,8 @@ def test_verify_accepts_a_fitted_surface_whose_triangles_were_made_anew(start, s
     state = api.with_scan()
     id, part = state["id"], state["parts"][0]["id"]
     api.ok(api.command(id, 1, action="select_brush", view=FROM_ABOVE, path=[[0.5, 0.5]], radius=15.0))
-    api.ok(fit(api, id, 2, kind="smooth", part=part, tolerance=0.5))
-    assert fitted(api, id)["fit"]["state"] == "finished"
+    api.ok(begin(api, id, 2, kind="smooth", part=part, tolerance=0.5))
+    assert ended(api, id)["task"]["state"] == "finished"
     api.ok(api.save(id, 3))
     only_scan = api.with_scan()["id"]
     api.ok(api.save(only_scan, 1))
