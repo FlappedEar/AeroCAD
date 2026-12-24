@@ -1977,3 +1977,77 @@ def test_a_copy_newer_than_the_catalogue_is_offered(start, settings):
     after = again.get(id)
     assert after["lostChanges"] and after["recovery"]["revision"] == 2 and after["revision"] == 3
     assert again.ok(recover(again, id, "restore", 2))["parts"][0]["name"] == "Newer"
+
+
+@pytest.mark.parametrize("fin", [False, True])
+def test_a_surface_feature_previews_without_hiding_its_source_and_regenerates(start, fin):
+    api = start()
+    state = api.with_scan()
+    id, revision = state["id"], state["revision"]
+    (scan,) = state["parts"]
+    x, y, _ = [(a + b) / 2 for a, b in zip(scan["bounds"]["min"], scan["bounds"]["max"], strict=True)]
+    ray = {"origin": [x, y, 1000.0], "direction": [0.0, 0.0, -1.0], "tolerance": 0.5}
+    body = {"expectedRevision": revision, "kind": "sketch", **ray}
+    hit = api.ok(api.http.post(f"/api/v1/projects/{id}/pick", json=body))
+
+    def run(**command):
+        nonlocal revision
+        result = api.ok(api.command(id, revision, **command))["project"]
+        revision = result["revision"]
+        return result
+
+    on = {"part": scan["id"], "point": hit["point"], "across": fin}
+    made = run(action="create_sketch", on=on)
+    sketch = made["timeline"]["features"][-1]["id"]
+    rectangle = {
+        "type": "rectangle",
+        "corner": [-3 if fin else -15, -10],
+        "width": 23 if fin else 30,
+        "height": 20,
+    }
+    run(action="add_curves", sketch=sketch, curves=[rectangle])
+    before = api.get(id)
+    kind = "fin_on_surface" if fin else "part_on_surface"
+    shaping = (
+        {"count": 2, "spacing": 8, "rootFillet": 1}
+        if fin
+        else {"side": "outside", "ridge_height": 1, "thickness_end": 1.5, "fade_out": 5}
+    )
+    params = {"sketch": sketch, "thickness": "2 mm", **shaping}
+    for invalid in ({"id": 99}, {"count": 21} if fin else {"side": "below"}):
+        bad = {"type": kind, "params": params | invalid}
+        assert error(api.command(id, revision, action="add_feature", feature=bad)) == (422, "invalid_request")
+    command = {"action": "add_feature", "feature": {"type": kind, "params": params}}
+    body = {"expectedRevision": revision, "command": command}
+    preview = api.http.post(f"/api/v1/projects/{id}/preview", json=body)
+    assert preview.is_success, preview.text
+    layout, mesh = read_mesh(preview)
+    assert mesh and len(layout["parts"]) == (2 if fin else 1)
+    assert api.get(id) == before
+    made = run(**command)
+    feature = made["timeline"]["features"][-1]
+    assert feature["status"] == "ok" and feature["params"]["sketch"] == sketch
+    solids = [p for p in made["parts"] if p["body"] is not None]
+    assert [p["geometry"] for p in solids] == [p["geometry"] for p in layout["parts"]]
+    assert run(action="undo")["parts"] == before["parts"]
+    assert run(action="redo")["parts"] == made["parts"]
+    change = {"type": kind, "params": params | {"thickness": 3}}
+    edited = run(action="edit_feature", id=feature["id"], feature=change)
+    assert edited["timeline"]["features"][-1]["status"] == "ok"
+    assert [p["geometry"] for p in edited["parts"] if p["body"] is not None] != [
+        p["geometry"] for p in solids
+    ]
+    api.ok(api.save(id, revision))
+    start.stop(api)
+    reopened = start().get(id)
+    assert reopened["timeline"] == edited["timeline"]
+    for old, new in zip(edited["parts"], reopened["parts"], strict=True):
+        if old["body"] is None:
+            assert new == old
+            continue
+        # The kernel tessellates timeline solids again after a restart. Last-bit coordinate
+        # changes invalidate the display digest. Keep identity, visibility and topology exact.
+        stable = old.keys() - {"geometry", "bounds"}
+        assert {k: new[k] for k in stable} == {k: old[k] for k in stable}
+        for key in ("min", "max", "size"):
+            assert new["bounds"][key] == pytest.approx(old["bounds"][key], rel=0, abs=1e-8)

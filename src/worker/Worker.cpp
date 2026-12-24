@@ -769,7 +769,8 @@ Frame Worker::preview(const Json& request)
 {
     const std::string name = request.at("name").get<std::string>();
     const auto* info = m_session.registry().info(name);
-    if (info == nullptr || !info->modifiesDocument || !name.starts_with("feature."))
+    const bool surface = name == "surface.part_from_sketch" || name == "surface.fin_from_sketch";
+    if (info == nullptr || !info->modifiesDocument || !(name.starts_with("feature.") || surface))
         throw std::runtime_error("No preview of " + name);
     struct Before {
         std::string geometry;
@@ -822,7 +823,8 @@ Frame Worker::preview(const Json& request)
         for (const auto& [id, label] : failing())
             if (!failed.contains(id))
                 broken.push_back(label);
-        const Json report = result.value("report", Json::object());
+        // Surface creation returns the report fields directly. Edits use feature.edit.
+        const Json report = surface ? result : result.value("report", Json::object());
         Json warnings = report.is_object() ? report.value("warnings", Json::array()) : Json::array();
         frame.header["data"] = {{"parts", std::move(parts)},
                                 {"gone", std::move(gone)},

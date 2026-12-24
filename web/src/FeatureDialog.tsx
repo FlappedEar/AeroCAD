@@ -355,6 +355,12 @@ export function FeatureDialog({ project, tool, chosen, section, view, onRun, onD
         <h2>{edited ? `Edit ${edited.name}` : kind.title}</h2>
         <button className="tool" aria-label="Close" title="Close without a change (Esc)" onClick={onClose}><Icon name="close" /></button>
       </header>
+      {tool.type === "part_on_surface" && (
+        <p className="muted">Use a sketch over the surface. All closed profiles form the part. Ridge and taper need a scan.</p>
+      )}
+      {tool.type === "fin_on_surface" && (
+        <p className="muted">Sketch across the surface. Draw a closed profile with its root crossing the surface line.</p>
+      )}
       <form onSubmit={(e) => (e.preventDefault(), void apply())}>
         {fields.map((f) => (
           <Input key={f.key} field={f} value={values[f.key]} bodies={bodies.map((p) => [p.body!, p.name])} known={known}

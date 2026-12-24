@@ -26,7 +26,7 @@ The implementation column tracks browser coverage. Independent review, merge and
 | Measure and inspect | `inspect.*`, `geometry.measure` | measure panel, section display, heat maps (`InspectGeometry`) | M3 | done |
 | Sketch | `sketch.*`, `frame.*` | the whole overlay: drawing, snapping, trim preview, constraint glyphs (`SketchOverlay`, `SketchConstraintLayer`). The desktop has no inference while drawing and no dialog for `frame.*`, only the commands | M4 | done: sketches on world and construction planes, flat faces, scans and curved faces, and across a surface; every curve of the engine with snapping, typed sizes and expressions; choosing and deleting curves; editing with the timeline rolled back; all constraints and dimensions with their labels and values, dragging points, trim, extend, break, fillet, chamfer, offset, mirror, move, copy, scale, stretch, patterns, construction, project and intersect, each shown before it is made |
 | Solids and timeline | `feature.*`, `timeline.*`, `parameter.*`, `body.*` | feature dialogs, live preview, face and edge picking (`FeatureDialog`, `TimelineBar`) | M4 | done: the timeline, live preview, all feature types of the timeline with picking of edges, faces, planes, axes and profiles, construction planes and axes, user parameters, arrows for the size of extrude, fillet, chamfer, shell and press pull, handles for *Move body* |
-| Parts on a scan, fins, aero shape | `surface.part_from_sketch/fin_from_sketch/trim_by_sketch` | guide steps, defaults, drawing on the scan (`ContextActions`, `GuidePanel`) | M5 | planned |
+| Parts on a scan, fins, aero shape | `surface.part_from_sketch/fin_from_sketch/trim_by_sketch` | guide steps, defaults, drawing on the scan (`ContextActions`, `GuidePanel`) | M5 | started in CAD-366. Create, preview and edit a lip or fins from all closed outlines. Profile subsets, standalone surface trim and guides remain. |
 | Variants A/B | `variant.*` | closing editors on a switch, comparison view | M5 | planned |
 | Export check and export | `document.export*` | check dialog, approval state, per-solid files (`ExportCheckDialog`) | M5 | planned |
 | Wind tunnel | `simulation.run/refine/cancel/status/list/results/field/compare/rename/export_*` | set-up form, charts, 3D field, streamlines (`SimulationPanel`, `FieldGeometry`) | M6 | started: run, follow, cancel, final forces, log (set-up form, charts, fields, compare planned) |
@@ -39,7 +39,7 @@ The implementation column tracks browser coverage. Independent review, merge and
 
 - `features.spec.ts` covers cancelled previews, historical face picks, rollback and timeline edits.
 - `sketch.spec.ts` covers navigation without drawing, planar and surface sketches, delayed picks, dimensions,
-  constraints, dragging and curve tools. The scan intersection guides a fin sketch. Generating the fin is M5.
+  constraints, dragging and curve tools. The scan intersection guides a fin sketch. CAD-366 adds separate lip and fin workflows on the dome scan, with preview cancellation and edits after creation.
 - `kinds.spec.ts` and `server/tests/test_projects.py` exercise feature regeneration, planes, axes and parameters.
   Some features use API setup before the browser edit. Direct creation by hand on every platform remains unverified.
 - `move.spec.ts` checks the original pivot, signed and compound rotations, scale, pending moves, Undo and Redo,

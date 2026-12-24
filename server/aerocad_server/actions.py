@@ -787,7 +787,12 @@ def to_command(action: _Action, project: str, store: Store, state: dict) -> tupl
         case ConvertToBody():
             return "feature.base_body", {"part": action.part}
         case AddFeature():
-            return f"feature.{action.feature.type}", params(action.feature)
+            kind = action.feature.type
+            name = {
+                "part_on_surface": "surface.part_from_sketch",
+                "fin_on_surface": "surface.fin_from_sketch",
+            }.get(kind, f"feature.{kind}")
+            return name, params(action.feature)
         case EditFeature():
             old = next((f for f in state["timeline"]["features"] if f["id"] == action.id), None)
             if old is None or old["type"] != action.feature.type:

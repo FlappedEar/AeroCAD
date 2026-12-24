@@ -693,7 +693,7 @@ TEST_CASE("Part on surface: one step from an outline over a scan to a solid", "[
             worst = std::max(worst, std::abs(q.z - (-0.005 * (q.x - 30) * (q.x - 30))));
         CHECK(worst < 0.05);
 
-        auto part = session.execute("surface.part_from_sketch", {{"sketch", sketchId}, {"thickness", 2.0}});
+        auto part = session.execute("surface.part_from_sketch", {{"sketch", sketchId}, {"thickness", "1 + 1 mm"}});
         INFO(part.toJson().dump());
         REQUIRE(part.ok);
         CHECK(part.data.at("fit").at("withinTolerance") == true);
@@ -787,8 +787,14 @@ TEST_CASE("Part on surface: one step from an outline over a scan to a solid", "[
         const auto& fb = finOnFit.data.at("bounds");
         CHECK((fb.at("min").at(0).get<double>() + fb.at("max").at(0).get<double>()) / 2 == Approx(20.0).margin(1.0));
         // With a root fillet on the fitted surface: one closed solid, flared on both sides.
-        auto flared = session.execute("surface.fin_from_sketch",
-                                      {{"sketch", onFit.data.at("id")}, {"thickness", 2.0}, {"rootFillet", 2.0}});
+        const Json finOptions{{"sketch", onFit.data.at("id")}, {"thickness", "2 mm"}, {"rootFillet", "2 mm"},
+                              {"count", "2 - 1"}, {"spacing", "5 mm"}};
+        for (const auto& invalid : {"0", "1.5", "21"}) {
+            Json bad = finOptions;
+            bad["count"] = invalid;
+            CHECK_FALSE(session.execute("surface.fin_from_sketch", bad).ok);
+        }
+        auto flared = session.execute("surface.fin_from_sketch", finOptions);
         INFO(flared.toJson().dump());
         REQUIRE(flared.ok);
         CHECK(flared.data.at("volume").get<double>() > finOnFit.data.at("volume").get<double>());
