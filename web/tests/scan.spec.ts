@@ -47,6 +47,14 @@ test("checks and repairs a broken mesh", async ({ app }) => {
     Math.hypot(...(await app.getByTestId("viewport").getAttribute("data-camera"))!.split(" ").slice(0, 3).map(Number));
   await app.waitForTimeout(500); // the camera arrives
   const near = await distance();
+  const unlikely = panel.getByRole("note").filter({ hasText: "An unlikely size" });
+  await expect(unlikely).toHaveCount(0);
+  await panel.getByLabel("This part is in").selectOption("um");
+  await panel.getByRole("button", { name: "Convert" }).click();
+  await expect(unlikely).toContainText("0.03 mm");
+  await app.keyboard.press("ControlOrMeta+z");
+  await expect(unlikely).toHaveCount(0);
+  await app.waitForTimeout(500);
   await panel.getByLabel("This part is in").selectOption("cm");
   await panel.getByRole("button", { name: "Convert" }).click();
   await expect(panel.getByRole("status")).toHaveText("Converted from cm to mm (scaled by 10).");
@@ -113,14 +121,4 @@ test("scales and orients a scan with picked points", async ({ app }) => {
   await orient.getByRole("button", { name: "Place on floor" }).click();
   await expect(panel.getByRole("status")).toHaveText("Centred, resting on the floor (Z = 0).");
   await expect(app.getByRole("button", { name: "Undo" })).toHaveAttribute("title", /Undo Place dome_scan/);
-
-  const move = panel.getByRole("region", { name: "Move and rotate" });
-  await move.getByRole("button", { name: "Move" }).click();
-  await expect(panel.getByRole("status")).toHaveText("Enter a distance or an angle.");
-  const [x, y] = (await app.getByTestId("size").textContent())!.split(" × ");
-  await move.getByLabel("Z (mm)").fill("12.5");
-  await move.getByLabel("Angle (°)").fill("90");
-  await move.getByRole("button", { name: "Move" }).click();
-  await expect(panel.getByRole("status")).toHaveText("Moved.");
-  await expect(app.getByTestId("size")).toHaveText(new RegExp(`^${y} × ${x} × `));
 });

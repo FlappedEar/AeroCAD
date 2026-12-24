@@ -166,14 +166,22 @@ class Place(_Action):
     onFloor: bool
 
 
-class Move(_Action):
-    """Turns the part about its middle, then moves it."""
+Scale = Annotated[float, Field(ge=1e-6, le=1e6, allow_inf_nan=False)]
 
+
+class Placement(BaseModel):
+    """Scaled and turned about its middle, then moved."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    translate: Vector = [0.0, 0.0, 0.0]
+    axis: Vector = [0.0, 0.0, 1.0]
+    angle: Annotated[float, Field(ge=-360, le=360, allow_inf_nan=False)] = 0.0
+    scale: Scale = 1.0
+
+
+class Move(_Action, Placement):
     action: Literal["move"]
     part: PartId
-    translate: Vector
-    axis: Literal["x", "y", "z"] = "z"
-    angle: Annotated[float, Field(ge=-360, le=360, allow_inf_nan=False)] = 0.0
 
 
 class _Selecting(_Action):
@@ -373,8 +381,7 @@ def to_command(action: _Action, project: str, store: Store, state: dict) -> tupl
         case Place():
             return "part.place", {"id": action.part, "onFloor": action.onFloor}
         case Move():
-            axis = [float(a == action.axis) for a in "xyz"]
-            fields = {"translate": action.translate, "axis": axis, "angle": action.angle}
+            fields = action.model_dump(include={"translate", "axis", "angle", "scale"})
             return "part.transform", {"id": action.part, **fields}
         case SelectRegion():
             return "selection.pick_region", action.model_dump(exclude={"action"})

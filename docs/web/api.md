@@ -109,7 +109,13 @@ These actions change an imported part and refuse one that the timeline makes. `r
 | `calibrate` | points `a` and `b`, their true `distance`, `units` | `factor` |
 | `align` | 3 to 100 `points`, `target` (`xy`, `xz`, `yz`), `flip`, `keepPosition` | `fitRms`, distance of the points from a plane |
 | `place` | `onFloor` | |
-| `move` | `translate` (mm), `axis` (`x`, `y`, `z`) and `angle` (degrees) about the middle of the part | |
+| `move` | `scale` and `angle` (degrees) about the vector `axis`, both about the middle of the part, then `translate` (mm). What is left out changes nothing | |
+
+`POST …/parts/{part}/face` changes nothing and returns the fields of a `move` that turns the part by one of its faces. `mode` is
+`down` (the face goes to the ground) or `front` (it turns about Z to the front). `origin` and `direction` are the line of
+sight of the click where the part is on the server, and `placement` is a move that has not been sent yet.
+
+A part has `unlikelySize` in its state: shorter than 20 mm or longer than 50 m, as the desktop application warns before a run.
 
 `repair` and `flip_normals` also refuse exact CAD geometry.
 

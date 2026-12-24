@@ -17,7 +17,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from .actions import Action, Name, Plane, Task, Vector, asset_name, check_upload
+from .actions import Action, Name, Placement, Plane, Task, Vector, asset_name, check_upload
 from .auth import COOKIE, LIFETIME, Auth
 from .config import Settings
 from .errors import ApiError
@@ -85,6 +85,17 @@ class Measure(_Body):
     expectedRevision: Annotated[int, Field(ge=0)]
     section: Plane | None = None
     picks: Annotated[list[Pick], Field(min_length=1, max_length=2)]
+
+
+class TurnByFace(_Body):
+    """A click on a face of a part, in the part's saved position, and the placement that waits."""
+
+    expectedRevision: Annotated[int, Field(ge=0)]
+    origin: Vector
+    direction: Vector
+    section: Plane | None = None
+    mode: Literal["down", "front"]
+    placement: Placement = Placement()
 
 
 class Recover(_Body):
@@ -344,6 +355,13 @@ def create_app(settings: Settings) -> FastAPI:
         picks = [p.model_dump() for p in body.picks]
         section = body.section and body.section.model_dump()
         return await finish(sessions.measure(project, picks, section, body.expectedRevision))
+
+    @app.post("/api/v1/projects/{project}/parts/{part}/face")
+    async def face(project: str, part: int, body: TurnByFace):
+        fields = (
+            body.model_dump(include={"origin", "direction", "section", "mode"}) | body.placement.model_dump()
+        )
+        return await finish(sessions.face(project, part, fields, body.expectedRevision))
 
     @app.post("/api/v1/projects/{project}/section")
     async def section(project: str, body: Section):

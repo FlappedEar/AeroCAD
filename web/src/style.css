@@ -117,6 +117,19 @@ dd { text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-n
 .marks circle.brush { fill: none; stroke: var(--region); stroke-width: 1.5; }
 .marks polyline { fill: none; stroke: var(--region); stroke-opacity: 0.45; stroke-linecap: round; stroke-linejoin: round; }
 .marks polygon { fill: var(--region); fill-opacity: 0.2; stroke: var(--region); stroke-width: 1.5; }
+.marks .handle { stroke-width: 3; }
+.marks .handle.lit { stroke-width: 5; }
+.marks .handle.x { --axis: #e5484d; }
+.marks .handle.y { --axis: #30a46c; }
+.marks .handle.z { --axis: #3e63dd; }
+.marks .handle line { stroke: var(--axis); stroke-width: inherit; }
+.marks .handle polyline { stroke: var(--axis); stroke-opacity: 0.75; stroke-width: 2; }
+.marks .handle.lit polyline { stroke-opacity: 1; stroke-width: 4; }
+.marks .handle polygon { fill: var(--axis); fill-opacity: 1; stroke: none; }
+.marks .handle text { fill: var(--axis); font-size: 12px; }
+.marks .handle rect { fill: var(--raised); stroke: var(--text); stroke-width: 1.5; }
+.marks .handle.lit rect { fill: var(--accent); }
+.marks text.said { text-anchor: start; }
 .marks text { fill: var(--text); font-size: 13px; font-weight: 600; text-anchor: middle; paint-order: stroke; stroke: var(--raised); stroke-width: 4px; }
 .hint { position: absolute; inset: 0; display: grid; place-content: center; color: var(--muted); font-size: 15px; pointer-events: none; }
 .overlay { position: absolute; left: 12px; bottom: 12px; display: grid; gap: 8px; justify-items: start; }

@@ -5,6 +5,7 @@
 
 #include "aerocad/BuildInfo.hpp"
 #include "aerocad/cad/Design.hpp"
+#include "aerocad/cfd/Settings.hpp"
 #include "aerocad/core/MeshSelection.hpp"
 #include "aerocad/core/MeshSimplify.hpp"
 #include "aerocad/core/Path.hpp"
@@ -72,6 +73,15 @@ bool covers(const core::TriangleMesh& surface, const core::CutPlane& plane, cons
         }
         return left != right;
     });
+}
+
+/// Whether the wrong unit is the likely reason for the size of an imported part (the model is in mm).
+bool hasUnlikelySize(const model::Part& part)
+{
+    if (part.kind != model::PartKind::Imported || !part.mesh || part.mesh->isEmpty())
+        return false;
+    const core::Vec3 size = part.mesh->bounds().size();
+    return !cfd::partSizeWarning(std::max({size.x, size.y, size.z}) / 1000.0).empty();
 }
 
 /// Whether the ray origin + t * direction (t >= 0) meets the box.
@@ -393,6 +403,7 @@ Json Worker::state()
         part["geometry"] = digestOf(*m_session.document().part(id));
         part["selection"] = selectionOf(*m_session.document().part(id));
         part["fit"] = fitOf(*m_session.document().part(id));
+        part["unlikelySize"] = hasUnlikelySize(*m_session.document().part(id));
         kept.insert(m_geometry.extract(id));
     }
     m_geometry = std::move(kept); // removed parts must not keep their meshes alive
@@ -536,9 +547,10 @@ Frame Worker::section(const core::CutPlane& plane)
 }
 
 /// The first visible surface along the ray, on the original geometry. The browser may draw a reduced
-/// mesh, so it cannot say this itself. With a section, what is cut away does not count.
+/// mesh, so it cannot say this itself. With a section, what is cut away does not count. With `only`,
+/// neither do the other parts.
 std::optional<Worker::Hit> Worker::cast(core::Vec3 origin, const core::Vec3& direction,
-                                        const std::optional<core::CutPlane>& cut)
+                                        const std::optional<core::CutPlane>& cut, model::PartId only)
 {
     double reach = std::numeric_limits<double>::infinity();
     bool fromCut = false; // the ray enters the kept half through the plane
@@ -554,7 +566,7 @@ std::optional<Worker::Hit> Worker::cast(core::Vec3 origin, const core::Vec3& dir
         }
     }
     const auto counts = [&](const model::Part& part) {
-        return reach >= 0.0 && part.visible && part.mesh && !part.mesh->isEmpty() &&
+        return reach >= 0.0 && (only == 0 || part.id == only) && part.visible && part.mesh && !part.mesh->isEmpty() &&
                meets(part.mesh->bounds(), origin, direction);
     };
     const model::Part* hitPart = nullptr;
@@ -656,6 +668,25 @@ Json Worker::onSurface(const std::string& name, Json params)
     return params;
 }
 
+/// How the part has to be turned so that the clicked face lies on the ground or looks to the front.
+Json Worker::face(const Json& request)
+{
+    const core::Vec3 direction = toVec(request.at("direction")).normalized();
+    if (direction.length() == 0.0)
+        throw std::runtime_error("The direction must not be zero");
+    const auto id = request.at("part").get<model::PartId>();
+    const Json section = request.value("section", Json());
+    const auto cut = section.is_null() ? std::nullopt : std::optional(toPlane(section));
+    const auto hit = cast(toVec(request.at("origin")), direction, cut, id);
+    if (!hit || hit->onCut)
+        throw std::runtime_error("There is no surface of the part at this point");
+    Json params{{"id", id}, {"point", vec(hit->point)}, {"triangle", hit->triangle}};
+    for (const char* key : {"mode", "translate", "axis", "angle", "scale"})
+        if (request.contains(key))
+            params[key] = request.at(key);
+    return execute(m_session, "part.face_orientation", params);
+}
+
 Json Worker::measure(const Json& picks, const std::optional<core::CutPlane>& cut)
 {
     const Json a = pick(picks.at(0), cut);
@@ -698,6 +729,8 @@ Frame Worker::handle(const Frame& request)
             const Json cut = r.value("section", Json());
             response.header["data"] =
                 measure(r.at("picks"), cut.is_null() ? std::nullopt : std::optional(toPlane(cut)));
+        } else if (op == "face") {
+            response.header["data"] = face(r);
         } else if (op == "section") {
             response = section(toPlane(r));
         } else if (op == "selection") {

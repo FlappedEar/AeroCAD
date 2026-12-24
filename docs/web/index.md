@@ -27,6 +27,7 @@ The full plan with milestones M0 to M8 is [PLAN.md](https://github.com/FlappedEa
 | Fitting surfaces with progress and cancel | in review, see [Browser client](client.md) | CAD-326 |
 | Importing several files, with progress and cancel | in review, see [Browser client](client.md) | CAD-327 |
 | Offset and thicken a surface, all fit options | in review, see [Browser client](client.md) | CAD-338 |
+| Moving with handles, turning by a face, scaling, size warnings | in review, see [Browser client](client.md) | CAD-340 |
 | Solver prototype | runs real OpenFOAM on the home server, see [Solver](solver.md) | CAD-312 |
 
 What each workflow still needs is in the [parity matrix](parity.md).

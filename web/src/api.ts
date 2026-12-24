@@ -21,6 +21,8 @@ export type Part = {
   selection: { triangles: number; area: number; digest: string } | null;
   /** How well a surface that was fitted to a scan follows it, in mm. */
   fit: Deviation | null;
+  /** So small or so big that the wrong unit is the likely reason. */
+  unlikelySize: boolean;
   file: string;
 };
 
@@ -109,7 +111,7 @@ export type Command =
   | { action: "calibrate"; part: number; a: Vec3; b: Vec3; distance: number; units: string }
   | { action: "align"; part: number; points: Vec3[]; target: "xy" | "xz" | "yz"; flip: boolean; keepPosition: boolean }
   | { action: "place"; part: number; onFloor: boolean }
-  | { action: "move"; part: number; translate: Vec3; axis: "x" | "y" | "z"; angle: number }
+  | ({ action: "move"; part: number } & Turn)
   | {
       action: "select_region"; view: Look; section: Plane | null; path: OnScreen[]; mode: SelectionMode;
       maxAngle: number; maxSeedAngle: number;
@@ -125,6 +127,11 @@ export type Command =
   | { action: "thicken_surface"; part: number; thickness: number; side: Side }
   | { action: "undo" }
   | { action: "redo" };
+
+/** Scaled and turned (degrees) about its middle, then moved. */
+export type Turn = { translate: Vec3; axis: Vec3; angle: number; scale: number };
+/** A clicked face goes to the ground, or looks to the front. */
+export type FaceTarget = "down" | "front";
 
 /** Where a solid grows from its surface. */
 export type Side = "outside" | "inside" | "both";
@@ -336,6 +343,12 @@ export const checkMesh = async (id: string, part: number, revision: number, sign
 
 export const measure = (id: string, expectedRevision: number, picks: Pick[], section: Plane | null): Promise<Measurement> =>
   json("POST", `/projects/${id}/measure`, { expectedRevision, picks, section });
+
+/** The placement that turns a part by one of its faces; `placement` is what is not applied yet. */
+export const turnByFace = (
+  id: string, part: number, expectedRevision: number, mode: FaceTarget,
+  click: { origin: Vec3; direction: Vec3; section: Plane | null }, placement: Turn,
+): Promise<Turn> => json("POST", `/projects/${id}/parts/${part}/face`, { expectedRevision, mode, ...click, placement });
 
 export const listSimulations = (id: string): Promise<{ solver: Solver; runs: Run[] }> =>
   json("GET", `/projects/${id}/simulations`);

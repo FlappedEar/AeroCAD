@@ -517,6 +517,40 @@ TEST_CASE("A click is measured on the original geometry", "[worker]")
     CHECK(measure({down(1, 2)}).at("data").at("a").at("part") == scan);
 }
 
+TEST_CASE("A part is turned by the face that a ray hits on it", "[worker]")
+{
+    Worker worker;
+    const std::string box = std::string(AEROCAD_TEST_DATA_DIR) + "/box_200x80x60.stl";
+    const auto id = execute(worker, "document.import", {{"path", box}}).at("id").get<std::uint64_t>();
+    const Json size = state(worker).at("parts").at(0).at("bounds");
+    const auto middle = [&](int axis) {
+        return (size.at("min").at(axis).get<double>() + size.at("max").at(axis).get<double>()) / 2.0;
+    };
+    const auto face = [&](Json more) {
+        Json request{{"op", "face"},
+                     {"part", id},
+                     {"mode", "down"},
+                     {"origin", {5000, middle(1) + 3.0, middle(2) + 2.0}},
+                     {"direction", {-1, 0, 0}}};
+        request.update(more);
+        return ask(worker, request).header;
+    };
+    const Json down = face(Json::object());
+    INFO(down.dump());
+    REQUIRE(down.at("ok") == true);
+    CHECK(down.at("data").at("angle").get<double>() == Catch::Approx(90));
+    CHECK(down.at("data").at("axis").at(1).get<double>() == Catch::Approx(1));
+
+    // Another part in front of it does not count; a cut that takes the face away does.
+    const auto copy = execute(worker, "part.duplicate", {{"id", id}}).at("id").get<std::uint64_t>();
+    execute(worker, "part.transform", {{"id", copy}, {"translate", {1000, 0, 0}}});
+    CHECK(face(Json::object()).at("data") == down.at("data"));
+    const Json cut{{"origin", {middle(0), 0, 0}}, {"normal", {1, 0, 0}}};
+    CHECK(face({{"section", cut}}).at("ok") == false); // only the filled cut is hit
+    CHECK(face({{"part", 99}}).at("ok") == false);
+    CHECK(face({{"direction", {0, 0, 0}}}).at("ok") == false);
+}
+
 TEST_CASE("A section is cut from the original geometry", "[worker]")
 {
     Worker worker;
