@@ -35,6 +35,11 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
   ends; the cut of an open scan is only a curve.
   Clicks and measuring ignore what is cut away; the filled cut is in front of what lies behind it. The section stays
   while you measure and is not saved.
+- Scan tools for the selected part: *Mesh* lists open boundaries, flipped, non-manifold, duplicate and degenerate
+  geometry. *Repair* fixes it and fills holes up to a number of edges. *Units and scale* converts a file that was read
+  in the wrong unit, or scales the part so that two picked points have their true distance. *Orient* turns a picked
+  flat area onto a world plane, puts the part on the floor or centres it. *Move and rotate* takes distances and an angle. Every step can be undone; the uploaded file
+  stays as it is. Moving with a gizmo is not there yet.
 - Unsaved changes are copied within a minute and when the server stops or is updated. After a crash or a restart the
   last save opens and a message offers the copy: *Restore* continues with it as an unsaved change, *Discard* deletes
   it. Until then it is kept, also when the work goes on or is saved.
@@ -54,6 +59,7 @@ The same as in the desktop application ([UI](../ui.md)):
 | Double click | Fit the part; on the background, fit all |
 | F6, F2, V, Delete | Fit all, rename, show or hide, delete |
 | I | Measure; Esc clears the measurement, then closes the panel |
+| Esc | While points are picked for the scan tools: ends the picking |
 | Ctrl/Cmd + Z, Shift + Z or Y, S | Undo, redo, save |
 
 The **ViewCube** at the top right shows where the view looks from. A click on a face, an edge or a corner looks from
@@ -69,7 +75,7 @@ and then with 1.5 million; *Show full detail* loads all of them. A reduced pictu
 The reduction affects only the picture. A click for a tool is sent as a ray and the engine finds what it hits on the
 original geometry, so the same click gives the same point at every level of detail. On 3.2 million triangles the first
 click takes 2.1 s, because the engine builds a search index, and the next ones about 20 ms. The section moves with 60
-frames per second, and its curves follow 0.1 s after the plane rests (one Mac, local server).
+frames per second, and its curves follow 0.1 s after the plane rests. Checking the mesh takes 1.3 s the first time, a repair 3.8 s (one Mac, local server).
 
 Small meshes are flat shaded so that facets stay visible; big scans and exact bodies are smooth. What lies
 under the pointer is found by drawing a single pixel that holds the part and its distance, so the cost does not

@@ -5,7 +5,7 @@ adding an action here is the review point for exposing a command (docs/web/parit
 import re
 import zipfile
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
@@ -22,14 +22,21 @@ Name = Annotated[
 PartId = Annotated[int, Field(ge=1, le=2**53)]
 
 
+Units = Literal["um", "mm", "cm", "m", "in", "ft"]
+Coordinate = Annotated[float, Field(ge=-1e9, le=1e9, allow_inf_nan=False)]
+Vector = Annotated[list[Coordinate], Field(min_length=3, max_length=3)]
+
+
 class _Action(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+    #: What the browser may see of the engine's answer.
+    reports: ClassVar[tuple[str, ...]] = ()
 
 
 class Import(_Action):
     action: Literal["import"]
     asset: Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{20}$")]
-    units: Literal["um", "mm", "cm", "m", "in", "ft"] = "mm"
+    units: Units = "mm"
 
 
 class Rename(_Action):
@@ -71,6 +78,76 @@ class Unisolate(_Action):
     action: Literal["unisolate"]
 
 
+class Repair(_Action):
+    action: Literal["repair"]
+    part: PartId
+    mergeDistance: Annotated[float, Field(ge=0, le=1e3, allow_inf_nan=False)] = 0.0
+    maxHoleEdges: Annotated[int, Field(ge=0, le=1_000_000)] = 0
+    reports = (
+        "filledHoles",
+        "skippedHoles",
+        "largeBoundaries",
+        "flippedTriangles",
+        "removedDuplicates",
+        "removedDegenerate",
+        "mergedVertices",
+    )
+
+
+class FlipNormals(_Action):
+    action: Literal["flip_normals"]
+    part: PartId
+
+
+class ConvertUnits(_Action):
+    """The file was read in millimetres, but its numbers are in another unit."""
+
+    action: Literal["convert_units"]
+    part: PartId
+    units: Units
+    reports = ("factor",)
+
+
+class Calibrate(_Action):
+    action: Literal["calibrate"]
+    part: PartId
+    a: Vector
+    b: Vector
+    distance: Annotated[float, Field(gt=0, le=1e9, allow_inf_nan=False)]
+    units: Units = "mm"
+    reports = ("factor",)
+
+
+class Align(_Action):
+    """Turns the plane through the points onto a plane of the world."""
+
+    action: Literal["align"]
+    part: PartId
+    points: Annotated[list[Vector], Field(min_length=3, max_length=100)]
+    target: Literal["xy", "xz", "yz"]
+    flip: bool = False
+    keepPosition: bool = False
+    reports = ("fitRms",)
+
+
+class Place(_Action):
+    """Centred on the origin, or centred above it and resting on the floor."""
+
+    action: Literal["place"]
+    part: PartId
+    onFloor: bool
+
+
+class Move(_Action):
+    """Turns the part about its middle, then moves it."""
+
+    action: Literal["move"]
+    part: PartId
+    translate: Vector
+    axis: Literal["x", "y", "z"] = "z"
+    angle: Annotated[float, Field(ge=-360, le=360, allow_inf_nan=False)] = 0.0
+
+
 class Undo(_Action):
     action: Literal["undo"]
 
@@ -80,7 +157,23 @@ class Redo(_Action):
 
 
 Action = Annotated[
-    Import | Rename | SetVisible | Remove | Duplicate | SetColor | Isolate | Unisolate | Undo | Redo,
+    Import
+    | Rename
+    | SetVisible
+    | Remove
+    | Duplicate
+    | SetColor
+    | Isolate
+    | Unisolate
+    | Repair
+    | FlipNormals
+    | ConvertUnits
+    | Calibrate
+    | Align
+    | Place
+    | Move
+    | Undo
+    | Redo,
     Field(discriminator="action"),
 ]
 
@@ -106,6 +199,25 @@ def to_command(action: _Action, project: str, store: Store, state: dict) -> tupl
             if not state["isolation"]:
                 raise ApiError(422, "command_failed", "No part is isolated")
             return "part.unisolate", {"ids": state["isolation"]["hidden"]}
+        case Repair():
+            fields = action.model_dump(include={"mergeDistance", "maxHoleEdges"})
+            return "mesh.repair", {"id": action.part, **fields}
+        case FlipNormals():
+            return "mesh.flip_normals", {"id": action.part}
+        case ConvertUnits():
+            return "part.convert_units", {"id": action.part, "from": action.units}
+        case Calibrate():
+            fields = action.model_dump(include={"a", "b", "distance", "units"})
+            return "part.calibrate", {"id": action.part, **fields}
+        case Align():
+            fields = action.model_dump(include={"points", "target", "flip", "keepPosition"})
+            return "part.align", {"id": action.part, **fields}
+        case Place():
+            return "part.place", {"id": action.part, "onFloor": action.onFloor}
+        case Move():
+            axis = [float(a == action.axis) for a in "xyz"]
+            fields = {"translate": action.translate, "axis": axis, "angle": action.angle}
+            return "part.transform", {"id": action.part, **fields}
         case Undo():
             return "edit.undo", {}
         case Redo():

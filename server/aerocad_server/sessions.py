@@ -24,6 +24,20 @@ log = logging.getLogger("aerocad.sessions")
 # Triangles of a scan sent for each level of detail; 0 is everything.
 LEVELS = {0: 0, 1: 1_500_000, 2: 400_000}
 IDLE_SECONDS = 1800
+# What the browser may see of a mesh check.
+CHECKS = (
+    "triangles",
+    "boundaryEdges",
+    "holes",
+    "largestBoundaryEdges",
+    "loopedBoundaryEdges",
+    "nonManifoldEdges",
+    "inconsistentEdges",
+    "duplicateTriangles",
+    "degenerateTriangles",
+    "components",
+    "closed",
+)
 
 
 def _public_part(part: dict) -> dict:
@@ -69,6 +83,7 @@ class Session:
         self.restored: Path | None = None  # the one this session went on with, until it is safe elsewhere
         self.uncopied: float | None = None  # since when there are changes without a copy
         self.changed_at: dict[int, tuple[str, int]] = {}  # part -> geometry and its first revision
+        self.checks: dict[str, dict] = {}  # geometry -> what the mesh check found
         self.last_used = time.monotonic()
         self.listeners: set[asyncio.Queue] = set()
         self.watch: asyncio.Task | None = None  # referenced, or it could be collected
@@ -368,8 +383,9 @@ class Sessions:
             s.lost_changes = False
             s.uncopied = s.uncopied or time.monotonic()
             s.take_state(state)
-            warnings = [self.public(w) for w in data.get("warnings", [])]
-            result = {"warnings": warnings} if isinstance(action, Import) else {}
+            result = {k: data[k] for k in action.reports if k in data}
+            if isinstance(action, Import):
+                result["warnings"] = [self.public(w) for w in data.get("warnings", [])]
             answer = {"revision": s.revision, "result": result, "project": self.view(s)}
             try:
                 self.store.record_answer(project, request, payload, s.revision, answer)
@@ -472,6 +488,21 @@ class Sessions:
                 raise self.lost(s, e) from e
             layout["level"] = level
             return tag, layout, payload
+
+    async def check(self, project: str, part: int, revision: int) -> dict:
+        """Holes, wrong triangles and shells of a mesh. Kept, because it reads every triangle."""
+        async with self.locked(project) as s:
+            await self.ready(s)
+            self.require_current(s, revision)
+            if part not in s.changed_at:
+                raise not_found("Part")
+            geometry = s.changed_at[part][0]
+            known = s.checks.get(geometry)
+        if known:
+            return known
+        stats = (await self._look(project, revision, "execute", name="mesh.stats", params={"id": part}))[0]
+        s.checks[geometry] = {k: stats[k] for k in CHECKS}
+        return s.checks[geometry]
 
     async def measure(self, project: str, picks: list[dict], section: dict | None, expected: int) -> dict:
         return (await self._look(project, expected, "measure", picks=picks, section=section))[0]

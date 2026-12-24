@@ -14,9 +14,10 @@ explains the rules that a schema cannot express.
 | `GET`, `POST /api/v1/projects` | List, create. |
 | `GET /api/v1/projects/{id}` | Parts, bounds, units, history, revision, save state. |
 | `POST /api/v1/projects/{id}/assets?name=` | Upload a file as the raw request body. |
-| `POST /api/v1/projects/{id}/commands` | One action: `import`, `rename`, `set_visible`, `set_color`, `isolate`, `unisolate`, `duplicate`, `remove`, `undo`, `redo`. |
+| `POST /api/v1/projects/{id}/commands` | One action: `import`, `rename`, `set_visible`, `set_color`, `isolate`, `unisolate`, `duplicate`, `remove`, `undo`, `redo` and the [scan tools](#scan-tools). |
 | `POST /api/v1/projects/{id}/save` | Durable save. |
 | `GET /api/v1/projects/{id}/parts/{part}/mesh?revision=&lod=` | Binary mesh. |
+| `GET /api/v1/projects/{id}/parts/{part}/check?revision=` | What is wrong with a mesh, see [below](#scan-tools). |
 | `POST /api/v1/projects/{id}/measure` | Measures what one or two clicks hit, see [below](#measuring-and-sections). |
 | `POST /api/v1/projects/{id}/section` | The cut of a plane through the visible parts, see [below](#measuring-and-sections). |
 | `GET`, `POST /api/v1/projects/{id}/simulations` | State of the solver and all runs; start one (`202`). |
@@ -87,6 +88,25 @@ each part that is cut. With `section` in a measure request, rays pass through th
 filled cut is a point without a part.
 
 Both only read: they make no revision and other tabs do not notice.
+
+## Scan tools
+
+`check` counts the triangles, open boundaries, flipped, non-manifold, duplicate and degenerate geometry and the shells
+of a part. It reads every triangle, so the answer is kept until the geometry changes.
+
+These actions change an imported part and refuse one that the timeline makes. `result` of the answer says what they did.
+
+| Action | Fields | `result` |
+|---|---|---|
+| `repair` | `mergeDistance` (mm), `maxHoleEdges` | `filledHoles`, `skippedHoles`, `largeBoundaries`, `flippedTriangles`, `removedDuplicates`, `removedDegenerate`, `mergedVertices` |
+| `flip_normals` | | |
+| `convert_units` | `units` the numbers are really in | `factor` |
+| `calibrate` | points `a` and `b`, their true `distance`, `units` | `factor` |
+| `align` | 3 to 100 `points`, `target` (`xy`, `xz`, `yz`), `flip`, `keepPosition` | `fitRms`, distance of the points from a plane |
+| `place` | `onFloor` | |
+| `move` | `translate` (mm), `axis` (`x`, `y`, `z`) and `angle` (degrees) about the middle of the part | |
+
+`repair` and `flip_normals` also refuse exact CAD geometry.
 
 ## Simulations
 

@@ -53,6 +53,8 @@ export type ProjectEntry = {
 
 export type Asset = { id: string; name: string };
 
+export const UNITS = { mm: "Millimetres", cm: "Centimetres", m: "Metres", in: "Inches", ft: "Feet", um: "Micrometres" };
+
 export type Command =
   | { action: "import"; asset: string; units: string }
   | { action: "rename"; part: number; name: string }
@@ -60,8 +62,43 @@ export type Command =
   | { action: "remove" | "duplicate" | "isolate"; part: number }
   | { action: "set_color"; part: number; color: string }
   | { action: "unisolate" }
+  | { action: "repair"; part: number; mergeDistance: number; maxHoleEdges: number }
+  | { action: "flip_normals"; part: number }
+  | { action: "convert_units"; part: number; units: string }
+  | { action: "calibrate"; part: number; a: Vec3; b: Vec3; distance: number; units: string }
+  | { action: "align"; part: number; points: Vec3[]; target: "xy" | "xz" | "yz"; flip: boolean; keepPosition: boolean }
+  | { action: "place"; part: number; onFloor: boolean }
+  | { action: "move"; part: number; translate: Vec3; axis: "x" | "y" | "z"; angle: number }
   | { action: "undo" }
   | { action: "redo" };
+
+/** What a command reports besides the new state; which of these depends on the command. */
+export type CommandResult = {
+  warnings?: string[];
+  filledHoles?: number;
+  skippedHoles?: number;
+  largeBoundaries?: number;
+  flippedTriangles?: number;
+  removedDuplicates?: number;
+  removedDegenerate?: number;
+  mergedVertices?: number;
+  factor?: number;
+  fitRms?: number;
+};
+
+export type MeshCheck = {
+  triangles: number;
+  boundaryEdges: number;
+  holes: number;
+  largestBoundaryEdges: number;
+  loopedBoundaryEdges: number;
+  nonManifoldEdges: number;
+  inconsistentEdges: number;
+  duplicateTriangles: number;
+  degenerateTriangles: number;
+  components: number;
+  closed: boolean;
+};
 
 export type RunSettings = {
   speed: number;
@@ -228,8 +265,11 @@ export const runCommand = (
   id: string,
   expectedRevision: number,
   command: Command,
-): Promise<{ project: Project; result: { warnings?: string[] } }> =>
+): Promise<{ project: Project; result: CommandResult }> =>
   once(`/projects/${id}/commands`, { expectedRevision, command });
+
+export const checkMesh = async (id: string, part: number, revision: number, signal: AbortSignal): Promise<MeshCheck> =>
+  (await call("GET", `/projects/${id}/parts/${part}/check?revision=${revision}`, undefined, signal)).json();
 
 export const measure = (id: string, expectedRevision: number, picks: Pick[], section: Plane | null): Promise<Measurement> =>
   json("POST", `/projects/${id}/measure`, { expectedRevision, picks, section });

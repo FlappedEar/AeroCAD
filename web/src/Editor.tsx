@@ -7,15 +7,18 @@ import {
   recover,
   runCommand,
   saveProject,
+  UNITS,
   uploadFile,
   type Bounds,
   type Command,
+  type CommandResult,
   type Part,
   type Project,
 } from "./api";
 import { bytes, number } from "./App";
 import { Icon } from "./icons";
 import { Measure } from "./Measure";
+import { ScanTools } from "./ScanTools";
 import { newSection, Section, useSection, type SectionAt } from "./Section";
 import { Simulations } from "./Simulations";
 import { PartMenu, type MenuAt } from "./PartMenu";
@@ -25,7 +28,6 @@ import { Viewport } from "./Viewport";
 const ACCEPT = ".stl,.obj,.ply,.3mf,.step,.stp,.iges,.igs,.brep";
 /** These files carry no unit. */
 const UNITLESS = /\.(stl|obj|ply|brep)$/i;
-const UNITS = { mm: "Millimetres", cm: "Centimetres", m: "Metres", in: "Inches", ft: "Feet", um: "Micrometres" };
 const MAC = navigator.platform.startsWith("Mac");
 const keys = (key: string) => (MAC ? `⌘${key}` : `Ctrl+${key}`);
 
@@ -49,7 +51,7 @@ export function Editor({ id, leave, onLoggedOut }: {
   const [connected, setConnected] = useState(true);
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState("");
-  const [panel, setPanel] = useState<"tunnel" | "measure" | "section" | null>(null);
+  const [panel, setPanel] = useState<"tunnel" | "measure" | "section" | "scan" | null>(null);
   const [cut, setCut] = useState<SectionAt | null>(null);
   const [menu, setMenu] = useState<MenuAt | null>(null);
   const latest = useRef<Project | null>(null);
@@ -103,14 +105,18 @@ export function Editor({ id, leave, onLoggedOut }: {
 
   const clearNotice = useCallback(() => setNotice(undecided.current), []);
 
+  /** Null when the command failed; the user has been told why. */
   const run = useCallback(
-    (command: Command) => {
+    async (command: Command) => {
       clearNotice();
-      return change(async (current) => {
+      let report: CommandResult | null = null;
+      await change(async (current) => {
         const { project, result } = await runCommand(id, current.revision, command);
         if (result.warnings?.length) setNotice({ text: result.warnings.join(" "), kind: "warning" });
+        report = result;
         return project;
       });
+      return report as CommandResult | null;
     },
     [id, change, clearNotice],
   );
@@ -325,6 +331,10 @@ export function Editor({ id, leave, onLoggedOut }: {
           }}>
           <Icon name="section" /> Section
         </button>
+        <button className="tool" aria-pressed={panel === "scan"} title="Check, repair, scale and orient a scan"
+          onClick={() => toggle("scan")}>
+          <Icon name="repair" /> Scan tools
+        </button>
         <button className="tool" aria-pressed={panel === "tunnel"} onClick={() => toggle("tunnel")}>
           <Icon name="wind-tunnel" /> Wind tunnel
         </button>
@@ -394,6 +404,9 @@ export function Editor({ id, leave, onLoggedOut }: {
         onError={(text) => setNotice({ text, kind: "error" })} />
       {panel === "tunnel" && <Simulations project={project} part={part} onClose={close} onError={fail} />}
       {panel === "measure" && <Measure project={project} section={section.plane} view={view} onClose={close} />}
+      {panel === "scan" && (
+        <ScanTools project={project} part={part} section={section.plane} view={view} onRun={run} onClose={close} />
+      )}
       {panel === "section" && cut && (
         <Section project={project} at={cut} result={section.result} onChange={setCut} onClose={endSection} />
       )}
