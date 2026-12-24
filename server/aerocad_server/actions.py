@@ -323,11 +323,26 @@ class FlatFace(BaseModel):
     point: Vector
 
 
+class Surface(BaseModel):
+    """Over a scan, a fitted surface or a curved body: on the plane that fits best to the area about
+    `point`, to the selected area (`useSelection`), or else to all of it. `across` stands on the surface
+    instead, for a fin, turned about it by `angle` (degrees)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    part: PartId
+    point: Vector | None = None
+    useSelection: bool = False
+    #: The side of a closed body: towards this direction.
+    facing: Vector | None = None
+    across: bool = False
+    angle: Annotated[float, Field(ge=-90, le=90, allow_inf_nan=False)] = 0.0
+
+
 class CreateSketch(_Action):
     """An empty one, at the marker of the timeline."""
 
     action: Literal["create_sketch"]
-    on: Literal["XY", "XZ", "YZ"] | ConstructionPlane | FlatFace
+    on: Literal["XY", "XZ", "YZ"] | ConstructionPlane | FlatFace | Surface
     offset: Number | None = None
     reports = ("id",)
 
@@ -779,9 +794,9 @@ def to_command(action: _Action, project: str, store: Store, state: dict) -> tupl
                 raise ApiError(422, "command_failed", "The feature is not in the timeline any more")
             return "feature.edit", {"id": action.id, "params": patch(action.feature, old["params"])}
         case CreateSketch():
-            where = action.on if isinstance(action.on, str) else action.on.model_dump()
-            place = {"face": where} if isinstance(action.on, FlatFace) else {"plane": where}
-            return "sketch.create", place | action.model_dump(include={"offset"}, exclude_none=True)
+            where = action.on if isinstance(action.on, str) else action.on.model_dump(exclude_none=True)
+            place = {FlatFace: "face", Surface: "surface"}.get(type(action.on), "plane")
+            return "sketch.create", {place: where} | action.model_dump(include={"offset"}, exclude_none=True)
         case EditSketch():
             return "sketch.begin_edit", {"id": action.sketch}
         case FinishSketch():

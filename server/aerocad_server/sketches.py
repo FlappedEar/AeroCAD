@@ -4,7 +4,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from .features import Number
 
@@ -84,22 +84,48 @@ class TangentArc(_Curve):
     end: Point
 
 
+class TangentCircle(_Curve):
+    """To two or three lines, arcs or circles; of the circles that touch them the one nearest to a point."""
+
+    type: Literal["tangent_circle"]
+    curves: Annotated[list[CurveIndex], Field(min_length=2, max_length=3)]
+    near: Point
+
+
 class Polygon(_Curve):
-    """The radius goes to a corner, or to the middle of a side."""
+    """From the centre: the radius goes to a corner, or to the middle of a side. Or from one side, to the
+    left of it."""
 
     type: Literal["polygon"]
-    center: Point
-    radius: Number
+    mode: Literal["inscribed", "circumscribed", "edge"] = "inscribed"
     sides: Annotated[int, Field(ge=3, le=200)]
-    angle: Number = 0.0
-    mode: Literal["inscribed", "circumscribed"] = "inscribed"
+    center: Point | None = None
+    radius: Number | None = None
+    angle: Number | None = None
+    start: Point | None = None
+    end: Point | None = None
 
 
 class Slot(_Curve):
+    """From centre to centre of its ends, over all, or from the middle to the centre of one end."""
+
     type: Literal["slot"]
-    start: Point
+    mode: Literal["center_to_center", "overall", "center_point"] = "center_to_center"
+    start: Point | None = None
+    center: Point | None = None
     end: Point
     width: Number
+
+
+class ArcSlot(_Curve):
+    """Along an arc, counter-clockwise, in degrees."""
+
+    type: Literal["arc_slot"]
+    center: Point
+    radius: Number
+    width: Number
+    start_angle: Number
+    end_angle: Number
 
 
 class Ellipse(_Curve):
@@ -108,6 +134,56 @@ class Ellipse(_Curve):
     major_radius: Number
     minor_radius: Number
     angle: Number = 0.0
+
+
+class EllipticalArc(_Curve):
+    """Counter-clockwise. The angles are those of the parameter of the ellipse, in degrees."""
+
+    type: Literal["elliptical_arc"]
+    center: Point
+    major_radius: Number
+    minor_radius: Number
+    angle: Number = 0.0
+    start_angle: Number
+    end_angle: Number
+
+
+class Conic(_Curve):
+    """Its ends point to the apex. Rho is between 0 and 1; 0.5 is a parabola."""
+
+    type: Literal["conic"]
+    start: Point
+    end: Point
+    apex: Point
+    rho: Number = 0.5
+
+
+class ControlSpline(_Curve):
+    type: Literal["control_spline"]
+    points: Annotated[list[Point], Field(min_length=3, max_length=2000)]
+    closed: bool = False
+    degree: Annotated[int, Field(ge=2, le=5)] = 3
+
+
+class Text(_Curve):
+    """Every letter is a profile. `at` is where the line that it stands on starts."""
+
+    type: Literal["text"]
+    at: Point
+    text: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[^\x00-\x1f\x7f]{1,200}$")]
+    height: Number
+    angle: Number = 0.0
+
+
+class Airfoil(_Curve):
+    """From the leading edge. By its NACA code, or by the text of a .dat file."""
+
+    type: Literal["airfoil"]
+    at: Point
+    chord: Number
+    angle: Number = 0.0
+    naca: Annotated[str, StringConstraints(pattern=r"^\d{4}$")] | None = None
+    dat: Annotated[str, StringConstraints(min_length=1, max_length=200_000)] | None = None
 
 
 class Spline(_Curve):
@@ -130,10 +206,17 @@ Curve = Annotated[
     | Arc
     | CenterArc
     | TangentArc
+    | TangentCircle
     | Polygon
     | Slot
+    | ArcSlot
     | Ellipse
+    | EllipticalArc
+    | Conic
     | Spline
+    | ControlSpline
+    | Text
+    | Airfoil
     | SketchPoint,
     Field(discriminator="type"),
 ]

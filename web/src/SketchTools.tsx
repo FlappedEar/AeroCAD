@@ -10,7 +10,7 @@ import { click, CONSTRAINTS, cornerAt, nearest, pickFor, pointsOf, type Constrai
 import { typed } from "./features";
 import { cornerSize, FORMS, MODIFY, sizeOf, type BodyTool, type CornerTool, type FormTool, type Order, type PieceTool } from "./modify";
 import {
-  anchorsOf, build, curveAt, DRAGGED, endAt, pathsOf, place, same, snap, TOOLS,
+  anchorsOf, build, curveAt, DRAGGED, endAt, pathsOf, place, same, snap, stepsOf, TOOLS, TOUCHED,
   type Built, type DrawTool, type Placed, type Size, type Sketch, type Solved, type Vec2,
 } from "./sketch";
 import type { Drawing, View } from "./view";
@@ -189,13 +189,23 @@ export function Draw({ bench, tool }: { bench: Bench; tool: DrawTool }) {
   const [pointer, setPointer] = useState<{ at: Vec2; point: boolean } | null>(null);
   const [texts, setTexts] = useState<string[]>([]);
   const [sides, setSides] = useState(Number(memory.get("sides") ?? 6));
+  const { modes } = TOOLS[tool];
+  const [mode, setMode] = useState(memory.get(tool) ?? Object.keys(modes ?? {})[0]);
+  /** The words of a text, or the code of an airfoil. */
+  const [words, setWords] = useState(memory.get(tool) ?? "");
+  const [file, setFile] = useState<{ name: string; dat: string } | null>(null);
+  const written = tool === "text" || tool === "airfoil";
+  const free = tool === "spline" || tool === "cp_spline";
   /** The points of a chain of lines, before the engine has told them. */
   const chain = useRef<Vec2[]>([]);
   const first = useRef<HTMLInputElement>(null);
+  const writing = useRef<HTMLInputElement>(null);
+  useEffect(() => writing.current?.select(), []);
   const values = useValues(bench);
 
-  const { clicks } = TOOLS[tool];
-  const labels = TOOLS[tool].sizes[Math.min(placed.length, TOOLS[tool].sizes.length - 1)] ?? [];
+  const { clicks, sizes: fields } = stepsOf(tool, mode);
+  const labels = fields[Math.min(placed.length, fields.length - 1)] ?? [];
+  const options = { mode, sides, text: words, dat: file?.dat, curves };
   const sizes = () => labels.map((_, i) => values.size(texts[i]));
   const reset = () => {
     setPlaced([]);
@@ -209,26 +219,28 @@ export function Draw({ bench, tool }: { bench: Bench; tool: DrawTool }) {
     setMessage("");
     if (tool === "tangent_arc" && !placed.length && !endAt(curves, at)) return setMessage("Click the end of a line or an arc.");
     const next = place(tool, placed, at, sizes());
-    if (tool === "spline") {
+    if (free) {
       const last = placed.at(-1)?.at;
       const all = [...placed, next];
       if (last && same(last, next.at)) return finishSpline();
       if (all.length > 3 && same(placed[0]!.at, next.at)) {
-        void add(build(tool, all, { sides, curves })!);
+        void add(build(tool, all, options)!);
         return reset();
       }
       return setPlaced(all);
     }
     const all = [...placed, next];
-    setTexts([]);
     if (all.length < clicks.length) {
+      setTexts([]);
       // Twice the same place would leave nothing to draw.
       if (placed.length && same(placed.at(-1)!.at, next.at)) return;
       if (tool === "line") chain.current = [next.at];
       return setPlaced(all);
     }
-    const built = build(tool, all, { sides, curves });
+    const built = build(tool, all, options);
     if (!built) return setMessage("This has no size. Click somewhere else.");
+    if (!built.curve) return setMessage(tool === "text" ? "Type the text first." : "Type a NACA code with a thickness, such as 2412, or choose a file.");
+    setTexts([]);
     void add(built);
     if (tool !== "line") return reset();
     if (on) return reset(); // the chain has met something
@@ -237,7 +249,8 @@ export function Draw({ bench, tool }: { bench: Bench; tool: DrawTool }) {
   };
 
   const finishSpline = () => {
-    if (placed.length >= 2) void add(build("spline", placed, { sides, curves: [] })!);
+    const built = placed.length >= 2 ? build(tool, placed, options) : null;
+    if (built?.curve) void add(built);
     reset();
   };
 
@@ -250,6 +263,7 @@ export function Draw({ bench, tool }: { bench: Bench; tool: DrawTool }) {
       return setMessage((e as Error).message);
     }
     if (sizes().some((s) => s && !(s.mm > 0))) return setMessage("A size must be more than 0.");
+    if (tool === "conic" && placed.length === 2 && (sizes()[0]?.mm ?? 0) >= 1) return setMessage("Rho must be between 0 and 1.");
     const from = placed.at(-1)!.at;
     step(pointer?.at ?? [from[0] + 1, from[1] + 1], false);
     blur();
@@ -260,9 +274,23 @@ export function Draw({ bench, tool }: { bench: Bench; tool: DrawTool }) {
     values.learn(text).catch(() => {}); // it may not be complete yet
   };
 
+  const write = (text: string) => {
+    memory.set(tool, text);
+    setWords(text);
+    setMessage("");
+  };
+  const open = async (chosen: File | undefined) => {
+    setFile(null);
+    setMessage("");
+    if (!chosen) return;
+    if (chosen.size > 200_000) return setMessage("This is too big for the coordinates of an airfoil.");
+    setFile({ name: chosen.name, dat: await chosen.text() });
+  };
+
   const snapped = (at: Vec2, mm: number) => snap(at, [...anchorsOf(curves), ...chain.current, ...placed.map((p) => p.at)], mm);
   const waiting = pointer && (placed.length || tool === "point")
-    ? build(tool, [...placed, place(tool, placed, pointer.at, sizes())], { sides, curves }) : null;
+    ? build(tool, [...placed, place(tool, placed, pointer.at, sizes())], options) : null;
+  const attempt = useAttempt(bench, waiting?.asks && waiting.curve ? { action: "add_curves", curves: [waiting.curve] } : null);
   useHand(bench, {
     drags: () => DRAGGED.includes(tool) && !placed.length,
     move: (at, mm) => setPointer(snapped(at, mm)),
@@ -273,16 +301,22 @@ export function Draw({ bench, tool }: { bench: Bench; tool: DrawTool }) {
     },
     key(e, typing) {
       if (e.key === "Escape" && placed.length) {
-        tool === "spline" ? finishSpline() : reset();
+        free ? finishSpline() : reset();
         blur();
         return true;
       }
       if (typing) return false;
-      if (e.key === "Enter" && tool === "spline" && placed.length) return (finishSpline(), true);
+      if (e.key === "Enter" && free && placed.length) return (finishSpline(), true);
+      if (written && !file && /^[^ ]$/u.test(e.key)) { // letters are no shortcuts here
+        writing.current?.focus();
+        write(words + e.key);
+        return true;
+      }
       if (labels.length && /^[0-9.(]$/.test(e.key)) first.current?.focus(); // and there the key is typed
       return false;
     },
   }, {
+    instead: attempt.solved,
     paths: waiting ? [{ points: waiting.path, kind: "new" }] : [],
     dots: [...placed.map(({ at }) => ({ at, kind: "new" })), ...(pointer ? [{ at: pointer.at, kind: pointer.point ? "snapped" : "grid" }] : [])],
     said: pointer && waiting?.said ? { at: pointer.at, text: waiting.said } : undefined,
@@ -290,8 +324,34 @@ export function Draw({ bench, tool }: { bench: Bench; tool: DrawTool }) {
 
   const wants = clicks[Math.min(placed.length, clicks.length - 1)];
   return (
-    <Tool message={message} onEnter={() => void enter()}
+    <Tool message={message || attempt.error} onEnter={() => void enter()}
       hint={`${TOOLS[tool].title}: click ${wants}.${labels.length ? " Or type the size and press Enter." : ""}`}>
+      {modes && (
+        <label className="wide">
+          Type
+          <select value={mode} onChange={(e) => {
+            memory.set(tool, e.target.value);
+            setMode(e.target.value);
+            reset();
+            blur();
+          }}>
+            {Object.entries(modes).map(([key, { title }]) => <option key={key} value={key}>{title}</option>)}
+          </select>
+        </label>
+      )}
+      {written && !file && (
+        <label className="wide">
+          {tool === "text" ? "Text" : "NACA code (4 digits)"}
+          <input ref={writing} type="text" value={words} maxLength={tool === "text" ? 200 : 20} autoComplete="off" spellCheck={false}
+            placeholder={tool === "text" ? "Rev 2" : "2412"} onChange={(e) => write(e.target.value)} />
+        </label>
+      )}
+      {tool === "airfoil" && (
+        <label className="wide">
+          Or a .dat file with its coordinates
+          <input type="file" accept=".dat,.txt" onChange={(e) => void open(e.target.files?.[0])} />
+        </label>
+      )}
       {tool === "polygon" && (
         <label className="wide">
           Sides
@@ -311,6 +371,48 @@ export function Draw({ bench, tool }: { bench: Bench; tool: DrawTool }) {
       ))}
     </Tool>
   );
+}
+
+/** A circle that touches two curves and goes near a point, or that touches three. */
+export function TangentCircle({ bench, tool }: { bench: Bench; tool: "circle_2tangent" | "circle_3tangent" }) {
+  const { curves } = bench.sketch;
+  const [picks, setPicks] = useState<{ curve: number; at: Vec2 }[]>([]);
+  const [over, setOver] = useState<{ curve: number | null; at: Vec2 } | null>(null);
+  const [message, setMessage] = useState("");
+  useEffect(() => setPicks([]), [curves.length]); // the numbers of the curves may be others now
+  const two = tool === "circle_2tangent";
+  const aims = two && picks.length === 2; // where the circle goes
+  const order = (now: typeof over): Order | null => {
+    if (picks.length < 2 || !now) return null;
+    const usable = now.curve !== null && TOUCHED.includes(curves[now.curve]!.kind) && picks.every((p) => p.curve !== now.curve);
+    if (!two && !usable) return null;
+    const touched = [...picks.map((p) => p.curve), ...(two ? [] : [now.curve!])];
+    const mean = [0, 1].map((k) => (picks[0]!.at[k]! + picks[1]!.at[k]! + now.at[k]!) / 3) as Vec2;
+    return { action: "add_curves", curves: [{ type: "tangent_circle", curves: touched, near: two ? now.at : mean }] };
+  };
+  const under = (at: Vec2, mm: number) => ({ curve: aims ? null : curveAt(curves, at, mm), at: aims ? snap(at, anchorsOf(curves), mm).at : at });
+  const attempt = useAttempt(bench, order(over));
+  useHand(bench, {
+    move: (at, mm) => setOver(under(at, mm)),
+    click(at, mm) {
+      const hit = under(at, mm);
+      setMessage("");
+      const wanted = order(hit);
+      if (wanted) {
+        setPicks([]);
+        return void bench.run({ ...wanted, sketch: bench.id } as SketchChange);
+      }
+      if (hit.curve === null) return;
+      if (!TOUCHED.includes(curves[hit.curve]!.kind)) return setMessage("Click a line, an arc or a circle.");
+      if (picks.some((p) => p.curve === hit.curve)) return setMessage("This curve is chosen already.");
+      setPicks([...picks, { curve: hit.curve, at }]);
+    },
+    key: (e) => e.key === "Escape" && !!picks.length && (setPicks([]), true),
+  }, {
+    instead: attempt.solved, lit: [...picks.map((p) => p.curve), ...(over && over.curve !== null ? [over.curve] : [])],
+    dots: aims && over ? [{ at: over.at, kind: "grid" }] : [],
+  });
+  return <Tool message={message || attempt.error} hint={`${TOOLS[tool].title}: click ${TOOLS[tool].clicks[picks.length]}.`} />;
 }
 
 // --- constraints -------------------------------------------------------------------------

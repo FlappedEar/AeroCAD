@@ -21,7 +21,7 @@
 namespace aerocad::worker {
 
 /// Bumped when a request or response changes in a way an older gateway would misread.
-inline constexpr int kProtocolVersion = 13;
+inline constexpr int kProtocolVersion = 14;
 
 /// Answers the gateway's requests on one live Session, in order. Requests:
 ///
@@ -39,7 +39,8 @@ inline constexpr int kProtocolVersion = 13;
 ///   {id, op: "preview", name, params}           what a command would show: the parts that change as MeshBuffers,
 ///                                               one after another, and where its size is pulled. Nothing of it stays
 ///   {id, op: "sketch", sketch}                  plane, curves and constraints (sketch.curves) and profiles of a
-///                                               sketch, the profiles as MeshBuffers, one after another
+///                                               sketch, the profiles as MeshBuffers, one after another; for one
+///                                               across a surface also the lines where its plane cuts that
 ///   {id, op: "trySketch", name, params}         the curves and constraints that a sketch command would leave.
 ///                                               Nothing of it stays
 ///   {id, op: "pick", origin, direction, section?, kind, before?, among?, tolerance?}
@@ -48,7 +49,8 @@ inline constexpr int kProtocolVersion = 13;
 ///                                               `among` mean the same one. Kind `plane`: a
 ///                                               flat face or a construction plane; `target`: any face, part or
 ///                                               construction plane; `axis`: the line of an edge, a round face or
-///                                               a construction axis, `tolerance` mm from the click
+///                                               a construction axis, `tolerance` mm from the click; `sketch`:
+///                                               what a sketch can lie on, also beside a hole of a scan
 ///   {id, op: "selection", part, maxTriangles}   the selected triangles of a part as a MeshBuffer
 ///   {id, op: "begin", name, params}             starts document.import, surface.fit_selection or
 ///                                               surface.fit_regions on a thread
@@ -169,6 +171,9 @@ private:
                                           const std::optional<core::CutPlane>& cut, model::PartId only = 0,
                                           const std::function<bool(const model::Part&)>& among = {},
                                           const std::vector<model::Part>* scene = nullptr);
+    [[nodiscard]] std::optional<Hit> nearby(const core::Vec3& origin, const core::Vec3& direction,
+                                            const std::optional<core::CutPlane>& cut, double reach);
+    [[nodiscard]] nlohmann::json surfaceUnder(cad::FeatureId id);
     [[nodiscard]] nlohmann::json face(const nlohmann::json& request);
     [[nodiscard]] nlohmann::json pick(const nlohmann::json& ray, const std::optional<core::CutPlane>& cut);
     [[nodiscard]] nlohmann::json measure(const nlohmann::json& picks, const std::optional<core::CutPlane>& cut);
@@ -181,6 +186,12 @@ private:
     nlohmann::json m_dimensions = nlohmann::json::array();
     core::CutPlane m_cutPlane; ///< The plane of m_cuts.
     std::map<model::PartId, Cut> m_cuts;
+    /// Kept while a fin is drawn: its scan is not cut again after every line.
+    struct {
+        std::weak_ptr<const core::TriangleMesh> mesh;
+        core::CutPlane plane;
+        nlohmann::json lines;
+    } m_under;
     std::vector<Isolation> m_isolations; ///< Oldest first; which one counts depends on what was undone.
     std::unique_ptr<Task> m_task;
 };

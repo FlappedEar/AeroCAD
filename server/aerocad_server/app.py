@@ -133,7 +133,8 @@ class PickReference(_Body):
     section: Plane | None = None
     #: `plane`: a flat face or a construction plane. `target`: any face, part or construction plane.
     #: `axis`: an edge, a round face or a construction axis, at most `tolerance` mm away.
-    kind: Literal["body", "face", "edge", "plane", "target", "axis"]
+    #: `sketch`: like `target`, and the nearest surface when the click goes through a hole of a scan.
+    kind: Literal["body", "face", "edge", "plane", "target", "axis", "sketch"]
     tolerance: Annotated[float, Field(gt=0, le=1e6, allow_inf_nan=False)] | None = None
     before: FeatureId | None = None
     #: What is chosen already: a second click on the same thing removes it.

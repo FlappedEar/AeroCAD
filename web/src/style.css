@@ -153,6 +153,7 @@ dd { text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-n
 .marks .curve { stroke: light-dark(#1d4ed8, #8fbcff); stroke-opacity: 1; stroke-width: 2; }
 .marks .curve.construction { stroke-dasharray: 6 4; stroke-width: 1.5; }
 .marks .curve.fixed { stroke: var(--text); }
+.marks .curve.surface { stroke: #f76b15; stroke-width: 1.5; }
 .marks .curve.new { stroke: var(--region); }
 .marks .curve.lit { stroke: var(--region); stroke-width: 4; }
 .marks .curve.axis-x { stroke: #e5484d; stroke-width: 1; }

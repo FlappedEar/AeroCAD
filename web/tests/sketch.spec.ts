@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Sketches: what clicks draw, what they snap to, and the solids that are made from the closed areas.
 import type { Page } from "@playwright/test";
-import { expect, newSession, part, save, saveState, shown, test } from "./server";
+import { createWithScan, expect, newSession, part, save, saveState, shown, test } from "./server";
 
 const view = (page: Page) => page.getByTestId("viewport");
 const panel = (page: Page, name: string) => page.getByRole("complementary", { name, exact: true });
@@ -217,6 +217,143 @@ test("every tool makes its curve", async ({ app }) => {
   await panel(app, "Sketch").getByLabel("Height").fill("5");
   await app.keyboard.press("Enter");
   await expect(curves(app)).toHaveText(String((count += 4)));
+});
+
+test("the other curves and the variants of polygon and slot are drawn", async ({ app }) => {
+  await create(app, "More tools");
+  await sketchOn(app, "XY");
+  const sketch = panel(app, "Sketch");
+  let count = 0;
+  const added = async (more: number, name: string) => {
+    await expect(curves(app), name).toHaveText(String((count += more)));
+    await expect(app.getByRole("alert")).toHaveCount(0);
+  };
+  const draw = async (name: string, more: number, places: [number, number][], type?: string) => {
+    await tool(app, name).click();
+    if (type) await sketch.getByLabel("Type").selectOption(type);
+    await click(app, ...places);
+    await added(more, `${name} ${type ?? ""}`);
+  };
+  await draw("Polygon", 6, [[-60, 40], [-50, 40]], "Circumscribed");
+  await draw("Polygon", 6, [[-30, 30], [-20, 30]], "Edge");
+  await draw("Slot", 4, [[0, 40], [30, 40], [30, 45]], "Overall");
+  await draw("Slot", 4, [[60, 40], [70, 40], [70, 45]], "Center point");
+  await draw("Arc slot", 4, [[-60, 0], [-40, 0], [-60, 20], [-35, 0]]);
+  await draw("3-point arc slot", 4, [[-20, 0], [0, 0], [-10, 10], [-10, 16]]);
+  await draw("Elliptical arc", 1, [[30, 0], [50, 0], [30, 10], [50, 0], [30, 10]]);
+  await draw("Conic curve", 1, [[60, 0], [80, 0], [70, 10]]);
+  await tool(app, "Control point spline").click();
+  await click(app, [-60, -40], [-50, -20], [-40, -40]);
+  await app.keyboard.press("Enter");
+  await added(1, "Control point spline");
+  await click(app, [-20, -40], [-20, -20], [0, -20], [0, -40], [-20, -40]);
+  await added(1, "closed by its first point");
+
+  // Rho is typed, and has its limits.
+  await tool(app, "Conic curve").click();
+  await click(app, [20, -40], [40, -40]);
+  await app.mouse.move(...(await pixel(app, 30, -30)));
+  await sketch.getByLabel(/^Rho/).fill("1.5");
+  await app.keyboard.press("Enter");
+  await expect(sketch.getByRole("status")).toHaveText("Rho must be between 0 and 1.");
+  await sketch.getByLabel(/^Rho/).fill("3 / 4");
+  await app.keyboard.press("Enter");
+  await added(1, "Conic curve with rho");
+
+  // Letters are written and are no shortcuts; the picture comes from the engine.
+  await tool(app, "Text").click();
+  const words = sketch.getByRole("textbox", { name: "Text" });
+  await click(app, [20, -60], [20, -50]);
+  await expect(sketch.getByRole("status")).toHaveText("Type the text first.");
+  await app.keyboard.type("LCR");
+  await expect(words).toHaveValue("LCR");
+  const before = Number(await profiles(app).textContent());
+  await click(app, [20, -50]);
+  await added(1, "Text");
+  await expect(profiles(app)).toHaveText(String(before + 3));
+
+  await tool(app, "Airfoil").click();
+  await click(app, [-60, -60], [-20, -60]);
+  await expect(sketch.getByRole("status")).toHaveClass(/error/);
+  await app.keyboard.type("2412");
+  await click(app, [-20, -60]);
+  await expect(curves(app)).not.toHaveText(String(count));
+  count = Number(await curves(app).textContent());
+  await sketch.getByLabel("Or a .dat file with its coordinates").setInputFiles({
+    name: "plate.dat", mimeType: "text/plain",
+    buffer: Buffer.from("Plate\n1 0\n0.5 0.06\n0.1 0.04\n0 0\n0.1 -0.03\n0.5 -0.04\n1 0\n"),
+  });
+  await click(app, [-60, -80], [-20, -80]);
+  await expect(curves(app)).not.toHaveText(String(count));
+  await expect(app.getByRole("alert")).toHaveCount(0);
+});
+
+test("a circle touches two or three curves", async ({ app }) => {
+  await create(app, "Tangent");
+  await sketchOn(app, "XY");
+  await tool(app, "Line").click();
+  await click(app, [0, 0], [60, 0]);
+  await app.keyboard.press("Escape");
+  await click(app, [0, 60], [0, 0]);
+  await click(app, [60, 0], [0, 60]);
+  await expect(curves(app)).toHaveText("3");
+  await tool(app, "2-tangent circle").click();
+  await click(app, [30, 0], [30, 0]);
+  await expect(panel(app, "Sketch").getByRole("status")).toHaveText("This curve is chosen already.");
+  await click(app, [0, 30]);
+  await app.mouse.move(...(await pixel(app, 5, 5)));
+  await expect(view(app).locator(".marks .curve.new")).toHaveCount(1);
+  await expect(curves(app), "a preview only").toHaveText("3");
+  await click(app, [5, 5]);
+  await expect(curves(app)).toHaveText("4");
+  await tool(app, "3-tangent circle").click();
+  await click(app, [40, 0], [0, 40], [30, 30]);
+  await expect(curves(app)).toHaveText("5");
+  await expect(app.getByRole("alert")).toHaveCount(0);
+});
+
+test("a sketch lies over a scan or a curved body, and stands across the scan for a fin", async ({ app }) => {
+  await createWithScan(app, "Surfaces");
+  const pick = async (fin = false) => {
+    await open(app, "Create", "Sketch");
+    if (fin) await panel(app, "Sketch").getByLabel("Across the surface, for a fin").check();
+    const box = (await view(app).boundingBox())!;
+    await app.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(curves(app)).toHaveText("0");
+    await still(app);
+  };
+  const line = view(app).locator(".marks .curve.surface");
+  await pick();
+  await expect(line).toHaveCount(0);
+  await tool(app, "Rectangle").click();
+  await click(app, [-10, -10], [10, 10]);
+  await expect(profiles(app)).toHaveText("1");
+  await panel(app, "Sketch").getByRole("button", { name: "Finish sketch" }).click();
+
+  // Its line shows where the scan is, and the origin is on it.
+  await app.keyboard.press("F6");
+  await still(app);
+  await pick(true);
+  await expect(line).not.toHaveCount(0);
+  await tool(app, "Rectangle").click();
+  await click(app, [-2, -10], [20, 10]);
+  await expect(profiles(app)).toHaveText("1");
+  await panel(app, "Sketch").getByRole("button", { name: "Finish sketch" }).click();
+
+  // The round side of a cylinder: the sketch faces the viewer.
+  await part(app).first().click();
+  await app.keyboard.press("Delete");
+  await expect(part(app)).toHaveCount(2);
+  await open(app, "Create", "Cylinder");
+  await panel(app, "Cylinder").getByLabel("Height").fill("90");
+  await app.keyboard.press("Enter");
+  await expect(chip(app, "Cylinder1")).toBeVisible();
+  await app.keyboard.press("F6");
+  await still(app);
+  await pick();
+  await tool(app, "Circle").click();
+  await click(app, [0, 0], [4, 0]);
+  await expect(profiles(app)).toHaveText("1");
 });
 
 test("closed areas are extruded and revolved, and the sketch is edited without them", async ({ app }) => {
