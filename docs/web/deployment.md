@@ -14,16 +14,20 @@ There is no HTTPS yet, so everything crosses the private network unencrypted. Do
 
 ## Install or update
 
-On the development machine, from a clean commit:
+Use the [GMK lab](remote.md) for all routine builds and tests. Push the reviewed Web commit.
+The SSH client can run from a separate worktree. Record the job ID and wait for the full result.
 
 ```bash
-deploy/web/bundle                 # builds linux/amd64, runs the tests inside the image, writes build/bundle/<commit>
-deploy/web/ship <server> --address <address of the server> --watch http://<another service on the server>/
+deploy/web/remote gmk build "$sha"
+deploy/web/remote gmk status "$job"
+deploy/web/remote gmk ship "$job" "$sha"   # verification only
 ```
 
-`bundle` needs Docker with buildx. `DOCKER="colima ssh -p <profile> -- docker"` uses the one inside a Colima machine.
-
-`ship` copies the bundle and runs `aerocad_release.py deploy-staging` with sudo:
+For an explicitly authorized update of existing staging use the same ship command with
+`--apply`. This reuses the tested archive on the server and asks for operator sudo.
+For first installation or settings changes an operator can still run the release tool directly
+with `--address`, `--login`, `--solver` and `--watch`. The original `bundle` and `ship` scripts
+remain available for compatibility. The release tool runs these checks and actions.
 
 1. **Preflight**: architecture, Docker and Compose, a free port, free space where Docker really keeps images
    (twice the image plus 5 GB) and for projects (5 GB), 4 GB of available memory, the marker of the data
@@ -64,7 +68,8 @@ On the server, `sudo python3 aerocad-bundles/<commit>/aerocad_release.py <comman
 The first backup names the target: `backup --repository rclone:<remote>:<folder> --rclone-config <file>`. The
 repository gets a key of its own in `config/restic.key`. **Keep a copy of that key elsewhere**, without it the
 backups cannot be read. When the first backup is interrupted, run it again: it goes on with the repository it made, and
-refuses one that this key does not open. Backups are started by hand; there is no timer yet.
+refuses one that this key does not open. For daily backups and weekly restore checks, install the
+[optional systemd timers](automated-backup.md) separately.
 
 ## Folders on the server
 

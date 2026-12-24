@@ -5,7 +5,8 @@ What the browser version needs from the desktop application, grouped by workflow
 the interaction, and logic that today lives in Qt classes. A row is done only with a browser test.
 
 State: **done** (browser test in `web/tests`), **planned** (milestone of [PLAN.md](https://github.com/FlappedEar/AeroCAD/blob/main/PLAN.md)),
-**internal** (never offered to the browser). Owner of all rows until reassigned: Claude, under epic CAD-307.
+**internal** (never offered to the browser). Codex coordinates Web integration and owns the CAD-346 handoff under CAD-307.
+The implementation column tracks browser coverage. Independent review, merge and deployment are separate gates.
 
 | Workflow | Commands | Logic only in Qt / QML today | Stage | State |
 |---|---|---|---|---|
@@ -33,6 +34,18 @@ State: **done** (browser test in `web/tests`), **planned** (milestone of [PLAN.m
 | Preferences, command search, shortcuts | none | `Preferences`, `CommandSearch`, `ShortcutsDialog` | M8 | planned |
 | Engine administration | `simulation.set_engine/install_engine/environment/propose_run/import/delete` | engine panel | | internal; deletion of runs returns as a server action |
 | Introspection | `commands.list` | | | internal |
+
+## M4 checks for a candidate
+
+- `features.spec.ts` covers cancelled previews, historical face picks, rollback and timeline edits.
+- `sketch.spec.ts` covers navigation without drawing, planar and surface sketches, delayed picks, dimensions,
+  constraints, dragging and curve tools. The scan intersection guides a fin sketch. Generating the fin is M5.
+- `kinds.spec.ts` and `server/tests/test_projects.py` exercise feature regeneration, planes, axes and parameters.
+  Some features use API setup before the browser edit. Direct creation by hand on every platform remains unverified.
+- `move.spec.ts` checks the original pivot, signed and compound rotations, scale, pending moves, Undo and Redo,
+  saving, restoring an edited step and reopening it after a second restart.
+- Across releases, verify the saved timeline. The undo stack belongs to the live worker.
+  A completed run on Linux provides no measurement of private scan performance on the Mac.
 
 ## Rules found while reading the Qt code
 

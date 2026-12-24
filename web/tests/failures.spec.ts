@@ -295,3 +295,43 @@ test("a server that dies during a save keeps the previous save", async ({ app, s
   await expect(part(app)).toHaveText("After the restart");
   await save(app);
 });
+
+test("a new project waits for the login check before accepting a name", async ({ page, server }) => {
+  // A fresh browser with no session. Hold the real response until the page has rendered.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const request = page.waitForRequest("**/api/v1/projects");
+  await page.route("**/api/v1/projects", async (route) => {
+    await held;
+    await route.continue();
+  }, { times: 1 });
+  await page.goto(server.url);
+  await request;
+  const name = page.getByLabel("Name of the new project");
+  try {
+    await expect(name).toHaveCount(0);
+    await expect(page.getByRole("status")).toHaveText("Loading projects…");
+    await page.screenshot({ path: test.info().outputPath("project-loading.png") });
+  } finally {
+    release();
+  }
+  const password = page.getByLabel("Password");
+  await expect(password.or(name)).toBeVisible();
+  if (await password.isVisible()) {
+    await password.fill(server.password);
+    await password.press("Enter");
+  }
+  await name.fill("Modify");
+  await name.press("Enter");
+  await expect(page.getByRole("region", { name: "Timeline" })).toBeVisible();
+});
+
+test("a failed project list can be retried before creating a project", async ({ app }) => {
+  await app.route("**/api/v1/projects", (route) => route.abort(), { times: 1 });
+  await app.reload();
+  await expect(app.getByRole("alert")).toContainText("The server does not answer");
+  await expect(app.getByLabel("Name of the new project")).toHaveCount(0);
+  await app.getByRole("button", { name: "Retry" }).click();
+  await expect(app.getByLabel("Name of the new project")).toBeVisible();
+  await expect(app.getByRole("alert")).toHaveCount(0);
+});

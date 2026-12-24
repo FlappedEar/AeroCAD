@@ -4,6 +4,20 @@
 
 Reference commit [9dc769b](https://github.com/FlappedEar/AeroCAD/commit/9dc769b21b727f536f3ec629ba0882b4e4e2af8e). Local HEAD and origin/main matched this revision at handoff. Recheck before starting. The owner has selected a browser-only product with server-side CAD and CFD on GMK.
 
+## Integration checkpoint · 24 December 2026
+
+Codex has taken over CAD-346. The review stack through CAD-345 includes the earlier Web fixes.
+The M4 candidate adds modelling tools, construction geometry, surface sketches and editable body moves.
+It also includes scheduled backups, the isolated GMK lab and the desktop layout regressions.
+Use [the parity matrix](docs/web/parity.md) and [the lab procedure](docs/web/remote.md) to verify a
+single pushed revision. See CAD-307 for job IDs, review findings and remaining acceptance checks.
+Integration does not change staging or activate backup timers. Keep independent review and both CI
+platforms as merge conditions. Do not merge the earlier QA snapshots.
+
+Next, start M5 from a surface sketch on the dome fixture. Carry the sketch and scan references through
+regeneration, make a lip and a fin, compare variants, then validate exports and reimport STL and STEP.
+Keep the solver restart experiment in every full lab build. The complete wind tunnel UI remains M6.
+
 ## 1. What the user must be able to do
 
 Open a browser over LAN or VPN, load a bumper scan, sketch a lip on the curved surface, shape the ridge and fade-out, compare the baseline and modified configuration in a wind tunnel, then export a printable part. Close the browser while OpenFOAM runs. Return from another computer to the same project, settings, progress and results.

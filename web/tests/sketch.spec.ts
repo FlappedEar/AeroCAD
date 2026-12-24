@@ -335,6 +335,7 @@ test("a sketch lies over a scan or a curved body, and stands across the scan for
   await still(app);
   await pick(true);
   await expect(line).not.toHaveCount(0);
+  await app.screenshot({ path: test.info().outputPath("surface-sketch.png") });
   await tool(app, "Rectangle").click();
   await click(app, [-2, -10], [20, 10]);
   await expect(profiles(app)).toHaveText("1");

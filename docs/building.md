@@ -1,5 +1,8 @@
 # Building AeroCAD
 
+For AeroCAD Web use the [remote GMK build and test workflow](web/remote.md).
+The commands below cover the desktop reference and standalone engine development.
+
 Requirements: CMake 3.24+, Ninja, a C++20 compiler (MSVC 2022, Apple clang 15+, GCC 13+),
 Qt 6.4+ with Qt Quick 3D and Qt Shader Tools (CI uses Qt 6.8), Open CASCADE 7.6+
 (CI uses 8.0 from vcpkg).

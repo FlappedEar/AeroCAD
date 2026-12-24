@@ -2,8 +2,8 @@
 #
 # Fast gate for every pull request and push to main: does it compile (warnings are
 # errors) and do the unit tests pass, on Linux (distribution packages) and macOS Apple
-# Silicon (Homebrew). No packaging and no GUI tests; the app smoke test
-# (ctest -L gui) and the OpenFOAM run (ctest -L openfoam) are for local runs.
+# Silicon (Homebrew). Desktop GUI runs use the separate manual dispatch. The GMK lab
+# runs the release, browser and OpenFOAM checks.
 name: CI
 
 on:
@@ -13,6 +13,11 @@ on:
     branches: [main]
     paths-ignore: ["**.md", "docs/**", "LICENSE", ".clang-format"]
   workflow_dispatch:
+    inputs:
+      desktop_gui:
+        description: Run the complete Linux GUI suite separately from the fast gate
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -24,9 +29,9 @@ permissions:
 
 jobs:
   linux:
-    name: Linux (Ubuntu 24.04)
+    name: ${{ inputs.desktop_gui && 'Desktop GUI (Xvfb)' || 'Linux (Ubuntu 24.04)' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: ${{ inputs.desktop_gui && 90 || 20 }}
     steps:
       - uses: actions/checkout@v5
       - name: Install dependencies
@@ -50,13 +55,34 @@ jobs:
         run: cmake --preset release -DAEROCAD_WARNINGS_AS_ERRORS=ON -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache
       - name: Build
         run: cmake --build --preset release --parallel
+      - name: Desktop workflow tests
+        if: inputs.desktop_gui
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          LP_NUM_THREADS: "2"
+        run: |
+          sudo apt-get install -y --no-install-recommends xvfb xauth xkb-data libxcb-cursor0 libglx-mesa0 \
+            libqt6svg6 qml6-module-qt-labs-folderlistmodel qml6-module-qt-labs-settings qml6-module-qtqml qml6-module-qtqml-models
+          xvfb-run -a -s "-screen 0 1600x1000x24 -dpi 96" \
+            ctest --test-dir build/release --output-on-failure --no-tests=error -L gui --parallel 1
+      - name: Keep GUI logs and screenshots
+        if: always() && inputs.desktop_gui
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-gui
+          retention-days: 7
+          path: |
+            build/release/src/app/*.png
+            build/release/Testing/Temporary/LastTest.log
       - name: Unit tests
+        if: ${{ !inputs.desktop_gui }}
         run: ctest --test-dir build/release --output-on-failure -LE "gui|openfoam" --parallel 4
       - name: ccache stats
         if: always()
         run: ccache --show-stats
 
   macos:
+    if: ${{ !inputs.desktop_gui }}
     name: macOS Apple Silicon (Homebrew)
     runs-on: macos-15
     timeout-minutes: 30
@@ -84,6 +110,7 @@ jobs:
         run: ccache --show-stats
 
   web:
+    if: ${{ !inputs.desktop_gui }}
     name: AeroCAD Web
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -96,7 +123,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends ninja-build ccache \
             libocct-data-exchange-dev libocct-modeling-algorithms-dev libocct-foundation-dev \
             libocct-modeling-data-dev libocct-ocaf-dev libocct-visualization-dev libtbb-dev \
-            nlohmann-json3-dev libpugixml-dev
+            nlohmann-json3-dev libpugixml-dev restic rclone
       - uses: ./.github/actions/ccache
         with:
           key: web
@@ -115,7 +142,9 @@ jobs:
         working-directory: server
         run: |
           pip install -e ".[test]"
-          ruff check . ../deploy/web/aerocad_release.py && ruff format --check . ../deploy/web/aerocad_release.py
+          ruff check . ../deploy/web/aerocad_release.py ../deploy/web/backup
+          ruff format --check . ../deploy/web/aerocad_release.py ../deploy/web/backup
+          systemd-analyze verify ../deploy/web/backup/aerocad-backup@backup.service ../deploy/web/backup/*.timer
           python -m pytest
       - uses: actions/setup-node@v5
         with:
@@ -131,3 +160,16 @@ jobs:
           npm run build
           npx playwright install --with-deps chromium
           npm test
+      - name: Keep browser evidence from public fixtures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-evidence
+          retention-days: 7
+          if-no-files-found: ignore
+          path: |
+            build/playwright/**/move-recovered.png
+            build/playwright/**/light.png
+            build/playwright/**/dark.png
+            build/playwright/**/surface-sketch.png
+            build/playwright/**/project-loading.png

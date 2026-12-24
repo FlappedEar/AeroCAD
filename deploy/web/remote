@@ -1,0 +1,669 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Submit a published Git commit to the dedicated AeroCAD Linux lab."""
+
+import argparse
+import contextlib
+import fcntl
+import gzip
+import hashlib
+import io
+import json
+import os
+import re
+import secrets
+import shlex
+import shutil
+import signal
+import subprocess as sp
+import sys
+import threading
+import time
+import traceback
+import zipfile
+from pathlib import Path
+
+BASE = Path("/srv/lab/aerocad")
+SELF = Path(sys.argv[0]).resolve()
+CG = Path(f"/sys/fs/cgroup/user.slice/user-{os.getuid()}.slice")
+REPO = "https://github.com/FlappedEar/AeroCAD.git"
+SHA = r"[0-9a-f]{40}"
+JOB = r"[0-9]{8}T[0-9]{6}-[0-9a-f]{10}"
+GIB = 1024**3
+
+
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def read(*cmd, **kw):
+    return sp.check_output(cmd, text=True, **kw).strip()
+
+
+def run(*cmd, **kw):
+    sp.run(cmd, check=True, **kw)
+
+
+def write(path, obj):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(obj, indent=2) + "\n")
+    tmp.replace(path)
+
+
+def storage():
+    info = json.loads(read("docker", "info", "--format", "{{json .}}"))
+    require(os.path.ismount(BASE.parent) and os.uname().machine == "x86_64", "Missing lab mount or wrong CPU")
+    require(
+        info["DockerRootDir"] == str(BASE / "cache/docker")
+        and "name=rootless" in info["SecurityOptions"]
+        and info["CgroupDriver"] == "systemd"
+        and info["Driver"] == "overlay2"
+        and (BASE / "cache/docker").resolve() == BASE / "cache/docker",
+        "Wrong Docker",
+    )
+    return info
+
+
+def preflight():
+    info = storage()
+    quota, period = (CG / "cpu.max").read_text().split()
+    memory = int((CG / "memory.max").read_text())
+    available = int(re.search(r"MemAvailable:\s+(\d+)", Path("/proc/meminfo").read_text())[1]) * 1024
+    free = shutil.disk_usage(BASE).free
+    load = os.getloadavg()[0]
+    print(
+        f"CPU {int(quota) / int(period)}, memory {memory / GIB} GiB, available {available / GIB:.1f} GiB,"
+        f" free {free / GIB:.1f} GiB, load {load:.2f}, storage {info['DockerRootDir']} {info['Driver']}"
+    )
+    require(
+        free > 22 * GIB and available > memory + 4 * GIB and load < os.cpu_count() * 0.75,
+        "Insufficient disk, memory or CPU headroom",
+    )
+
+
+class Job:
+    def __init__(self, key):
+        require(re.fullmatch(JOB, key), "Invalid job ID")
+        self.key = key
+        self.unit = "aerocad-" + key
+        self.work = BASE / "builds" / key
+        self.data = BASE / "test-data" / key
+        self.out = BASE / "artifacts" / key
+        self.log = BASE / "logs" / (key + ".log")
+        self.path = BASE / "logs" / (key + ".json")
+        self.state = json.loads(self.path.read_text()) if self.path.exists() else {}
+        self.project = "aerolab-" + key.lower()
+        self.images = set()
+
+    def update(self, **kw):
+        self.state.update(kw)
+        write(self.path, self.state)
+
+    def submit(self, args):
+        # Do not let a concurrent expiry see a queued record before systemd has
+        # registered its unit. Submission must not wait on the build queue.
+        with self.log.open("x") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            self.launch(args)
+
+    def launch(self, args):
+        self.update(
+            job=self.key,
+            commit=args.commit,
+            jobs=args.jobs,
+            compileOcct=args.compile_occt,
+            mode=args.command,
+            previous=args.previous,
+            controller=SELF.name,
+            status="queued",
+            boot=boot_id(),
+            tests={},
+            artifacts=str(self.out),
+        )
+        try:
+            run(
+                "systemd-run",
+                "--user",
+                "--collect",
+                "--quiet",
+                "--unit",
+                self.unit,
+                "-p",
+                "RuntimeMaxSec=3h",
+                "-p",
+                "TimeoutStopSec=90",
+                "-p",
+                "KillMode=mixed",
+                "-p",
+                f"StandardOutput=append:{self.log}",
+                "-p",
+                "StandardError=inherit",
+                *["--setenv=" + k + "=" + os.environ[k] for k in ("TMPDIR", "DOCKER_HOST", "PATH")],
+                "/usr/bin/python3",
+                "-I",
+                "-B",
+                "-u",
+                SELF,
+                "_worker",
+                self.key,
+            )
+        except Exception:
+            self.update(status="failed")
+            raise
+        print(self.path.read_text())
+
+    @contextlib.contextmanager
+    def step(self, name):
+        start = time.monotonic()
+        print(f"\n--- {name} ---")
+        self.update(step=name)
+        offset = self.log.stat().st_size
+        try:
+            yield
+        except BaseException:
+            self.state["tests"][name] = "failed"
+            raise
+        else:
+            with self.log.open("rb") as stream:
+                stream.seek(offset)
+                output = stream.read().decode(errors="replace")
+            results = re.findall(
+                r"(?m)^(?:All tests passed.*|Ahmed 25 deg,.*|100% tests passed.*| *[0-9]+ (?:passed|skipped).*)$",
+                output,
+            )
+            if results:
+                self.state.setdefault("results", {})[name] = [line.strip() for line in results]
+            if name in {"openfoam-box", "openfoam-ahmed"} and "All tests passed" not in output:
+                self.state["tests"][name] = "failed"
+                raise RuntimeError(f"No successful solver assertions in {name}")
+            self.state["tests"][name] = "passed"
+        finally:
+            elapsed = round(time.monotonic() - start, 2)
+            self.state.setdefault("seconds", {})[name] = elapsed
+            print(f"{name}: {self.state['tests'][name]} ({elapsed}s)")
+            self.update()
+
+    def source(self, sha):
+        src = self.work / sha
+        src.mkdir()
+        git = ["git", "-C", src]
+        run(*git, "init", "-q")
+        run(*git, "fetch", "--no-tags", "--depth=1", REPO, sha)
+        require(read(*git, "rev-parse", "FETCH_HEAD^{commit}") == sha, "Commit mismatch")
+        run(*git, "checkout", "-q", "--detach", sha)
+        require(not read(*git, "status", "--porcelain"), "Unexpected checkout changes")
+        return src
+
+    def build(self, src, target, tag, extra=""):
+        recipe = (src / "deploy/web/Dockerfile").read_text()
+        # Support published Web commits predating the lab without modifying their tree.
+        require("cmake --build build" in recipe, "Review compiler parallelism for the new Dockerfile")
+        recipe = recipe.replace("cmake --build build", f"cmake --build build --parallel {self.state['jobs']}")
+        if self.state["compileOcct"] and src.name == self.state["commit"]:
+            from checks import compile_occt
+
+            recipe = compile_occt(recipe, self.state["jobs"])
+        stamp = read("git", "-C", src, "show", "-s", "--format=%cI", src.name)
+        run(
+            "docker",
+            "buildx",
+            "build",
+            "--builder",
+            "default",
+            "--platform",
+            "linux/amd64",
+            "--progress=plain",
+            "--provenance=false",
+            "--load",
+            "--target",
+            target,
+            "-t",
+            tag,
+            "--build-arg",
+            f"COMMIT={src.name}",
+            "--build-arg",
+            f"COMMIT_TIME={stamp}",
+            "-f",
+            "-",
+            src,
+            input=(recipe + "\n" + extra).encode(),
+        )
+
+    def container(self, image, *cmd):
+        return [
+            "docker",
+            "run",
+            "--rm",
+            "--label",
+            f"aerolab={self.key}",
+            "--network",
+            "none",
+            "--memory",
+            "9g",
+            "--pids-limit",
+            "768",
+            image,
+            *cmd,
+        ]
+
+    def package(self, src, out):
+        image = "aerocad-web:" + src.name
+        with self.step("release-" + src.name[:10]):
+            self.build(src, "release", image)
+            self.images.add(image)
+            info = json.loads(read("docker", "image", "inspect", image))[0]
+            require(
+                info["Architecture"] == "amd64"
+                and info["Config"]["Labels"]["org.opencontainers.image.revision"] == src.name,
+                "Wrong release image",
+            )
+            if src.name == self.state["commit"]:
+                self.update(imageId=info["Id"])
+            run(
+                *self.container(
+                    image, "python", "-m", "aerocad_server.selftest", "/app/fixture/dome_scan.stl"
+                )
+            )
+            formats = json.loads(
+                read(
+                    *self.container(
+                        image,
+                        "python",
+                        "-c",
+                        "import json,subprocess; from aerocad_server.store import FORMAT; "
+                        "v=json.loads(subprocess.check_output(['/app/bin/aerocad-worker','--version'])); "
+                        "print(json.dumps(dict(catalogueFormat=FORMAT,projectFormat=v['projectFormat'])))",
+                    )
+                )
+            )
+            out.mkdir()
+            for name in ("compose.yaml", "solver.sh", "aerocad_release.py"):
+                shutil.copyfile(src / "deploy/web" / name, out / name)
+            with sp.Popen(["docker", "save", image], stdout=sp.PIPE) as export:
+                with gzip.open(out / "image.tar.gz", "wb", compresslevel=1) as stream:
+                    shutil.copyfileobj(export.stdout, stream, 1024**2)
+                require(export.wait() == 0, "Image export failed")
+            write(
+                out / "manifest.json",
+                dict(
+                    commit=src.name,
+                    imageId=info["Id"],
+                    imageBytes=info["Size"],
+                    layers=info["RootFS"]["Layers"],
+                    files={p.name: digest(p) for p in out.iterdir()},
+                    **formats,
+                ),
+            )
+            print(src.name, info["Id"], out)
+
+    def pipeline(self):
+        self.out.mkdir()
+        self.data.mkdir()
+        src = self.work / self.state["commit"]
+        if not self.state["compileOcct"]:
+            self.work.mkdir()
+            with self.step("checkout"):
+                src = self.source(self.state["commit"])
+        self.package(src, self.out / "bundle")
+        self.update(manifest=digest(self.out / "bundle/manifest.json"))
+        if self.state["mode"] != "quick":
+            import checks
+
+            checks.suites(self, src)
+            if self.state["mode"] == "build":
+                checks.rehearse(self, src)
+
+        with self.step("gateway"):
+            tag = self.project + ":check"
+            # Gateway integration tests on newer Web branches import the same BREP
+            # fixtures as the browser and worker. Keep them out of the release.
+            self.build(src, "gateway", tag, "FROM check AS gateway\nCOPY web/tests /check/web/tests\n")
+            # Discover tests from the requested tree, including CAD-333 once integrated.
+            if (src / "server/tests/test_automated_backup.py").is_file():
+                run(
+                    *self.container(
+                        tag,
+                        "sh",
+                        "-ec",
+                        "command -v restic && command -v rclone && test -f tests/test_automated_backup.py",
+                    )
+                )
+                self.update(scheduledBackupTests=True)
+            run(*self.container(tag))
+
+    def cleanup(self):
+        for label in (f"aerolab={self.key}", f"com.docker.compose.project={self.project}"):
+            ids = read("docker", "ps", "-aq", "--filter", "label=" + label).split()
+            if ids:
+                run("docker", "rm", "-f", *ids)
+        networks = read(
+            "docker", "network", "ls", "-q", "--filter", "label=com.docker.compose.project=" + self.project
+        ).split()
+        if networks:
+            run("docker", "network", "rm", *networks)
+        for tag in read(
+            "docker", "image", "ls", self.project, "--format", "{{.Repository}}:{{.Tag}}"
+        ).split():
+            if tag.startswith(self.project + ":"):
+                run("docker", "image", "rm", "--no-prune", tag)
+        # Promotion reloads the immutable archive, never a mutable daemon tag.
+        for image in self.images:
+            run("docker", "image", "rm", "--no-prune", image)
+        # Bind mounts can contain files owned by subordinate UIDs.
+        if self.data.exists():
+            run("rootlesskit", "--net=host", "rm", "-rf", "--one-file-system", "--", self.data)
+        if self.work.exists():
+            shutil.rmtree(self.work)
+
+    def prepare_occt(self):
+        # A cold distro build can take much longer than a Web iteration. It owns
+        # only a job-specific tag and a separate compiler cache, never a release.
+        with (BASE / "builds/occt.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            preflight()
+            self.work.mkdir()
+            with measure(self, "sourceResources"):
+                with self.step("checkout"):
+                    src = self.source(self.state["commit"])
+                with self.step("compile-occt"):
+                    self.build(src, "occt", self.project + ":occt")
+
+    def worker(self):
+        print(self.state)
+        start = time.monotonic()
+        result = "failed"
+
+        def cancel(*_):
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            raise InterruptedError("Cancelled")
+
+        signal.signal(signal.SIGTERM, cancel)
+        cleaned = False
+        try:
+            if self.state["compileOcct"]:
+                self.update(status="preparing")
+                self.prepare_occt()
+                self.update(status="queued")
+            queued = time.monotonic()
+            with (BASE / "builds/queue.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                self.update(status="running", queueSeconds=round(time.monotonic() - queued, 2))
+                preflight()
+                expire()
+                try:
+                    with measure(self):
+                        self.pipeline()
+                finally:
+                    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+                    self.cleanup()
+                    cleaned = True
+                result = "passed"
+        except InterruptedError:
+            result = "cancelled"
+            print("Job cancelled")
+        except BaseException:
+            traceback.print_exc()
+            raise
+        finally:
+            try:
+                if not cleaned and self.state.get("compileOcct") and self.work.exists() and not self.images:
+                    storage()
+                    self.cleanup()
+            finally:
+                self.update(status=result, duration=round(time.monotonic() - start, 2))
+                print(self.path.read_text())
+
+
+@contextlib.contextmanager
+def measure(job, field="resources"):
+    def cpu():
+        return int((CG / "cpu.stat").read_text().split()[1]) / 1e6
+
+    done = threading.Event()
+    usage = {"peakMemoryBytes": 0, "peakCores": 0, "peakDiskGrowth": 0}
+    disk = shutil.disk_usage(BASE).free
+    begin, initial = time.monotonic(), cpu()
+
+    def sample():
+        last, total = begin, initial
+        while not done.wait(1):
+            now, used = time.monotonic(), cpu()
+            mem = int((CG / "memory.current").read_text())
+            usage["peakMemoryBytes"] = max(usage["peakMemoryBytes"], mem)
+            usage["peakCores"] = max(usage["peakCores"], round((used - total) / (now - last), 2))
+            usage["peakDiskGrowth"] = max(usage["peakDiskGrowth"], disk - shutil.disk_usage(BASE).free)
+            last, total = now, used
+
+    sampler = threading.Thread(target=sample, daemon=True)
+    sampler.start()
+    try:
+        yield
+    finally:
+        done.set()
+        sampler.join()
+        usage["cpuSeconds"] = round(cpu() - initial, 2)
+        usage["activeSeconds"] = round(time.monotonic() - begin, 2)
+        job.update(**{field: usage})
+
+
+def boot_id():
+    return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+
+
+def unit_stopped(job):
+    """Treat an unreachable manager or an incomplete reply as unknown, never as dead."""
+    try:
+        reply = sp.run(
+            [
+                "systemctl",
+                "--user",
+                "show",
+                "--property=LoadState,ActiveState,MainPID",
+                job.unit + ".service",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        fields = dict(line.split("=", 1) for line in reply.stdout.splitlines())
+    except (OSError, ValueError, sp.TimeoutExpired):
+        return False
+    if fields.get("MainPID") != "0":
+        return False
+    pair = fields.get("LoadState"), fields.get("ActiveState")
+    if pair == ("not-found", "inactive"):
+        return reply.returncode in (0, 4)
+    return reply.returncode == 0 and pair in {
+        ("loaded", "inactive"),
+        ("loaded", "failed"),
+    }
+
+
+def reconcile(job):
+    # The log exists before publication of the receipt. Lock it against launch.
+    if not job.log.is_file() or job.log.is_symlink():
+        return
+    with job.log.open("r") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        boot = job.state.get("boot")
+        if not boot or job.state.get("status") not in {
+            "queued",
+            "preparing",
+            "running",
+        }:
+            return
+        reboot = boot != boot_id()
+        if not reboot and not unit_stopped(job):
+            return
+        # A normal exit could have written a final receipt during systemctl show.
+        if Job(job.key).state != job.state:
+            return
+        # A reloaded Job owns no release tags. Never reconstruct them from its SHA.
+        job.cleanup()
+        job.update(status="failed", reason="Host reboot" if reboot else "Controller stopped")
+
+
+def expire():
+    # Run only with the queue lock held. Never infer ownership from a directory alone.
+    finished = 0
+    for path in sorted((BASE / "logs").glob("*.json"), reverse=True):
+        if not re.fullmatch(JOB, path.stem) or path.is_symlink() or not path.is_file():
+            continue
+        job = Job(path.stem)
+        if job.state.get("job") != job.key:
+            continue
+        if job.state.get("status") not in {"passed", "failed", "cancelled"}:
+            reconcile(job)
+            continue
+        age = (time.time() - path.stat().st_mtime) / 86400
+        finished += 1
+        if (age > 7 or finished > 24) and job.out.exists():
+            run(
+                "rootlesskit",
+                "--net=host",
+                "rm",
+                "-rf",
+                "--one-file-system",
+                "--",
+                job.out,
+            )
+        if age > 30:
+            job.log.unlink(missing_ok=True)
+            path.unlink()
+
+
+def lab(args):
+    if args.command in ("build", "quick", "test"):
+        Job(time.strftime("%Y%m%dT%H%M%S", time.gmtime()) + "-" + secrets.token_hex(5)).submit(args)
+    elif args.command == "clean":
+        with (BASE / "builds/queue.lock").open("a") as lock, (BASE / "builds/occt.lock").open("a") as occt:
+            for handle in (lock, occt):
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            storage()
+            expire()
+            run("docker", "buildx", "prune", "--builder", "default", "--filter", "until=168h", "-f")
+    elif args.command == "status" and not args.job:
+        for path in sorted((BASE / "logs").glob("*.json"))[-20:]:
+            print(json.dumps(json.loads(path.read_text())))
+    else:
+        job = Job(args.job)
+        require(job.state, "No such job")
+        if args.command == "screenshot":
+            files = list((job.out / "browser").rglob("result.png"))
+            require(
+                len(files) == 1 and not files[0].is_symlink() and files[0].resolve().is_relative_to(job.out),
+                "Expected one solver result screenshot",
+            )
+            sys.stdout.buffer.write(files[0].read_bytes())
+        elif args.command == "ship":
+            import promotion
+
+            promotion.export(job, args.commit, args.image)
+        elif args.command == "cancel":
+            require(job.state["status"] in {"preparing", "queued", "running"}, "Job already finished")
+            run("systemctl", "--user", "stop", job.unit)
+        elif args.command == "logs":
+            tail = ["tail", "-n", str(args.lines)]
+            if args.follow:
+                pid = read("systemctl", "--user", "show", "--property=MainPID", "--value", job.unit)
+                if pid.isdigit() and int(pid):
+                    tail.extend(["--pid=" + pid, "-f"])
+            run(*tail, job.log)
+        else:
+            print(job.path.read_text())
+
+
+def cli():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("host")
+    sub = p.add_subparsers(dest="command", required=True)
+    for name in ("build", "quick", "test"):
+        cmd = sub.add_parser(name)
+        cmd.add_argument("commit")
+        cmd.add_argument("--jobs", type=int, choices=range(1, 9), default=5)
+        cmd.add_argument("--previous")
+        cmd.add_argument(
+            "--compile-occt", action="store_true", help="rebuild pinned OCCT from Ubuntu sources"
+        )
+    sub.add_parser("status").add_argument("job", nargs="?")
+    sub.add_parser("cancel").add_argument("job")
+    sub.add_parser("clean")
+    logs = sub.add_parser("logs")
+    logs.add_argument("job")
+    logs.add_argument("-n", "--lines", type=int, default=80)
+    sub.add_parser("screenshot").add_argument("job")
+    logs.add_argument("-f", "--follow", action="store_true")
+    ship = sub.add_parser("ship", allow_abbrev=False)
+    ship.add_argument("job")
+    ship.add_argument("commit")
+    ship.add_argument("--apply", action="store_true")
+    ship.add_argument("--image", action="store_true", help=argparse.SUPPRESS)
+    args = p.parse_args()
+    if args.command == "logs" and args.lines < 1:
+        p.error("Supply a positive number of lines")
+    if args.command == "ship" and not re.fullmatch(SHA, args.commit):
+        p.error("Supply full commit SHA")
+    if args.command in ("build", "quick", "test") and (
+        not re.fullmatch(SHA, args.commit)
+        or (
+            args.previous
+            and (
+                args.command != "build"
+                or args.previous == args.commit
+                or not re.fullmatch(SHA, args.previous)
+            )
+        )
+    ):
+        p.error("Supply a full published SHA and, for build only, a distinct optional --previous SHA")
+    if args.host == "_lab":
+        return lab(args)
+    require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.@-]*", args.host), "Invalid SSH host")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        for name, file in (
+            ("__main__.py", SELF),
+            ("checks.py", SELF.parent / "lab/checks.py"),
+            ("promotion.py", SELF.parent / "lab/promotion.py"),
+        ):
+            archive.writestr(zipfile.ZipInfo(name), file.read_bytes())
+    code = buf.getvalue()
+    version = hashlib.sha256(code).hexdigest()
+    call = shlex.join(
+        ["sudo", "-n", "-u", "aerocad-lab", "/usr/local/bin/aerocad-lab", version, "_lab", *sys.argv[2:]]
+    )
+    upload = (
+        f'set -eu; cd {BASE}/control; umask 027; tmp=$(mktemp .upload.XXXXXXXX); cat >"$tmp"; '
+        f'chmod 640 "$tmp"; mv "$tmp" {version}'
+    )
+    if args.command == "ship":
+        require(not args.image, "Internal argument")
+        from lab import promotion
+
+        sp.run(["ssh", "-T", args.host, upload], input=code, check=True)
+        promotion.ship(args.host, call, args.commit, args.apply)
+    else:
+        sys.exit(
+            sp.run(["ssh", "-T", args.host, upload + "; exec " + call], input=code, check=False).returncode
+        )
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["_worker"]:
+        Job(sys.argv[2]).worker()
+    else:
+        try:
+            cli()
+        except (RuntimeError, ValueError, sp.CalledProcessError, BlockingIOError) as error:
+            sys.exit(str(error))
+        except KeyboardInterrupt:
+            sys.exit(130)
