@@ -88,6 +88,12 @@ class Simulations:
         entry.touch()
         fsync_dir(entry.parent)
 
+    def _waiting(self) -> int:
+        """Runs that wait for the solver. It removes the entry of a cancelled one only when it gets
+        there, but that one takes no time and no place."""
+        entries = (entry.name.split(".")[1:] for entry in (self.jobs / "queue").iterdir())
+        return sum(not self._stopped(self.jobs.joinpath(*run)) for run in entries)
+
     @staticmethod
     def _stopped(folder: Path) -> bool:
         return (folder / "aerocad.cancelled").exists()
@@ -203,7 +209,7 @@ class Simulations:
             part = next((p for p in s.state["parts"] if p["id"] == body.part), None)
             if part is None:
                 raise not_found("Part")
-            if sum(1 for _ in (self.jobs / "queue").iterdir()) + self._preparing >= MAX_QUEUED:
+            if self._waiting() + self._preparing >= MAX_QUEUED:
                 raise ApiError(503, "queue_full", "Too many simulations are waiting. Try again later")
             self.store.require_space(0, self.settings.min_free)
             self._preparing += 1

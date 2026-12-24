@@ -20,7 +20,7 @@ script only starts `Allrun` of a prepared case, watches it and records what beca
 
 | State | Meaning |
 |---|---|
-| `queued` | Handed over, waits for its turn. At most 5 wait, of all projects together |
+| `queued` | Handed over, waits for its turn. At most 5 wait, of all projects together; cancelled ones do not count |
 | `running` | OpenFOAM works on it; step, iteration and forces are shown |
 | `stopping` | Cancelled in the browser, OpenFOAM is ending |
 | `finished` | `Allrun` ended with code 0 and reported all steps. Only this state has final results |
