@@ -1284,3 +1284,22 @@ TEST_CASE("Automatic section picks skip hidden vertices and edges but keep visib
     const auto kept = state(worker).at("dimensions").at(0);
     CHECK(kept.at("value").get<double>() == Catch::Approx(0.0).margin(1e-8));
 }
+
+TEST_CASE("A section face thickness and its saved dimension start under the cursor", "[worker]")
+{
+    Worker worker;
+    execute(worker, "feature.box", {{"size", {10, 4, 2}}});
+    const Json section{{"origin", {0, 0, 1.9}}, {"normal", {0, 0, 1}}};
+    const Json ray{{"origin", {3, -10, 1.5}}, {"direction", {0, 1, 0}}, {"tolerance", 0.1}};
+    const Json picks = Json::array({ray});
+    const auto hit =
+        ask(worker, {{"id", 1}, {"op", "measure"}, {"picks", picks}, {"section", section}}).header.at("data");
+    REQUIRE(hit.at("a").at("kind") == "face");
+    const auto checkEndpoints = [](const Json& result) {
+        CHECK(result.at("pointA") == Json::array({3, 0, 1.5}));
+        CHECK(result.at("pointB") == Json::array({3, 4, 1.5}));
+    };
+    checkEndpoints(hit.at("thickness"));
+    execute(worker, "inspect.add_dimension", {{"picks", picks}, {"section", section}, {"show", "thickness"}});
+    checkEndpoints(state(worker).at("dimensions").at(0));
+}
