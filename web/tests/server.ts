@@ -50,6 +50,7 @@ export class Server {
           AEROCAD_JOBS: this.jobs,
           AEROCAD_REQUIRE_MARKER: "0",
           AEROCAD_MIN_FREE: "0",
+          AEROCAD_COMMAND_TIMEOUT: "30", // an operation that hangs is reported by the test that asked for it
           AEROCAD_MAX_WORKERS: "32", // the tests leave unsaved projects behind
         },
       });

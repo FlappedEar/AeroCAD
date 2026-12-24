@@ -217,6 +217,7 @@ dd { text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-n
 .menu {
   position: fixed; inset: auto; margin: 0; padding: 4px; width: 208px; color: inherit;
   background: var(--raised); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow);
+  max-height: calc(100vh - 16px); overflow: auto;
 }
 .menu .tool { width: 100%; }
 .menu kbd { margin-left: auto; font: inherit; font-size: 11px; color: var(--muted); }
@@ -261,6 +262,9 @@ dd { text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-n
 .panel .constraints li { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; padding: 2px 0; }
 .panel .constraints button.chosen { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; font-weight: 400; }
 .panel .constraints span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.panel .parameters { margin: 0; padding: 0; list-style: none; }
+.panel .parameters li { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; }
+.panel .parameters p { grid-column: 1 / -1; margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .panel .low { align-self: end; }
 .panel form > p { margin: 0; }
 .panel progress { width: 100%; accent-color: var(--accent); }

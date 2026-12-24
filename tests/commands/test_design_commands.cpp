@@ -7,6 +7,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -6176,4 +6177,57 @@ TEST_CASE("Design commands: Full Round fillet", "[commands][cad]")
     // Without full_round a radius is still required, and full_round is a boolean.
     CHECK_FALSE(s.execute("feature.fillet", {{"body", 1}, {"edges", {lower}}}).ok);
     CHECK_FALSE(s.execute("feature.fillet", {{"body", 1}, {"edges", {lower, upper}}, {"full_round", "yes"}}).ok);
+}
+
+TEST_CASE("Design commands: a newly picked reference replaces the old one when a feature is edited (CAD-346)",
+          "[commands][cad]")
+{
+    commands::Session s;
+    const auto box = run(s, "feature.box", {{"size", {20, 10, 5}}}).at("id");
+    const auto plane = run(s, "feature.plane", {{"base", "YZ"}, {"offset", 4}}).at("id");
+    const auto sizes = [&] {
+        std::vector<double> out;
+        const Json list = run(s, "timeline.list");
+        for (const auto& b : list.at("bodies"))
+            out.push_back(b.at("volume").get<double>());
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    const auto params = [&](const Json& id) {
+        const Json list = run(s, "timeline.list");
+        for (const auto& f : list.at("features"))
+            if (f.at("id") == id)
+                return f.at("params");
+        return Json();
+    };
+
+    // A construction plane gives way to a face. The old one used to win without a word.
+    const auto split = run(s, "feature.split", {{"body", box}, {"plane", {{"plane", plane}}}}).at("id");
+    CHECK(sizes()[0] == Approx(4 * 10 * 5));
+    const auto other = run(s, "feature.box", {{"corner", {6, 40, 0}}, {"size", {10, 10, 5}}}).at("id");
+    run(s, "timeline.move_feature", {{"id", other}, {"position", 2}});
+    run(s, "feature.edit", {{"id", split}, {"params", {{"plane", {{"body", other}, {"point", {6, 45, 2}}}}}}});
+    CHECK(params(split).at("plane").contains("plane") == false);
+    CHECK(sizes()[0] == Approx(6 * 10 * 5));
+    run(s, "feature.edit", {{"id", split}, {"params", {{"plane", {{"plane", plane}}}}}});
+    CHECK(params(split).at("plane") == Json{{"plane", plane}});
+    CHECK(sizes()[0] == Approx(4 * 10 * 5));
+
+    // The notes that help to find an edge again belong to that edge.
+    const auto axis = run(s, "feature.axis", {{"edge", {{"body", other}, {"point", {6, 45, 5}}}}}).at("id");
+    const Json first = params(axis).at("edge");
+    REQUIRE(first.contains("relative"));
+    run(s, "feature.edit", {{"id", axis}, {"params", {{"edge", {{"body", other}, {"point", {11, 40, 5}}}}}}});
+    const Json second = params(axis).at("edge");
+    CHECK(second.at("point") == Json{11, 40, 5});
+    REQUIRE(second.contains("relative"));
+    CHECK(second.at("relative") != first.at("relative"));
+    CHECK(std::abs(second.at("direction")[0].get<double>()) == Approx(1.0));
+
+    // A patch that does not say what it refers to still changes one field of the old reference.
+    const auto pull = run(s, "feature.replace_face",
+                          {{"body", other}, {"faces", {{{"point", {11, 45, 5}}}}}, {"to", {{"plane", "XY"}, {"offset", 7}}}})
+                          .at("id");
+    run(s, "feature.edit", {{"id", pull}, {"params", {{"to", {{"offset", 9}}}}}});
+    CHECK(params(pull).at("to") == Json{{"plane", "XY"}, {"offset", 9}});
 }

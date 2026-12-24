@@ -3054,9 +3054,9 @@ void registerFeatureCommands(CommandRegistry& r)
                   Json patch = params.at("params");
                   if (const auto* f = d.feature(id); f != nullptr && patch.is_object()) {
                       Json merged = f->params;
-                      merged.merge_patch(patch);
+                      cad::Design::mergeParams(merged, patch);
                       const Json described = describeTopologyRefs(d, f->type, merged);
-                      for (const char* key : {"edges", "faces", "to"})
+                      for (const char* key : {"edges", "faces", "to", "edge", "face", "tangent"})
                           if (patch.contains(key) && !patch[key].is_null() && described.contains(key))
                               patch[key] = described[key];
                   }

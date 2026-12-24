@@ -47,6 +47,9 @@ export type Feature = {
   params: Record<string, unknown> | null;
 };
 
+/** Of the user. Without a value it uses something that is not there any more. */
+export type Parameter = { name: string; expression: string; comment: string; value?: number; error?: string };
+
 /** What `add_curves` takes; sizes can be expressions. Angles are in degrees, counter-clockwise. */
 export type Curve = { construction?: boolean } & (
   | { type: "line"; start: Vec2; end: Vec2 }
@@ -120,6 +123,7 @@ export type Project = SessionStatus & {
     marker: number;
     /** The sketch that the timeline is rolled back for. */
     editing: number | null;
+    parameters: Parameter[];
   };
   /** The part that Isolate shows alone. */
   isolated: number | null;
@@ -191,6 +195,8 @@ export type Command =
   | { action: "delete_feature"; id: number }
   | { action: "move_feature"; id: number; position: number }
   | { action: "set_marker"; position: number }
+  | { action: "set_parameter"; name: string; expression: string; comment?: string }
+  | { action: "remove_parameter"; name: string }
   | { action: "undo" }
   | { action: "redo" };
 
@@ -524,6 +530,8 @@ export type Preview = {
   /** Later features that could not follow. */
   broken: string[];
   warnings: string[];
+  /** Where a fillet, a chamfer, a shell or a pulled face shows its size, and which way that grows. */
+  pulled: { base: Vec3; way: Vec3 } | null;
 };
 
 export async function fetchPreview(id: string, expectedRevision: number, command: FeatureCommand): Promise<Preview> {
@@ -534,12 +542,24 @@ export async function fetchPreview(id: string, expectedRevision: number, command
 
 /** What a click means to a modelling tool. `body` is null for a part that is not of the timeline, and
  *  `same` are the places in `among` of what is the same edge or face. */
-export type Picked = { part: number; body: number | null; point: Vec3; same?: number[] };
+export type Picked = {
+  part: number;
+  body: number | null;
+  point: Vec3;
+  same?: number[];
+  /** The construction plane that was hit. */
+  plane?: number;
+  /** A construction axis, or the line of an edge or a round face, which is told by `on`. */
+  axis?: { feature: number } | { origin: Vec3; direction: Vec3 };
+  on?: Record<"edge" | "face", { body: number; point: Vec3 }>;
+};
+/** `plane`: a flat face or a construction plane. `target`: any face, part or construction plane. */
+export type Wanted = "body" | "edge" | "face" | "plane" | "target" | "axis";
 export const pickReference = (
-  id: string, expectedRevision: number, ray: Ray, section: Plane | null, kind: "body" | "edge" | "face",
+  id: string, expectedRevision: number, { origin, direction, tolerance }: Ray, section: Plane | null, kind: Wanted,
   before: number | null, among: Reference[],
 ): Promise<Picked> =>
-  json("POST", `/projects/${id}/pick`, { expectedRevision, origin: ray.origin, direction: ray.direction, section, kind, before, among });
+  json("POST", `/projects/${id}/pick`, { expectedRevision, origin, direction, section, kind, before, among, tolerance });
 
 export async function fetchSketch(id: string, sketch: number, revision: number, signal: AbortSignal): Promise<Sketch> {
   const response = await call("GET", `/projects/${id}/sketches/${sketch}?revision=${revision}`, undefined, signal);

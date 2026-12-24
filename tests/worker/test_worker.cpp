@@ -1089,8 +1089,11 @@ TEST_CASE("A broken stream ends the worker", "[worker]")
 TEST_CASE("the state lists the timeline")
 {
     Worker worker;
-    CHECK(state(worker).at("timeline") ==
-          Json{{"features", Json::array()}, {"marker", 0}, {"savedMarker", 0}, {"editing", nullptr}});
+    CHECK(state(worker).at("timeline") == Json{{"features", Json::array()},
+                                               {"parameters", Json::array()},
+                                               {"marker", 0},
+                                               {"savedMarker", 0},
+                                               {"editing", nullptr}});
     const auto box = execute(worker, "feature.box", {{"size", {20, 10, "5 + 1"}}}).at("id");
     execute(worker, "feature.fillet", {{"body", box}, {"edges", {0}}, {"radius", 1}, {"name", "Soft"}});
     Json timeline = state(worker).at("timeline");
@@ -1234,6 +1237,108 @@ TEST_CASE("a click names an edge or a face of a body")
     const Json other = pick({{"origin", middle}, {"kind", "edge"}}).at("data");
     CHECK(other.at("part") == scan);
     CHECK(other.at("body").is_null());
+}
+
+TEST_CASE("a preview tells where the size of a feature is pulled")
+{
+    Worker worker;
+    const auto box = execute(worker, "feature.box", {{"size", {20, 10, 5}}}).at("id");
+    const auto pulled = [&](const std::string& name, const Json& params) {
+        const Json header = ask(worker, {{"id", 1}, {"op", "preview"}, {"name", name}, {"params", params}}).header;
+        INFO(header.dump());
+        REQUIRE(header.at("ok") == true);
+        return header.at("data").at("pulled");
+    };
+    const auto near = [](const Json& v, double x, double y, double z) {
+        return std::abs(v[0].get<double>() - x) + std::abs(v[1].get<double>() - y) + std::abs(v[2].get<double>() - z) <
+               1e-6;
+    };
+    const Json edges = Json::array({{{"point", {4, 0, 5}}}});
+    const double half = std::sqrt(0.5);
+    Json arrow = pulled("feature.fillet", {{"body", box}, {"edges", edges}, {"radius", 1}});
+    CHECK(near(arrow.at("base"), 10, 0, 5)); // the middle of the edge, and into the body
+    CHECK(near(arrow.at("way"), 0, half, -half));
+    const Json faces = Json::array({{{"point", {4, 3, 5}}}});
+    arrow = pulled("feature.press_pull", {{"body", "Body1"}, {"faces", faces}, {"distance", 2}});
+    CHECK(near(arrow.at("base"), 4, 3, 5));
+    CHECK(near(arrow.at("way"), 0, 0, 1));
+    CHECK(near(pulled("feature.shell", {{"body", box}, {"faces", faces}, {"thickness", 1}}).at("way"), 0, 0, -1));
+    CHECK(pulled("feature.shell", {{"body", box}, {"thickness", 1}}).is_null());
+    CHECK(pulled("feature.sphere", {{"diameter", 1}}).is_null());
+    // An edit pulls on the edge that the fillet has rounded away.
+    const auto fillet = execute(worker, "feature.fillet", {{"body", box}, {"edges", edges}, {"radius", 1}}).at("id");
+    arrow = pulled("feature.edit", {{"id", fillet}, {"params", {{"radius", 2}}}});
+    CHECK(near(arrow.at("base"), 10, 0, 5));
+}
+
+TEST_CASE("a click names a plane or an axis")
+{
+    Worker worker;
+    const auto box = execute(worker, "feature.box", {{"size", {20, 10, 5}}}).at("id");
+    const auto rod =
+        execute(worker, "feature.cylinder", {{"center", {40, 0, 0}}, {"diameter", 10}, {"height", 30}}).at("id");
+    const auto pick = [&](Json fields) {
+        Json request{{"id", 1}, {"op", "pick"}, {"direction", {0, 0, -1}}, {"tolerance", 0.5}};
+        request.update(fields);
+        return ask(worker, request).header;
+    };
+    const Json side{{"origin", {40, -50, 15}}, {"direction", {0, 1, 0}}}; // the round face of the rod
+
+    CHECK(pick({{"origin", {4, 3, 50}}, {"kind", "plane"}}).at("data").at("body") == box);
+    Json request = side;
+    request["kind"] = "plane";
+    CHECK(pick(request).at("error").get<std::string>().find("curved") != std::string::npos);
+    request["kind"] = "axis";
+    Json axis = pick(request).at("data");
+    CHECK(axis.at("body") == rod);
+    CHECK(std::abs(axis.at("axis").at("direction")[2].get<double>()) == Catch::Approx(1.0));
+    CHECK(axis.at("axis").at("origin")[0].get<double>() == Catch::Approx(40.0));
+    CHECK(axis.at("on").at("face").at("body") == rod);
+    // An edge that is near counts before the face, and flat ground has no axis.
+    axis = pick({{"origin", {4, 0.3, 50}}, {"kind", "axis"}}).at("data");
+    CHECK(axis.at("on").at("edge") == Json{{"body", box}, {"point", {10.0, 0.0, 5.0}}});
+    CHECK(std::abs(axis.at("axis").at("direction")[0].get<double>()) == Catch::Approx(1.0));
+    CHECK(pick({{"origin", {10, 5, 50}}, {"kind", "axis"}}).at("ok") == false);
+
+    // Construction geometry is hit where it counts, and nowhere else.
+    const auto plane = execute(worker, "feature.plane", {{"base", "XY"}, {"offset", 20}}).at("id");
+    const Json above{{"origin", {4, 3, 50}}};
+    const auto from = [&](const char* kind) {
+        Json ray = above;
+        ray["kind"] = kind;
+        return pick(ray).at("data");
+    };
+    CHECK(from("plane").at("plane") == plane);
+    CHECK(from("plane").at("body").is_null());
+    CHECK(from("target").at("plane") == plane);
+    CHECK(from("face").at("body") == box);
+    const auto line = execute(worker, "feature.axis", {{"from", {4, 3, 0}}, {"to", {4, 3, 10}}}).at("id");
+    CHECK(from("axis").at("axis") == Json{{"feature", line}});
+    CHECK(from("face").at("body") == box);
+    // While the plane is edited, neither it nor what comes after it can be clicked.
+    Json before = above;
+    before.update({{"kind", "plane"}, {"before", plane}});
+    CHECK(pick(before).at("data").at("body") == box);
+    before["kind"] = "axis";
+    CHECK(pick(before).at("ok") == false);
+}
+
+TEST_CASE("the state lists the user parameters with their values")
+{
+    Worker worker;
+    CHECK(state(worker).at("timeline").at("parameters").empty());
+    execute(worker, "parameter.set", {{"name", "width"}, {"expression", "2 cm"}, {"comment", "of the box"}});
+    execute(worker, "parameter.set", {{"name", "half"}, {"expression", "width / 2"}});
+    execute(worker, "feature.box", {{"size", {"width", "half", 5}}});
+    Json list = state(worker).at("timeline").at("parameters");
+    CHECK(list.at(0) == Json{{"name", "width"}, {"expression", "2 cm"}, {"comment", "of the box"}, {"value", 20.0}});
+    CHECK(list.at(1).at("value") == 10.0);
+    execute(worker, "parameter.remove", {{"name", "width"}});
+    list = state(worker).at("timeline").at("parameters");
+    REQUIRE(list.size() == 1);
+    CHECK_FALSE(list.at(0).contains("value"));
+    CHECK(list.at(0).at("error").get<std::string>().find("width") != std::string::npos);
+    CHECK(state(worker).at("timeline").at("features")[0].at("status") == "error");
 }
 
 TEST_CASE("a sketch comes with its plane, curves and profiles")

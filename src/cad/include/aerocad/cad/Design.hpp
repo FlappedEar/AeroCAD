@@ -197,9 +197,12 @@ public:
     /// Inserts a feature at the marker, moves the marker after it and regenerates.
     /// Throws DesignError (and leaves the design unchanged) when the new feature fails.
     FeatureId addFeature(std::string type, Json params, std::string name = {});
-    /// Merges `patch` into the feature's params (JSON merge patch) and regenerates.
+    /// Merges `patch` into the feature's params (mergeParams) and regenerates.
     /// Throws DesignError (and leaves the design unchanged) when the feature then fails.
     void editFeature(FeatureId id, const Json& patch);
+    /// JSON merge patch, except that a reference (plane, axis, edge, path, ...) that says what it refers
+    /// to replaces the old one whole: merged, both would be there and the old one could win.
+    static void mergeParams(Json& params, const Json& patch);
     void renameFeature(FeatureId id, std::string name);
     void setSuppressed(FeatureId id, bool suppressed);
     /// Moves a feature to index `position` of the timeline (Fusion: drag a feature in the

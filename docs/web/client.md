@@ -33,7 +33,8 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
   overlap. Points are measured on the original scan, also while a preview is shown. A measurement
   disappears with any change of the project. *Keep in view* makes it a dimension: it is drawn in the view, follows its
   parts and is saved with the project. It is no undo step; the panel lists the dimensions and removes them.
-- *Create* starts a [sketch](#sketches), extrudes and revolves one, or makes a box, a cylinder or a sphere; *Modify* makes a fillet, chamfer or shell or combines bodies. The view shows the
+- *Create* starts a [sketch](#sketches), makes solids from sketches or by numbers, holes and threads, and copies bodies; *Modify*
+  changes bodies, their edges and their faces; *Construct* makes planes and axes. See [Features](#features). The view shows the
   result while numbers are typed, and a size that does not fit is said at once. *OK* (Enter) is one undo step; *Cancel*
   (Esc) leaves the project as it was. Edges and faces are clicked in the view, and a second click leaves one out again. Fields take
   expressions such as `2 * 3` or `1 in`.
@@ -41,7 +42,6 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
   step of its own; the desktop application does it silently while the dialog is open.
 - The timeline below the view: a double click or Enter edits a feature, F2 renames it, Del deletes it, dragging moves it, and the
   marker rolls back what comes after it. A right click also suppresses. A feature that fails is red and says why.
-  Features of other kinds are listed and can be edited in the desktop application for now.
 - Section: a plane parallel to XZ, YZ or XY, moved with a slider or a number, hides one half. The curves of the cut, its
   length and its area come from the original geometry. It is filled where its curves are closed, also in a tube without
   ends; the cut of an open scan is only a curve.
@@ -79,6 +79,24 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
 - Unsaved changes are copied within a minute and when the server stops or is updated. After a crash or a restart the
   last save opens and a message offers the copy: *Restore* continues with it as an unsaved change, *Discard* deletes
   it. Until then it is kept, also when the work goes on or is saved.
+
+## Features
+
+| Menu | Features |
+|---|---|
+| *Create* | Extrude, Revolve, Sweep, Loft, Rib, Web, Box, Cylinder, Sphere, Torus, Coil, Pipe, Hole, Thread, Mirror, Rectangular pattern, Circular pattern, Pattern on path, Boundary fill |
+| *Modify* | Press pull, Fillet, Chamfer, Shell, Draft, Scale, Combine, Split body, Split face, Replace face, Delete face, Move body, Align, Parameters |
+| *Construct* | Plane, Midplane, Tangent plane, Plane along path, Axis |
+
+- Wherever a plane is asked for, choose XY, XZ or YZ, or click a flat face or a construction plane. For an axis choose X, Y or Z, or
+  click an edge, a round face or a construction axis. The line that was taken is drawn.
+- Fillet, chamfer (equal distances), shell and press pull have an arrow at the edge or face you clicked: drag it to change the size,
+  or type a number.
+- A hole goes where a flat face is clicked, or to every point of a sketch. A loft goes through sketches in the order of the list.
+  The tools of *Combine* and *Boundary fill* can be imported parts, also scans.
+- *Modify*, *Parameters* lists the user parameters: a name such as `width` for a size. Fields of features and dimensions of sketches
+  take it, also in an expression such as `width / 2`, and follow when it changes. A change is one step of undo. When a
+  parameter is removed that something uses, those features turn red and say which name is missing.
 
 ## Sketches
 

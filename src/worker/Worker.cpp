@@ -455,8 +455,19 @@ Json Worker::timeline() const
         feature["params"] = f.type == "sketch" ? Json::object() : f.params;
         features.push_back(std::move(feature));
     }
+    Json parameters = Json::array();
+    for (const cad::Parameter& p : design.parameters()) {
+        Json parameter{{"name", p.name}, {"expression", p.expression}, {"comment", p.comment}};
+        try {
+            parameter["value"] = design.parameterValue(p.name).value();
+        } catch (const std::exception& e) {
+            parameter["error"] = e.what(); // one that it uses has been removed
+        }
+        parameters.push_back(std::move(parameter));
+    }
     const auto& editing = design.state().sketchEdit;
     return {{"features", std::move(features)},
+            {"parameters", std::move(parameters)},
             {"marker", design.marker()},
             {"savedMarker", cad::sketchEditTarget(design.state()).value_or(design.marker())},
             {"editing", editing ? Json(editing->sketch) : Json(nullptr)}};
@@ -651,6 +662,109 @@ void Worker::tried(const std::string& name, const Json& params, const std::funct
     takeBack();
 }
 
+namespace {
+
+/// The design as it was just before a feature; nothing when it is that already.
+std::optional<cad::Design> rolledBack(const cad::Design& now, cad::FeatureId before)
+{
+    const auto& features = now.features();
+    const auto at = std::ranges::find(features, before, &cad::Feature::id);
+    const auto index = static_cast<std::size_t>(at - features.begin());
+    if (at == features.end() || index >= now.marker())
+        return std::nullopt;
+    std::optional<cad::Design> earlier(now);
+    earlier->setMarker(index);
+    return earlier;
+}
+
+/// Where the size of a feature is pulled: at the first edge into the corner between its faces, at the first
+/// face out of the body, or into it for a shell. Null for other features, and without an edge or a face.
+Json pulledAt(const cad::Design& now, const std::string& command, const Json& given)
+{
+    std::string type = command.substr(command.find('.') + 1);
+    Json params = given;
+    std::optional<cad::Design> earlier;
+    if (type == "edit") {
+        const auto id = given.at("id").get<cad::FeatureId>();
+        const cad::Feature* feature = now.feature(id);
+        if (feature == nullptr)
+            return nullptr;
+        type = feature->type;
+        params = feature->params;
+        cad::Design::mergeParams(params, given.at("params"));
+    }
+    const bool edge = type == "fillet" || type == "chamfer";
+    if (!edge && type != "shell" && type != "press_pull")
+        return nullptr;
+    if (command == "feature.edit")
+        earlier = rolledBack(now, given.at("id").get<cad::FeatureId>());
+    const Json list = params.value(edge ? "edges" : "faces", Json::array());
+    const auto& bodies = (earlier ? *earlier : now).bodies();
+    const auto body = std::ranges::find_if(bodies, [ref = params.value("body", Json())](const auto& entry) {
+        return ref.is_string() ? ref.get<std::string>() == entry.second.name : ref == Json(entry.first);
+    });
+    if (list.empty() || !list[0].is_object() || !list[0].contains("point") || body == bodies.end())
+        return nullptr;
+    const geometry::Shape& shape = body->second.shape;
+    core::Vec3 base = toVec(list[0].at("point"));
+    if (!edge) {
+        const auto face = geometry::nearestFace(shape, base);
+        const auto surface = face ? geometry::faceSurfaceNear(shape, *face, base) : std::nullopt;
+        if (!surface)
+            return nullptr;
+        return {{"base", vec(surface->point)},
+                {"way", vec(type == "shell" ? surface->normal * -1.0 : surface->normal)}};
+    }
+    const auto index = geometry::nearestEdge(shape, base);
+    if (!index)
+        return nullptr;
+    for (const auto& e : geometry::edges(shape))
+        if (e.index == *index)
+            base = e.middle;
+    core::Vec3 out;
+    const std::vector<double> distances = geometry::faceDistances(shape, base);
+    for (std::size_t face = 0; face < distances.size(); ++face)
+        if (distances[face] < 1e-5)
+            out = out + geometry::faceNormalNear(shape, face, base).value_or(core::Vec3{});
+    if (out.length() < 1e-6)
+        return nullptr;
+    return {{"base", vec(base)}, {"way", vec(out.normalized() * -1.0)}};
+}
+
+/// The line that a click on a body means: a straight edge, the middle of a round one, or the axis of a
+/// round face. An edge counts within `tolerance`, and somewhat farther when the face has no axis.
+Json axisAt(const cad::Body& body, const core::Vec3& at, double tolerance)
+{
+    const geometry::Shape& shape = body.shape;
+    const auto line = [](const core::Vec3& origin, const core::Vec3& direction) {
+        return Json{{"origin", vec(origin)}, {"direction", vec(direction)}};
+    };
+    const auto edge = [&](double reach) -> Json {
+        const auto near = geometry::pickSubShape(shape, at, reach);
+        const auto index = geometry::nearestEdge(shape, at);
+        if (!index || !near ||
+            (near->kind != geometry::SubShape::Kind::Edge && near->kind != geometry::SubShape::Kind::Vertex))
+            return nullptr;
+        for (const auto& e : geometry::edges(shape))
+            if (e.index == *index && e.hasAxis && !e.seam)
+                return {{"axis", line(e.axisOrigin, e.axisDirection)},
+                        {"on", {{"edge", {{"body", body.id}, {"point", vec(e.middle)}}}}}};
+        return nullptr;
+    };
+    if (Json found = edge(tolerance); !found.is_null())
+        return found;
+    if (const auto index = geometry::nearestFace(shape, at))
+        for (const auto& f : geometry::faces(shape))
+            if (f.index == *index && f.hasAxis)
+                return {{"axis", line(f.axisOrigin, f.axisDirection)},
+                        {"on", {{"face", {{"body", body.id}, {"point", vec(at)}}}}}};
+    if (Json found = edge(5 * tolerance); !found.is_null())
+        return found;
+    throw std::runtime_error("Click an edge, a round face or a construction axis");
+}
+
+} // namespace
+
 Frame Worker::preview(const Json& request)
 {
     const std::string name = request.at("name").get<std::string>();
@@ -674,6 +788,7 @@ Frame Worker::preview(const Json& request)
         return out;
     };
     const auto failed = failing();
+    const Json pulled = pulledAt(m_session.design(), name, request.value("params", Json::object()));
 
     Frame frame;
     tried(name, request.value("params", Json::object()), [&](const Json& result) {
@@ -712,6 +827,7 @@ Frame Worker::preview(const Json& request)
         frame.header["data"] = {{"parts", std::move(parts)},
                                 {"gone", std::move(gone)},
                                 {"broken", std::move(broken)},
+                                {"pulled", pulled},
                                 {"warnings", std::move(warnings)}};
     });
     return frame;
@@ -779,16 +895,8 @@ Json Worker::reference(const Json& request)
     const auto cut = section.is_null() ? std::nullopt : std::optional(toPlane(section));
     // A feature is edited on the body as it was before it.
     const cad::Design& now = m_session.design();
-    std::optional<cad::Design> earlier;
-    if (const Json before = request.value("before", Json()); !before.is_null()) {
-        const auto& features = now.features();
-        const auto at = std::ranges::find(features, before.get<cad::FeatureId>(), &cad::Feature::id);
-        const auto index = static_cast<std::size_t>(at - features.begin());
-        if (at != features.end() && index < now.marker()) {
-            earlier.emplace(now);
-            earlier->setMarker(index);
-        }
-    }
+    const Json before = request.value("before", Json());
+    const auto earlier = before.is_null() ? std::nullopt : rolledBack(now, before.get<cad::FeatureId>());
     const auto& bodies = (earlier ? *earlier : now).bodies();
     // Intersect those same bodies. Through a shell opening the live mesh would hit the
     // opposite wall. Keep the current part IDs and visibility without changing the document.
@@ -807,18 +915,29 @@ Json Worker::reference(const Json& request)
                     continue;
                 part.mesh = std::make_shared<const core::TriangleMesh>(geometry::tessellate(body->second.shape));
             } else {
+                if ((live.kind == model::PartKind::Plane && !earlier->planes().contains(live.featureId)) ||
+                    (live.kind == model::PartKind::Axis && !earlier->axes().contains(live.featureId)))
+                    continue; // made by this feature, or after it
                 part.mesh = live.mesh;
             }
             scene.push_back(std::move(part));
         }
     }
-    const auto hit = cast(toVec(request.at("origin")), direction, cut, 0, true, earlier ? &scene : nullptr);
+    const std::string kind = request.at("kind").get<std::string>();
+    const auto counts = [&kind](const model::Part& part) {
+        return isSolid(part) || (part.kind == model::PartKind::Plane && (kind == "plane" || kind == "target")) ||
+               (part.kind == model::PartKind::Axis && kind == "axis");
+    };
+    const auto hit = cast(toVec(request.at("origin")), direction, cut, 0, counts, earlier ? &scene : nullptr);
     if (!hit)
         throw std::runtime_error("There is no surface at this point");
     const model::Part& part = *hit->part;
-    const std::string kind = request.at("kind").get<std::string>();
     const bool body = part.kind == model::PartKind::Body;
     Json out{{"part", part.id}, {"body", body ? Json(part.featureId) : Json(nullptr)}, {"point", vec(hit->point)}};
+    if (part.kind == model::PartKind::Plane)
+        out["plane"] = part.featureId;
+    if (part.kind == model::PartKind::Axis)
+        out["axis"] = {{"feature", part.featureId}};
     if (!body || kind == "body")
         return out;
     if (hit->onCut)
@@ -827,6 +946,10 @@ Json Worker::reference(const Json& request)
     if (found == bodies.end())
         throw std::runtime_error("This body is made later in the timeline");
     const geometry::Shape& shape = found->second.shape;
+    if (kind == "axis") {
+        out.update(axisAt(found->second, hit->point, request.value("tolerance", 0.5)));
+        return out;
+    }
     const bool edge = kind == "edge";
     const auto nearest = [&](const core::Vec3& at) {
         return edge ? geometry::nearestEdge(shape, at) : geometry::nearestFace(shape, at);
@@ -834,6 +957,8 @@ Json Worker::reference(const Json& request)
     const auto index = nearest(hit->point);
     if (!index)
         throw std::runtime_error(edge ? "The body has no edges" : "The body has no faces");
+    if (kind == "plane" && !geometry::facePlane(shape, *index))
+        throw std::runtime_error("This face is curved. Click a flat one, or a construction plane");
     if (edge) // the middle finds the edge again, also after earlier dimensions have changed
         for (const auto& e : geometry::edges(shape))
             if (e.index == *index)
@@ -916,9 +1041,10 @@ Frame Worker::section(const core::CutPlane& plane)
 
 /// The first visible surface along the ray, on the original geometry. The browser may draw a reduced
 /// mesh, so it cannot say this itself. With a section, what is cut away does not count. With `only`,
-/// neither do the other parts; with `solid`, neither do sketches and construction geometry.
+/// neither do the other parts, and with `among` neither do those that it refuses.
 std::optional<Worker::Hit> Worker::cast(core::Vec3 origin, const core::Vec3& direction,
-                                        const std::optional<core::CutPlane>& cut, model::PartId only, bool solid,
+                                        const std::optional<core::CutPlane>& cut, model::PartId only,
+                                        const std::function<bool(const model::Part&)>& among,
                                         const std::vector<model::Part>* scene)
 {
     const auto& parts = scene ? *scene : m_session.document().parts();
@@ -936,8 +1062,8 @@ std::optional<Worker::Hit> Worker::cast(core::Vec3 origin, const core::Vec3& dir
         }
     }
     const auto counts = [&](const model::Part& part) {
-        return reach >= 0.0 && (only == 0 || part.id == only) && (!solid || isSolid(part)) && part.visible &&
-               part.mesh && !part.mesh->isEmpty() && meets(part.mesh->bounds(), origin, direction);
+        return reach >= 0.0 && (only == 0 || part.id == only) && (!among || among(part)) && part.visible && part.mesh &&
+               !part.mesh->isEmpty() && meets(part.mesh->bounds(), origin, direction);
     };
     const model::Part* hitPart = nullptr;
     core::Vec3 point;

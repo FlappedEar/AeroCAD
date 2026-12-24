@@ -63,7 +63,8 @@ export function Viewport(props: {
     }
     view.current.onPick = (id) => current.current.onSelect(id);
     view.current.onMenu = (part, x, y) => current.current.onMenu({ part, x, y });
-    view.current.onFrame = (rotation) => turnCube(cube.current!, rotation);
+    // React may have taken the cube away already when the last picture is drawn.
+    view.current.onFrame = (rotation) => void (cube.current && turnCube(cube.current, rotation));
     return () => {
       for (const entry of entries.values()) entry.abort.abort();
       entries.clear();

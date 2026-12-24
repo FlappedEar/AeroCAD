@@ -281,13 +281,31 @@ FeatureId Design::addFeature(std::string type, Json params, std::string name)
     return id;
 }
 
+void Design::mergeParams(Json& params, const Json& patch)
+{
+    if (params.is_object() && patch.is_object()) {
+        for (const char* key : {"plane", "plane2", "base", "base2", "to", "axis", "line", "about", "edge", "face", "tangent", "path"}) {
+            const auto given = patch.find(key);
+            if (given == patch.end() || !given->is_object())
+                continue;
+            for (const char* target : {"plane", "body", "part", "feature", "line", "direction", "normal", "point", "index", "sketch"}) {
+                if (given->contains(target) && !given->at(target).is_null()) {
+                    params.erase(key);
+                    break;
+                }
+            }
+        }
+    }
+    params.merge_patch(patch);
+}
+
 void Design::editFeature(FeatureId id, const Json& patch)
 {
     if (!patch.is_object())
         throw DesignError("Feature parameters must be an object");
     const State before = m_state;
     Feature& f = m_state.features[indexOf(id)];
-    f.params.merge_patch(patch);
+    mergeParams(f.params, patch);
     // A newly picked revolve axis or sweep path replaces one marked as deleted (a merge
     // patch would keep the marker). A path given without curves uses all of its sketch.
     if (patch.contains("axis") && patch["axis"].is_object() && !patch["axis"].contains("deletedLine") &&

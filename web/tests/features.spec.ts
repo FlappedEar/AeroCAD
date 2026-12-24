@@ -148,10 +148,25 @@ test("bodies are combined, and an imported one is converted first", async ({ app
   await app.keyboard.press("F6");
   await app.waitForTimeout(500);
   await app.mouse.click(x + width / 2, y + height / 2);
-  await expect(combine.getByRole("status")).toContainText("“box” is not a body of the timeline yet.");
-  await combine.getByRole("button", { name: "Convert it to a body" }).click();
+  // A tool can be a part that is no body; a second click leaves it out again.
+  await expect(combine.getByRole("button", { name: "box", exact: true })).toBeVisible();
+  await expect(combine.getByRole("status")).toHaveText("Click the bodies, surfaces or scans that change the target.");
+  await app.mouse.click(x + width / 2, y + height / 2);
+  await expect(combine.getByRole("button", { name: "box", exact: true })).toBeHidden();
+  await combine.getByRole("button", { name: "Cancel" }).click();
+
+  // What is changed has to be one.
+  await open(app, "Modify", "Fillet");
+  const fillet = panel(app, "Fillet");
+  await app.mouse.click(x + width / 2, y + height / 2);
+  await expect(fillet.getByRole("status")).toContainText("“box” is not a body of the timeline yet.");
+  await fillet.getByRole("button", { name: "Convert it to a body" }).click();
   await expect(part(app)).toHaveCount(3);
-  await app.waitForTimeout(300);
+  await fillet.getByRole("button", { name: "Cancel" }).click();
+
+  await open(app, "Modify", "Combine");
+  await combine.getByLabel("Target body").selectOption({ label: "Body1" });
+  await combine.getByRole("button", { name: "Click in the view" }).click();
   await app.mouse.click(x + width / 2, y + height / 2);
   await expect(combine.getByRole("button", { name: "box", exact: true })).toBeVisible();
   await combine.getByLabel("Operation").selectOption("Cut");

@@ -377,6 +377,33 @@ TEST_CASE("Press Pull moves flat faces in and out", "[geometry][modeling]")
     CHECK_THROWS_WITH(pressPull(rounded, {blend}, 1.0), Catch::Matchers::ContainsSubstring("fillet"));
 }
 
+TEST_CASE("Press Pull of a face that a fillet ends at", "[geometry][modeling]")
+{
+    // What is added continues the fillet with a cylinder of the opposite axis. Open CASCADE 7.6 never came
+    // back from joining the two, and 7.9 left them apart. See Unify.cpp.
+    const auto box = makeBox(40, 40, 10);
+    const auto sides = [](const Shape& s) {
+        std::vector<std::size_t> found;
+        for (const auto& f : faces(s))
+            if (f.type == "plane" && std::abs(f.normal.z) < 0.5)
+                found.push_back(f.index);
+        return found;
+    };
+    for (std::size_t edge = 0; edge < edges(box).size(); ++edge)
+        for (const double radius : {2.0, 3.1416}) {
+            const auto rounded = fillet(box, {edge}, radius);
+            for (const std::size_t side : sides(rounded))
+                for (const double distance : {5.0, -4.0}) {
+                    CAPTURE(edge, radius, side, distance);
+                    const double area = faces(rounded).at(side).area;
+                    const auto moved = pressPull(rounded, {side}, distance);
+                    CHECK(isValid(moved));
+                    CHECK(moved.volume() == Approx(rounded.volume() + area * distance).epsilon(1e-6));
+                    CHECK(faces(moved).size() <= faces(rounded).size() + 1);
+                }
+        }
+}
+
 TEST_CASE("Press Pull on a curved face next to a shallow sharp edge", "[geometry][modeling]")
 {
     // A cylinder under a cone with a 2 degree draft: the edge between them is sharp (not a
