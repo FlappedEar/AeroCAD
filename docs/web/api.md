@@ -86,7 +86,7 @@ A section is a plane: `origin` and `normal`, which points to the half that is cu
 `{expectedRevision, origin, normal}` answers in the format of a mesh: the lines are the curves of the cut, the
 triangles the surface inside the closed ones, and `parts` in the layout has `length`, `area`, `curves` and `closed` of
 each part that is cut. With `section` in a measure request, rays pass through the half that is cut away; a click on the
-filled cut of a closed part is a point without a part.
+filled cut is a point without a part.
 
 Both only read: they make no revision and other tabs do not notice.
 

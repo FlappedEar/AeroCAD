@@ -50,6 +50,28 @@ core::CutPlane toPlane(const Json& j)
     return plane;
 }
 
+/// Whether a point of the plane is on the surface of a cut.
+bool covers(const core::TriangleMesh& surface, const core::CutPlane& plane, const core::Vec3& point)
+{
+    core::Vec3 u;
+    core::Vec3 v;
+    core::planeAxes(plane.normal, u, v);
+    const auto& vertices = surface.vertices();
+    return std::ranges::any_of(surface.triangles(), [&](const auto& triangle) {
+        // On the same side of all three edges.
+        bool left = false;
+        bool right = false;
+        for (std::size_t i = 0; i < 3; ++i) {
+            const core::Vec3 from = vertices[triangle[i]] - point;
+            const core::Vec3 to = vertices[triangle[(i + 1) % 3]] - point;
+            const double turn = from.dot(u) * to.dot(v) - to.dot(u) * from.dot(v);
+            left |= turn > 0.0;
+            right |= turn < 0.0;
+        }
+        return left != right;
+    });
+}
+
 /// Whether the ray origin + t * direction (t >= 0) meets the box.
 bool meets(const core::BoundingBox& box, const core::Vec3& origin, const core::Vec3& direction)
 {
@@ -277,6 +299,29 @@ Frame Worker::selection(const Json& request)
     return frame;
 }
 
+/// Kept for the plane that was asked for last: a click on a section, or a stroke over it, needs the
+/// surface again that was drawn before.
+const Worker::Cut& Worker::cutOf(const model::Part& part, const core::CutPlane& plane)
+{
+    if (m_cutPlane.origin != plane.origin || m_cutPlane.normal != plane.normal) {
+        m_cuts.clear();
+        m_cutPlane = plane;
+    }
+    Cut& cut = m_cuts[part.id];
+    if (cut.source.lock() == part.mesh)
+        return cut;
+    cut = {part.mesh, core::sectionCurves(*part.mesh, plane), {}};
+    try {
+        cut.surface = geometry::triangulateRegion(cut.curves, plane);
+    } catch (const std::bad_alloc&) {
+        m_cuts.erase(part.id);
+        throw;
+    } catch (const std::exception&) {
+        // The curves are right without the surface between them.
+    }
+    return cut;
+}
+
 /// The curves of the cut and, inside the closed ones, its surface. Made from the original meshes.
 Frame Worker::section(const core::CutPlane& plane)
 {
@@ -287,7 +332,7 @@ Frame Worker::section(const core::CutPlane& plane)
     for (const model::Part& part : m_session.document().parts()) {
         if (!part.visible || !part.mesh || part.mesh->isEmpty() || part.kind == model::PartKind::Sketch)
             continue;
-        const auto curves = core::sectionCurves(*part.mesh, plane);
+        const auto& [source, curves, surface] = cutOf(part, plane);
         if (curves.empty())
             continue;
         double length = 0.0;
@@ -301,15 +346,8 @@ Frame Worker::section(const core::CutPlane& plane)
             length += curve.length();
             closed += curve.closed ? 1 : 0;
         }
-        const std::size_t before = cap.triangleCount();
-        try {
-            cap.append(geometry::triangulateRegion(curves, plane));
-        } catch (const std::bad_alloc&) {
-            throw;
-        } catch (const std::exception&) {
-            // The curves are right without the surface between them.
-        }
-        triangles.push_back(cap.triangleCount() - before);
+        cap.append(surface);
+        triangles.push_back(surface.triangleCount());
         parts.push_back({{"id", part.id},
                          {"length", length},
                          {"area", core::sectionArea(curves, plane)},
@@ -343,33 +381,46 @@ std::optional<Worker::Hit> Worker::cast(core::Vec3 origin, const core::Vec3& dir
             origin = fromCut ? origin + direction * (depth / -along) : origin;
         }
     }
+    const auto counts = [&](const model::Part& part) {
+        return reach >= 0.0 && part.visible && part.mesh && !part.mesh->isEmpty() &&
+               meets(part.mesh->bounds(), origin, direction);
+    };
     const model::Part* hitPart = nullptr;
-    std::optional<core::MeshRayHit> hit;
-    bool onCut = false;
-    for (const model::Part& part : m_session.document().parts()) {
-        if (reach < 0.0 || !part.visible || !part.mesh || part.mesh->isEmpty() ||
-            !meets(part.mesh->bounds(), origin, direction))
-            continue;
-        const auto found =
-            m_session.inspect().bvh(part.mesh)->raycast(origin, direction, hit && !fromCut ? hit->t : reach, fromCut);
-        // Seen from inside a closed part: the ray came through its filled cut, which is in front of
-        // everything else.
-        onCut = found && fromCut && part.mesh->faceNormal(found->triangle).dot(direction) > 0.0 &&
-                m_session.inspect().closedMesh(part.mesh);
-        if (onCut || (found && (!hit || found->t < hit->t))) {
-            hit = found;
+    core::Vec3 point;
+    std::uint32_t triangle = 0;
+    // The filled cut is what the browser draws, also in a mesh that is open somewhere else. The ray
+    // meets it where it enters the kept half, or where it leaves that.
+    const auto throughCut = [&](const core::Vec3& at) {
+        for (const model::Part& part : m_session.document().parts()) {
+            if (!counts(part) || part.kind == model::PartKind::Sketch || !covers(cutOf(part, *cut).surface, *cut, at))
+                continue;
             hitPart = &part;
+            point = at;
+            return true;
         }
-        if (onCut)
-            break;
+        return false;
+    };
+    bool onCut = fromCut && throughCut(origin);
+    double nearest = reach;
+    for (const model::Part& part : m_session.document().parts()) {
+        if (onCut || !counts(part))
+            continue;
+        const auto found = m_session.inspect().bvh(part.mesh)->raycast(origin, direction, nearest, fromCut);
+        if (found && (hitPart == nullptr || found->t < nearest)) {
+            nearest = found->t;
+            hitPart = &part;
+            point = found->point;
+            triangle = static_cast<std::uint32_t>(found->triangle);
+        }
     }
-    if (!hit)
+    if (hitPart == nullptr && std::isfinite(reach))
+        onCut = throughCut(origin + direction * reach);
+    if (hitPart == nullptr)
         return std::nullopt;
-    return Hit{hitPart, onCut ? origin : hit->point, static_cast<std::uint32_t>(hit->triangle), onCut};
+    return Hit{hitPart, point, triangle, onCut};
 }
 
-/// What a click hits, as a selection of inspect.measure. A click on the filled cut of a closed part
-/// is a point on it.
+/// What a click hits, as a selection of inspect.measure. A click on the filled cut is a point on it.
 Json Worker::pick(const Json& ray, const std::optional<core::CutPlane>& cut)
 {
     const core::Vec3 direction = toVec(ray.at("direction")).normalized();
