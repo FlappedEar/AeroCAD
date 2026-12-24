@@ -74,13 +74,15 @@ function Projects({ onLoggedOut }: { onLoggedOut: () => void }) {
     },
     [onLoggedOut],
   );
-  useEffect(() => {
+  const refresh = useCallback(() => {
+    setError("");
     document.title = "AeroCAD";
     listProjects().then((answer) => {
       setProjects(answer.projects);
       setCanLogOut(answer.login);
     }, fail);
   }, [fail]);
+  useEffect(refresh, [refresh]);
 
   const create = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -97,10 +99,17 @@ function Projects({ onLoggedOut }: { onLoggedOut: () => void }) {
         <h1>AeroCAD</h1>
         {canLogOut && <button onClick={() => logout().then(onLoggedOut, fail)}>Log out</button>}
       </header>
-      <form className="row" onSubmit={create}>
-        <input name="name" aria-label="Name of the new project" placeholder="Name of the new project" required maxLength={200} />
-        <button className="primary">Create project</button>
-      </form>
+      {/* The first list request also determines whether this browser must log in. */}
+      {projects !== null ? (
+        <form className="row" onSubmit={create}>
+          <input name="name" aria-label="Name of the new project" placeholder="Name of the new project" required maxLength={200} />
+          <button className="primary">Create project</button>
+        </form>
+      ) : error ? (
+        <button onClick={refresh}>Retry</button>
+      ) : (
+        <p role="status">Loading projects…</p>
+      )}
       {error && <p role="alert" className="error">{error}</p>}
       {projects?.length === 0 && <p className="muted">No projects yet. Create one, then import a scan.</p>}
       <ul className="projects">
