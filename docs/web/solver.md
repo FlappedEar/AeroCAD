@@ -106,8 +106,11 @@ processes, density 1.205 kg/m³:
 | Medium, 500 iterations | `20261223-202527-dome-scan` | finished in 39 s; 233 MB of memory, 66 MB of files; drag 0.962 N, lift 3.093 N |
 | Fine, up to 800 iterations | `20261223-202527-dome-scan-2` | finished, settled after 468 iterations in 15 min 17 s; 1.4 million cells, 2.8 GB of memory, 803 MB of files; drag 0.598 N, lift 1.860 N; `checkMesh` reports one failed check |
 
-**Not checked yet:** a restart of the application during a run on the home server (done in the virtual machine only), a
-big scan, reaching the memory limit, and any comparison with measured forces. The drag of the three meshes is
+2026-12-24, same server, application `8e521ff`: during a medium run (`20261224-071337-dome-scan`) the application
+container was restarted at iteration 35. The same run was at iteration 410 when the application answered again and at
+569 eight seconds later; no second run was started. The test then cancelled it.
+
+**Not checked yet:** a big scan, reaching the memory limit, and any comparison with measured forces. The drag of the three meshes is
 0.81, 0.96 and 0.60 N, so the mesh still decides the result. These forces show that the chain works and are no
 validation; see
 [CFD validation](../cfd-validation.md).

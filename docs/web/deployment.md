@@ -122,7 +122,11 @@ reopening in a new browser, 60 frames per second. The server sends the whole mes
 with 0.5 MB/s the first picture takes 10 to 13 s and full detail about two minutes. These are figures from before the
 [mesh buffers were compressed](client.md#loading-time).
 
-Not checked on the server: a restart or crash while somebody works, and a rollback.
+2026-12-24 on the server, from `0aa162b` to `8e521ff`: all 5 saved projects opened in the new version before it was
+started, 12 other containers untouched, the application restarted during a simulation (see [Solver](solver.md)). In a new test project with a model of the
+repository: import and surface fit as background tasks, verified save.
+
+Not checked on the server: a crash while somebody works, and a rollback.
 
 2026-12-23, in a local Linux virtual machine (arm64, the amd64 image emulated):
 

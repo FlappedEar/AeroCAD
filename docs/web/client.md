@@ -117,8 +117,11 @@ comes with Three.js. A scan of 3.2 million triangles, development build on one M
 | 20 Mbit/s, 60 ms (VPN) | 3.7 → 1.8 s | 13.9 → 5.2 s | 23.5 → 7.3 s |
 
 `Preview` is the time since the page was opened. These links were emulated by the browser.
-Before the change, the same scan from the home server over a real VPN: first picture 7.0 s, preview 34.9 s, full detail
-another 77.6 s. The measurement after it, and one over the home LAN, are still open.
+
+The same scan from the home server over a real VPN with 50 to 140 ms delay, before (`0aa162b`, 2026-12-23, one
+measurement) → after (`8e521ff`, 2026-12-24, middle of three): first picture 7.0 → 4.1 s, preview 34.9 → 13.8 s, full
+detail another 77.6 → 17.3 s (11.9 to 17.8 s). The speed of the VPN itself varies, so only the size is an exact
+comparison. A measurement over the home LAN is still open.
 
 ## Development
 
