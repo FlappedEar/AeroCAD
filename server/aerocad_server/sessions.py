@@ -87,6 +87,7 @@ class Session:
         self.changed_at: dict[int, tuple[str, int]] = {}  # part -> geometry and its first revision
         self.checks: dict[str, dict] = {}  # geometry -> what the mesh check found
         self.fit: dict | None = None  # the running surface fit, or how the last one ended
+        self.fitted: int | None = None  # the revision that the last one made
         self.fitting: asyncio.Task | None = None
         self.last_used = time.monotonic()
         self.listeners: set[asyncio.Queue] = set()
@@ -429,6 +430,7 @@ class Sessions:
             s.fit = {
                 "id": request,
                 "state": "running",
+                "kind": fit.kind,
                 "part": fit.part,
                 "triangles": started["triangles"],
                 "done": 0,
@@ -472,6 +474,7 @@ class Sessions:
                         raise failure
                     fit = {k: data["fit"][k] for k in FitSurface.reports if k in data["fit"]}
                     warnings = [self.public(w) for w in data.get("warnings", [])]
+                    s.fitted = s.revision
                     s.fit = {**s.fit, "state": "finished"}
                     s.fit["result"] = {"id": data["id"], "name": data["name"], "warnings": warnings, **fit}
                     return
@@ -488,10 +491,11 @@ class Sessions:
 
     def require_current(self, s: Session, expected: int) -> None:
         if expected != s.revision:
+            by = "by the surface fit that just ended" if s.fitted == s.revision else "in another window"
             raise ApiError(
                 409,
                 "stale_revision",
-                "The project was changed in another window. The current state was loaded",
+                f"The project was changed {by}. The current state was loaded",
                 revision=s.revision,
             )
 

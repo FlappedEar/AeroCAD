@@ -14,10 +14,11 @@ explains the rules that a schema cannot express.
 | `GET`, `POST /api/v1/projects` | List, create. |
 | `GET /api/v1/projects/{id}` | Parts, bounds, units, history, revision, save state. |
 | `POST /api/v1/projects/{id}/assets?name=` | Upload a file as the raw request body. |
-| `POST /api/v1/projects/{id}/commands` | One action: `import`, `rename`, `set_visible`, `set_color`, `isolate`, `unisolate`, `duplicate`, `remove`, `undo`, `redo` the [scan tools](#scan-tools) and [selecting](#selecting-an-area). |
+| `POST /api/v1/projects/{id}/commands` | One action: `import`, `rename`, `set_visible`, `set_color`, `isolate`, `unisolate`, `duplicate`, `remove`, `undo`, `redo`, the [scan tools](#scan-tools) and [selecting](#selecting-an-area). |
 | `POST /api/v1/projects/{id}/save` | Durable save. |
 | `GET /api/v1/projects/{id}/parts/{part}/mesh?revision=&lod=` | Binary mesh. |
 | `GET /api/v1/projects/{id}/parts/{part}/check?revision=` | What is wrong with a mesh, see [below](#scan-tools). |
+| `POST /api/v1/projects/{id}/fit`, `…/fit/cancel` | Starts to [fit a surface](#fitting-a-surface) to a scan, or cancels it. |
 | `GET /api/v1/projects/{id}/parts/{part}/selection?revision=` | The selected triangles of a part as a mesh, at most 400 000. |
 | `POST /api/v1/projects/{id}/measure` | Measures what one or two clicks hit, see [below](#measuring-and-sections). |
 | `POST /api/v1/projects/{id}/section` | The cut of a plane through the visible parts, see [below](#measuring-and-sections). |
@@ -126,6 +127,28 @@ picture are `[x, y]` from 0 to 1, left to right and top to bottom. The engine fi
 `mode` of the first three is `replace` (default), `add` or `subtract`. Region and brush take the first part that is hit
 and return it as `id`; with `section` they pass through what is cut away. The state of a part has `selection`:
 `triangles`, `area` and a `digest` that changes with it, or `null`.
+
+## Fitting a surface
+
+A fit takes seconds to minutes, so it is not a command. `POST …/fit` has `expectedRevision`, `requestId` and `fit`:
+
+| Field | Meaning |
+|---|---|
+| `kind` | `smooth`: one surface on the selected area (at most 200 000 triangles). `patches`: surfaces between the sharp edges of the area, or of the whole part when nothing is selected, sewn together |
+| `part` | the scan |
+| `tolerance` | how far the surface may be from the scan, in mm; 0.25 when left out |
+| `creaseAngle` | for `patches`: where neighbouring triangles bend more than this many degrees a patch ends; 30 when left out |
+
+It is answered with 202 at once. The state of the project and its events then have `fit`: `state` (`running`, `stopping`,
+`finished`, `failed`, `cancelled`), `triangles`, `done` of `total` patches, `message`, and `result` with the new part and
+its `maxDeviation`. The project can be used meanwhile, one fit at a time (409 `fit_running`).
+
+When it is ready, the server adds the surface as one new revision, also when no browser is open. It is added only when the
+scan, its selection and the options are still those that were fitted; other changes, such as a new name, do not matter.
+Otherwise the fit is `failed`, and nothing in the project was changed. A fit does not survive a restart of the server.
+
+A part that was fitted has `fit` in its state: `maxDeviation`, `tolerance` and `withinTolerance`. Removing it removes its
+step from the timeline.
 
 ## Simulations
 

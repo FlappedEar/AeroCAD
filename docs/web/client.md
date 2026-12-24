@@ -41,7 +41,13 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
 - Select area: *Region* takes the smooth surface around a click up to sharp edges, *Lasso* what is drawn around, *Brush*
   what is painted. Each makes a new selection, adds to it or removes from it; *Grow*, *Shrink*, *Invert* and *Clear*
   change it. The original triangles are selected, also while a preview is shown. The area is orange, is saved with the
-  project, and every step can be undone. Fitting a surface to it is not there yet.
+  project, and every step can be undone.
+- Fit a surface, in the same panel: *Smooth surface* makes one exact surface on the selected area, *Patches* splits the
+  area (or the whole scan) at its sharp edges and sews the surfaces together; a closed scan becomes a solid. You choose the
+  tolerance and see the largest distance to the scan when it is ready and in the properties of the part. A bar shows the
+  progress and has *Cancel*; work in the project goes on, and the fit goes on when the browser is closed. As in the desktop
+  application the scan is hidden after *Smooth surface*. Cancelling patches of a whole scan can take some seconds: patches
+  that were begun are ended first.
 - Unsaved changes are copied within a minute and when the server stops or is updated. After a crash or a restart the
   last save opens and a message offers the copy: *Restore* continues with it as an unsaved change, *Discard* deletes
   it. Until then it is kept, also when the work goes on or is saved.
@@ -86,8 +92,9 @@ The reduction affects only the picture. A click for a tool is sent as a ray and 
 original geometry, so the same click gives the same point at every level of detail. On 3.2 million triangles the first
 click takes 2.1 s, because the engine builds a search index, and the next ones about 20 ms. The section moves with 60
 frames per second, and its curves follow 0.1 s after the plane rests. Checking the mesh takes 1.3 s the first time, a repair 3.8 s. The first stroke of the brush takes 2.4 s for the same index, later ones
-0.2 s, a lasso 0.5 s and a region of 2.3 million triangles 0.6 s until they show; drawing keeps 60 frames per second
-(one Mac, local server).
+0.2 s, a lasso 0.5 s and a region of 2.3 million triangles 0.6 s until they show; drawing keeps 60 frames per second. A
+smooth surface on 8,700 triangles is there after 1.7 s, 7 patches on the same area after 18 s, and other requests are
+answered within 0.15 s while patches are fitted to the whole scan (one Mac, local server).
 
 Small meshes are flat shaded so that facets stay visible; big scans and exact bodies are smooth. What lies
 under the pointer is found by drawing a single pixel that holds the part and its distance, so the cost does not

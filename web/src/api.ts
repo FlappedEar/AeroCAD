@@ -19,7 +19,29 @@ export type Part = {
   geometry: string;
   /** The selected area, in triangles of the original mesh. */
   selection: { triangles: number; area: number; digest: string } | null;
+  /** How well a surface that was fitted to a scan follows it, in mm. */
+  fit: Deviation | null;
   file: string;
+};
+
+export type Deviation = { maxDeviation: number; tolerance: number; withinTolerance: boolean };
+
+export type FitOrder = { kind: "smooth" | "patches"; part: number; tolerance: number; creaseAngle?: number };
+
+/** The surface fit that is running, or how the last one ended. */
+export type Fit = {
+  id: string;
+  state: "running" | "stopping" | "finished" | "failed" | "cancelled";
+  kind: FitOrder["kind"];
+  part: number;
+  triangles: number;
+  /** Patches; unknown as long as the total is not more than 1. */
+  done: number;
+  total: number;
+  message: string;
+  result: (Deviation & {
+    id: number; name: string; warnings: string[]; faces?: number; solid?: boolean; freeEdges?: number;
+  }) | null;
 };
 
 export type SessionStatus = {
@@ -32,6 +54,7 @@ export type SessionStatus = {
   recovery: { revision: number; copiedAt: number } | null;
   savedRevision: number | null;
   savedAt: number | null;
+  fit: Fit | null;
 };
 
 export type Project = SessionStatus & {
@@ -290,6 +313,11 @@ export const runCommand = (
   command: Command,
 ): Promise<{ project: Project; result: CommandResult }> =>
   once(`/projects/${id}/commands`, { expectedRevision, command });
+
+/** Answers when the fit has started. Its progress and end come as events of the project. */
+export const startFit = (id: string, expectedRevision: number, fit: FitOrder): Promise<Fit> =>
+  once(`/projects/${id}/fit`, { expectedRevision, fit });
+export const cancelFit = (id: string): Promise<Fit> => json("POST", `/projects/${id}/fit/cancel`);
 
 export const checkMesh = async (id: string, part: number, revision: number, signal: AbortSignal): Promise<MeshCheck> =>
   (await call("GET", `/projects/${id}/parts/${part}/check?revision=${revision}`, undefined, signal)).json();
