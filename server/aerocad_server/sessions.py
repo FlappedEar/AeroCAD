@@ -446,10 +446,12 @@ class Sessions:
         async with self.locked(project) as s:
             if s.fitting and s.fit["state"] == "running":
                 s.fit = {**s.fit, "state": "stopping"}
-                try:
-                    await s.worker.request("fitCancel")
-                except WorkerLost as e:
-                    raise self.lost(s, e) from e
+                # A process that has ended took the fit with it, which the follower is about to notice.
+                if s.worker and s.worker.alive:
+                    try:
+                        await s.worker.request("fitCancel")
+                    except WorkerLost as e:
+                        raise self.lost(s, e) from e
                 s.notify()
             return s.fit
 

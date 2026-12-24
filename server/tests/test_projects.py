@@ -1028,10 +1028,10 @@ def test_a_running_fit_is_cancelled_or_discarded_and_changes_nothing(start):
     running("fit-request-6", now["revision"])
     session = api.http.app.state.sessions.open[id]
     dead, session.worker = session.worker, None
-    assert api.ok(api.http.post(f"/api/v1/projects/{id}/tasks/cancel"))["state"] == "stopping"
+    assert api.ok(api.http.post(f"/api/v1/projects/{id}/fit/cancel"))["state"] == "stopping"
     dead.kill()
-    now = ended(api, id)
-    assert now["task"]["state"] == "cancelled" and len(now["parts"]) == 2
+    now = fitted(api, id)
+    assert now["fit"]["state"] == "cancelled" and len(now["parts"]) == 2
 
     # The server stops: the changes are copied as always, and it does not wait for the fit.
     revision = api.ok(api.command(id, now["revision"], action="rename", part=large, name="Again"))["revision"]
