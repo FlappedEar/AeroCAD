@@ -194,6 +194,7 @@ export class View {
       const lift = { value: 0 };
       const mesh = new THREE.Mesh(geometry, regionMaterial(lift));
       mesh.position.set(...data.layout.origin);
+      mesh.visible = false; // as its part, which may be hidden and not even loaded
       this.scene.add(mesh);
       const { triangleCount: triangles, sourceTriangles } = data.layout;
       this.selections.set(id, { mesh, lift, triangles, error: triangles < sourceTriangles ? edgeLength(data) : 0 });
