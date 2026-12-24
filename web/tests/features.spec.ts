@@ -214,3 +214,24 @@ test("features are renamed, suppressed, moved, rolled back and deleted", async (
   await app.keyboard.press("ControlOrMeta+z");
   await expect.poll(names).toEqual(["Ball", "Box1"]);
 });
+
+test("a cylinder made with a radius and no explicit centre can be edited", async ({ app }) => {
+  await create(app, "Cylinder defaults");
+  await open(app, "Create", "Cylinder");
+  const dialog = panel(app, "Cylinder");
+  await app.route("**/commands", (route) => {
+    const body = route.request().postDataJSON();
+    body.command.feature.params = { radius: 5, height: 20 };
+    return route.continue({ postData: JSON.stringify(body) });
+  }, { times: 1 });
+  await dialog.getByRole("button", { name: "OK" }).click();
+  await chip(app, "Cylinder1").dblclick();
+  await expect(dialog.getByLabel("Diameter", { exact: true })).toHaveValue("10");
+  await expect(dialog.getByLabel("Base centre X")).toHaveValue("0");
+  await expect(dialog.getByLabel("Operation")).toHaveValue("new_body");
+  await dialog.getByLabel("Height", { exact: true }).fill("24");
+  await dialog.getByRole("button", { name: "OK" }).click();
+  await expect(dialog).toBeHidden();
+  await chip(app, "Cylinder1").dblclick();
+  await expect(dialog.getByLabel("Height", { exact: true })).toHaveValue("24");
+});

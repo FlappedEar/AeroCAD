@@ -72,7 +72,7 @@ const outcome = ({ kind, state, file, message, result }: Task): Notice => {
   const patches = `${faces} ${faces === 1 ? "patch" : "patches"}, ${solid ? "a closed solid" : `open, ${freeEdges} free edges`}. `;
   const verdict = `${fit.withinTolerance ? "within" : "more than"} the tolerance of ${fit.tolerance} mm`;
   const text = `Fitted “${name}”: ${kind === "patches" ? patches : ""}At most ${deviation(fit)} from the scan (${verdict}).`;
-  return fit.withinTolerance ? { text, kind: "done" } : { text: [text, ...warnings].join(" "), kind: "warning" };
+  return { text: [text, ...warnings].join(" "), kind: fit.withinTolerance && !warnings.length ? "done" : "warning" };
 };
 
 /** The field in which a part is being renamed. */
