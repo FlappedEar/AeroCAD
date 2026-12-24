@@ -205,6 +205,35 @@ def test_projects_share_the_places_in_the_queue(server, jobs, monkeypatch):
     assert code(simulate(api, one)) == (503, "queue_full")
 
 
+def test_cancelled_runs_leave_their_places_in_the_queue(server, jobs, monkeypatch):
+    """The solver removes their entries only when it gets to them, which can take hours."""
+    api = server()
+    one, two = api.with_scan("One"), api.with_scan("Two")
+    for state in (one, two):
+        api.ok(api.save(state["id"], 1))
+    solver_answers(jobs)
+
+    def cancel(run):
+        url = f"/api/v1/projects/{one['id']}/simulations/{run}/cancel"
+        assert api.ok(api.http.post(url))["state"] == "cancelled"
+
+    waiting = [api.ok(simulate(api, one))["id"] for _ in range(MAX_QUEUED)]
+    assert code(simulate(api, two)) == (503, "queue_full")
+    for run in waiting[:2]:
+        cancel(run)
+    # The same after a restart, and for two that ask for the last places at once with a third one.
+    api = server()
+    with ThreadPoolExecutor() as pool:
+        answers = list(pool.map(lambda state: simulate(api, state), (one, two, one)))
+    assert sorted(a.status_code for a in answers) == [202, 202, 503]
+    assert code(simulate(api, two)) == (503, "queue_full")
+    for run in waiting[2:]:
+        cancel(run)
+    api.ok(simulate(api, two))
+    states = [r["state"] for r in (*runs(api, one), *runs(api, two))]
+    assert (states.count("queued"), states.count("cancelled")) == (3, MAX_QUEUED)
+
+
 class Solver:
     def __init__(self, jobs, folder):
         self.jobs, self.openfoam = jobs, folder / "openfoam"
@@ -307,8 +336,10 @@ def test_cancelling_ends_the_run_and_the_next_one_starts(server, jobs, solver):
     api = server()
     state = api.with_scan()
     (solver.openfoam / "endless").touch()
-    first, second = (api.ok(simulate(api, state, label=x))["id"] for x in "AB")
+    first, waiting, second = (api.ok(simulate(api, state, label=x))["id"] for x in "ABC")
     solving(jobs, state, first)
+    answer = api.ok(api.http.post(f"/api/v1/projects/{state['id']}/simulations/{waiting}/cancel"))
+    assert answer["state"] == "cancelled"
     answer = api.ok(api.http.post(f"/api/v1/projects/{state['id']}/simulations/{first}/cancel"))
     assert answer["state"] in ("stopping", "cancelled")
     (solver.openfoam / "endless").unlink()
@@ -316,6 +347,8 @@ def test_cancelling_ends_the_run_and_the_next_one_starts(server, jobs, solver):
     assert solver.ended(jobs / state["id"] / first)
     assert state_of(api, state, first)["final"] is None
     wait(lambda: state_of(api, state, second)["state"] == "finished")
+    assert state_of(api, state, waiting)["state"] == "cancelled"
+    assert not (jobs / state["id"] / waiting / "log.aerocad").exists(), "it was never started"
 
 
 @linux
