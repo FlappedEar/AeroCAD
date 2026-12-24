@@ -8,7 +8,7 @@ import { fromDegrees, fromTurn, isStill, STILL, toDegrees, toFeature, toTurn, un
 import type { View } from "./view";
 
 /** What the editor asks before it saves or is left. */
-export type Unapplied = { waiting: () => boolean; apply: () => void };
+export type Unapplied = { waiting: () => boolean; apply: () => Promise<boolean>; cancel: () => void };
 
 const AXES = ["X", "Y", "Z"];
 /** Imported parts and bodies of the timeline; not sketches and construction geometry. */
@@ -19,12 +19,13 @@ const FACES: Record<FaceTarget, { name: string; hint: string }> = {
   front: { name: "Face front", hint: "Click a face of the part: it turns to the front, where the air of the wind tunnel comes from" },
 };
 
-export function Move({ project, part, section, view, unapplied, onRun, onClose }: {
+export function Move({ project, part, section, view, unapplied, onPending, onRun, onClose }: {
   project: Project;
   part: Part | undefined;
   section: Plane | null;
   view: RefObject<View | null>;
   unapplied: RefObject<Unapplied | null>;
+  onPending: (pending: boolean) => void;
   onRun: (command: Command) => Promise<CommandResult | null>;
   onClose: () => void;
 }) {
@@ -49,10 +50,10 @@ export function Move({ project, part, section, view, unapplied, onRun, onClose }
   const apply = useCallback(
     async (part: number, geometry: string, pivot: Vec3) => {
       const { placement, project } = now.current;
-      if (isStill(placement)) return;
+      if (isStill(placement)) return true;
       place(STILL);
       const old = project.parts.find((p) => p.id === part);
-      if (old?.geometry !== geometry) return;
+      if (old?.geometry !== geometry) return false;
       const scene = view.current;
       scene?.settle(part, placement, pivot);
       setBusy(true);
@@ -61,6 +62,7 @@ export function Move({ project, part, section, view, unapplied, onRun, onClose }
       setBusy(false);
       if (!done) scene?.unsettle(part);
       else if (placement.scale !== 1) scene?.fit();
+      return !!done;
     },
     [view, onRun, place],
   );
@@ -71,7 +73,7 @@ export function Move({ project, part, section, view, unapplied, onRun, onClose }
     // Cleanup runs after the next selection has replaced now.current.center.
     const pivot = now.current.center;
     if (id === undefined || geometry === undefined || !pivot) return;
-    unapplied.current = { waiting: () => !isStill(now.current.placement), apply: () => void run.current(id, geometry, pivot) };
+    unapplied.current = { waiting: () => !isStill(now.current.placement), apply: () => Promise<boolean>; cancel: () => void run.current(id, geometry, pivot) };
     // Another part, or the tool is left: applied, as in the desktop application.
     return () => {
       unapplied.current = null;
@@ -141,6 +143,10 @@ export function Move({ project, part, section, view, unapplied, onRun, onClose }
 
   const degrees = toDegrees(placement.rotation);
   const still = isStill(placement);
+  useEffect(() => {
+    onPending(!still);
+    return () => onPending(false);
+  }, [still, onPending]);
   const change = (values: Vec3, i: number, value: number) => values.map((v, k) => (k === i ? value : v)) as Vec3;
   return (
     <aside className="panel" aria-label="Move">

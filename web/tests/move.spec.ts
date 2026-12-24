@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The Move tool: handles in the view and numbers do the same, Done is one step, and nothing gets lost.
 import type { Page } from "@playwright/test";
-import { BOX, createWithScan, expect, importFile, part, save, shown, test } from "./server";
+import { BOX, createWithScan, expect, importFile, part, save, saveState, shown, test } from "./server";
 
 const panel = (page: Page) => page.getByRole("complementary", { name: "Move" });
 const field = (page: Page, name: string) => panel(page).getByLabel(name, { exact: true });
@@ -38,6 +38,7 @@ test("an arrow, a ring and the square preview; Done is one step", async ({ app }
   const revision = await undo(app).getAttribute("title");
   await expect(panel(app).getByRole("button", { name: "Done" })).toBeDisabled();
 
+  const original = await where(app);
   const [x, y] = await handle(app, "move-x", "polygon");
   const scale = Number(await app.getByTestId("viewport").getAttribute("data-scale"));
   await app.mouse.move(x, y);
@@ -51,7 +52,8 @@ test("an arrow, a ring and the square preview; Done is one step", async ({ app }
   await expect(field(app, "Y (mm)")).toHaveValue("0");
   // The handles and the part have moved together, and the project knows nothing yet.
   await expect.poll(async () => (await handle(app, "move-x", "polygon"))[0]).toBeCloseTo(x + 50, -1);
-  expect(await undo(app).getAttribute("title")).toBe(revision);
+  await expect(undo(app)).toHaveAttribute("title", /Undo preview/);
+  expect(await where(app)).toEqual(original);
 
   // Seen from the front the ring about Y is a circle: from its right end to the lower end is a quarter turn to the right.
   const [cx, cy] = await handle(app, "scale", "rect");
@@ -278,4 +280,85 @@ test("a body of the timeline is moved with the same handles, and the step can be
   const now = await where(app);
   expect(now.min[1]).toBeCloseTo(bounds.min[1], 6);
   expect(now.max[2]).toBeCloseTo(bounds.max[2], 6);
+});
+
+test("Save commits a pending body move and recovery keeps the editable step", async ({ app, server }) => {
+  await app.getByLabel("Name of the new project").fill("Recover body");
+  await app.keyboard.press("Enter");
+  await app.getByRole("button", { name: "Create", exact: true }).click();
+  await app.getByRole("menuitem", { name: "Box" }).click();
+  const box = app.getByRole("complementary", { name: "Box" });
+  await box.getByLabel("Size X").fill("40");
+  await box.getByRole("button", { name: "OK" }).click();
+  await expect(size(app)).toHaveText("40 × 20 × 20 mm");
+  await save(app);
+  const original = await where(app);
+  await part(app).click();
+  await app.keyboard.press("m");
+  await field(app, "X (mm)").fill("8");
+  await expect(saveState(app)).toHaveText("Unsaved changes");
+  await undo(app).click();
+  await expect(field(app, "X (mm)")).toHaveValue("0");
+  await expect(saveState(app)).toHaveText(/^Saved /);
+  expect(await where(app)).toEqual(original);
+
+  await field(app, "X (mm)").fill("8");
+  await app.getByRole("button", { name: "Save", exact: true }).click();
+  const step = app.getByRole("button", { name: "Move1", exact: true });
+  await expect(step).toBeVisible();
+  await expect(saveState(app)).toHaveText(/^Saved /);
+  const saved = await where(app);
+  expect(saved.min[0]).toBeCloseTo(original.min[0] + 8, 6);
+  await undo(app).click();
+  await expect(step).toHaveCount(0);
+  expect(await where(app)).toEqual(original);
+  await app.getByRole("button", { name: "Redo" }).click();
+  await expect(step).toBeVisible();
+  expect(await where(app)).toEqual(saved);
+  await save(app);
+  await app.reload();
+  await expect(step).toBeVisible();
+  await step.dblclick();
+  const dialog = app.getByRole("complementary", { name: "Move body" });
+  await dialog.getByLabel("Move by X").fill("17");
+  await dialog.getByRole("button", { name: "OK" }).click();
+  await expect(dialog).toBeHidden();
+  const edited = await where(app);
+  expect(edited.min[0]).toBeCloseTo(original.min[0] + 17, 6);
+
+  await server.restart();
+  const offer = app.getByRole("status").filter({ hasText: "Unsaved changes were copied at" });
+  await expect(offer).toBeVisible({ timeout: 20_000 });
+  expect(await where(app)).toEqual(saved);
+  await offer.getByRole("button", { name: "Restore" }).click();
+  await expect(offer).toBeHidden();
+  expect(await where(app)).toEqual(edited);
+  await save(app);
+  await server.restart();
+  await app.reload();
+  await expect(step).toBeVisible();
+  await step.dblclick();
+  await expect(dialog.getByLabel("Move by X")).toHaveValue("17");
+  expect(await where(app)).toEqual(edited);
+  await app.screenshot({ path: test.info().outputPath("move-recovered.png") });
+});
+
+test("a near-axis body rotation retains the small transverse component", async ({ app }) => {
+  await app.getByLabel("Name of the new project").fill("Fine turn");
+  await app.keyboard.press("Enter");
+  await app.getByRole("button", { name: "Create", exact: true }).click();
+  await app.getByRole("menuitem", { name: "Box" }).click();
+  const box = app.getByRole("complementary", { name: "Box" });
+  await box.getByLabel("Size X").fill("2000");
+  await box.getByRole("button", { name: "OK" }).click();
+  await part(app).click();
+  await app.keyboard.press("m");
+  await field(app, "Turn Y (°)").fill("0.001");
+  await app.keyboard.press("Enter");
+  await field(app, "Turn Z (°)").fill("90");
+  await panel(app).getByRole("button", { name: "Done" }).click();
+  await expect(app.getByRole("button", { name: "Move1", exact: true })).toBeVisible();
+  const bounds = await where(app);
+  const tilt = Math.PI / 180000;
+  expect(bounds.max[2] - bounds.min[2]).toBeCloseTo(20 * Math.cos(tilt) + 2000 * Math.sin(tilt), 5);
 });

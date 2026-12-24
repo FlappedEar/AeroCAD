@@ -33,7 +33,7 @@ export function toTurn({ translate, rotation, scale }: Placement): Turn {
  * there and by its name when it has one, so that the dialog of the step shows this turn, as in the desktop application. */
 export function toFeature(body: number, placement: Placement, center: Vec3): FeatureOrder {
   const { translate, axis, angle, scale } = toTurn(placement);
-  const named = axis.findIndex((v) => Math.abs(Math.abs(v) - 1) < 1e-9);
+  const named = axis.findIndex((_, i) => axis.every((v, j) => i === j || Math.abs(v) < 1e-12));
   return {
     type: "move",
     params: {

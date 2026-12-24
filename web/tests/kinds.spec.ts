@@ -322,3 +322,25 @@ test("user parameters drive the features that use them", async ({ app }) => {
   await app.keyboard.press("ControlOrMeta+z");
   await expect(timeline(app).locator('[data-status="ok"]')).toHaveText("Box1");
 });
+
+test("Save waits for a focused parameter and refuses a circular definition", async ({ app, server }) => {
+  await create(app, "Parameter save");
+  await run(app, { action: "set_parameter", name: "width", expression: "12" }, add("box", { size: ["width", 20, 10] }));
+  await expect(chip(app, "Box1")).toBeVisible();
+  await save(app);
+  await open(app, "Modify", "Parameters");
+  const width = app.getByLabel("Expression of width");
+  await width.fill("width + 1");
+  await width.press("ControlOrMeta+s");
+  await expect(app.getByRole("alert")).toContainText("refers to itself");
+  await expect(width).toHaveValue("width + 1");
+  await expect(app.getByTestId("save-state")).toHaveText("Unsaved changes");
+  await width.fill("37");
+  await save(app);
+  await server.restart();
+  await app.reload();
+  await part(app).click();
+  await expect(app.getByTestId("size")).toHaveText("37 × 20 × 10 mm");
+  await open(app, "Modify", "Parameters");
+  await expect(width).toHaveValue("37");
+});

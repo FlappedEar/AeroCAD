@@ -60,7 +60,10 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
   the steps are whole millimetres, 15° and 5 %. The same values can be typed. *Lay on face* puts a clicked face on the
   ground, *Face front* turns it to the front. The part is shown there at once, and *Done* makes it one undo step; saving,
   selecting another part or closing the panel does the same, *Cancel* and Esc put it back. For a body of
-  the timeline the step is a *Move body* feature, which can be edited there.
+  the timeline the step is a *Move body* feature, which can be edited there. While a move is pending, the toolbar
+  shows *Unsaved changes*. Click *Undo* or press Ctrl+Z to cancel just the preview. After *Done*, *Undo* and *Redo*
+  act on the whole move. Save before closing the browser. The saved timeline retains the pivot and rotation axis
+  across restarts. If recovery is offered, restore the copy and save it to keep the newer steps.
 - Select area: *Region* takes the smooth surface around a click up to sharp edges, *Lasso* what is drawn around, *Brush*
   what is painted. Each makes a new selection, adds to it or removes from it; *Grow*, *Shrink*, *Invert* and *Clear*
   change it. The original triangles are selected, also while a preview is shown. The area is orange, is saved with the
@@ -96,7 +99,9 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
   The tools of *Combine* and *Boundary fill* can be imported parts, also scans.
 - *Modify*, *Parameters* lists the user parameters: a name such as `width` for a size. Fields of features and dimensions of sketches
   take it, also in an expression such as `width / 2`, and follow when it changes. A change is one step of undo. When a
-  parameter is removed that something uses, those features turn red and say which name is missing.
+  parameter is removed that something uses, those features turn red and say which name is missing. *Save* also
+  commits the expression you are editing. If it is refused, correct the expression or press Esc to
+  discard it before saving again. Use *Add* to create a new parameter.
 
 ## Sketches
 
