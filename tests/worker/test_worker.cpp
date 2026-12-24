@@ -276,7 +276,8 @@ TEST_CASE("Starting a worker leaves unfinished simulation runs alone", "[worker]
     {
         // The desktop session still takes it over: the fixture is a run that can be followed.
         aerocad::commands::Session desktop;
-        CHECK(followed(50));
+        // macOS checks every new script before its first start, one after another: seconds under load.
+        CHECK(followed(600));
         CHECK(fs::exists(dir / "log.aerocad"));
     }
     if (old == nullptr)
