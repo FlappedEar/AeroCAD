@@ -315,7 +315,9 @@ class Job:
 
         with self.step("gateway"):
             tag = self.project + ":check"
-            self.build(src, "check", tag)
+            # Gateway integration tests on newer Web branches import the same BREP
+            # fixtures as the browser and worker. Keep them out of the release.
+            self.build(src, "gateway", tag, "FROM check AS gateway\nCOPY web/tests /check/web/tests\n")
             # Discover tests from the requested tree, including CAD-333 once integrated.
             if (src / "server/tests/test_automated_backup.py").is_file():
                 run(
