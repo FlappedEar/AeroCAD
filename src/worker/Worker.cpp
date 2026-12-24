@@ -11,6 +11,8 @@
 #include "aerocad/core/Path.hpp"
 #include "aerocad/geometry/Inspect.hpp"
 #include "aerocad/geometry/Modeling.hpp"
+#include "aerocad/geometry/Sketch.hpp"
+#include "aerocad/geometry/Tessellation.hpp"
 #include "aerocad/project/ProjectFile.hpp"
 
 #include <algorithm>
@@ -74,6 +76,12 @@ bool covers(const core::TriangleMesh& surface, const core::CutPlane& plane, cons
         }
         return left != right;
     });
+}
+
+/// Not a sketch or construction geometry, which is drawn see-through.
+bool isSolid(const model::Part& part)
+{
+    return part.kind == model::PartKind::Body || part.kind == model::PartKind::Imported;
 }
 
 /// Whether the wrong unit is the likely reason for the size of an imported part (the model is in mm).
@@ -425,7 +433,8 @@ const Json& Worker::dimensions()
 }
 
 /// The features in order. The parameters are what a dialog needs to edit one; the curves of a sketch
-/// are asked for separately, because this comes after every command.
+/// are asked for separately (`sketch`), because this comes after every command. `editing` is the sketch
+/// that the timeline is rolled back for, and `savedMarker` where a save puts the marker.
 Json Worker::timeline() const
 {
     const cad::Design& design = m_session.design();
@@ -443,7 +452,11 @@ Json Worker::timeline() const
         feature["params"] = f.type == "sketch" ? Json::object() : f.params;
         features.push_back(std::move(feature));
     }
-    return {{"features", std::move(features)}, {"marker", design.marker()}};
+    const auto& editing = design.state().sketchEdit;
+    return {{"features", std::move(features)},
+            {"marker", design.marker()},
+            {"savedMarker", cad::sketchEditTarget(design.state()).value_or(design.marker())},
+            {"editing", editing ? Json(editing->sketch) : Json(nullptr)}};
 }
 
 Json Worker::state()
@@ -660,7 +673,8 @@ Frame Worker::preview(const Json& request)
                                   {"sourceTriangles", triangles},
                                   {"reduced", false},
                                   {"exact", part.shape.has_value()},
-                                  {"color", part.color}});
+                                  {"color", part.color},
+                                  {"glass", !isSolid(part)}});
             parts.push_back(std::move(buffer.layout));
             frame.payload += buffer.bytes;
         }
@@ -686,6 +700,39 @@ Frame Worker::preview(const Json& request)
     return frame;
 }
 
+/// A sketch as it is drawn and picked: its plane, its solved curves and its closed profiles, which are
+/// meshes one after another in the payload.
+Frame Worker::sketch(const Json& request)
+{
+    const auto id = request.at("sketch").get<cad::FeatureId>();
+    const Json curves = execute(m_session, "sketch.curves", {{"sketch", id}});
+    const cad::SketchResult& sketch = m_session.design().sketches().at(id);
+    const geometry::Plane& plane = sketch.plane;
+    const bool onFace = m_session.design().feature(id)->params.contains("face");
+    Frame frame;
+    Json profiles = Json::array();
+    for (const geometry::Shape& profile : sketch.geometry.profiles) {
+        MeshBuffer buffer = packMesh(geometry::tessellate(profile), {});
+        const geometry::Vec2 middle = plane.toLocal(geometry::centroid(profile));
+        buffer.layout["area"] = geometry::area(profile);
+        buffer.layout["centroid"] = Json::array({middle.x, middle.y});
+        profiles.push_back(std::move(buffer.layout));
+        frame.payload += buffer.bytes;
+    }
+    frame.header["data"] = {{"id", id},
+                            {"plane",
+                             {{"origin", vec(plane.origin)},
+                              {"normal", vec(plane.normal)},
+                              {"xDir", vec(plane.xDir)},
+                              {"yDir", vec(plane.yDir())}}},
+                            {"curves", curves.at("curves")},
+                            {"degreesOfFreedom", sketch.degreesOfFreedom},
+                            {"constraints", sketch.constraintCount},
+                            {"onFace", onFace},
+                            {"profiles", std::move(profiles)}};
+    return frame;
+}
+
 /// What a click means to a modelling tool. The view may show a preview, so the ray is followed on the
 /// real model, and the edge or face is looked up on the body that the feature works on.
 Json Worker::reference(const Json& request)
@@ -695,7 +742,7 @@ Json Worker::reference(const Json& request)
         throw std::runtime_error("The direction must not be zero");
     const Json section = request.value("section", Json());
     const auto cut = section.is_null() ? std::nullopt : std::optional(toPlane(section));
-    const auto hit = cast(toVec(request.at("origin")), direction, cut);
+    const auto hit = cast(toVec(request.at("origin")), direction, cut, 0, true);
     if (!hit)
         throw std::runtime_error("There is no surface at this point");
     const model::Part& part = *hit->part;
@@ -812,9 +859,9 @@ Frame Worker::section(const core::CutPlane& plane)
 
 /// The first visible surface along the ray, on the original geometry. The browser may draw a reduced
 /// mesh, so it cannot say this itself. With a section, what is cut away does not count. With `only`,
-/// neither do the other parts.
+/// neither do the other parts; with `solid`, neither do sketches and construction geometry.
 std::optional<Worker::Hit> Worker::cast(core::Vec3 origin, const core::Vec3& direction,
-                                        const std::optional<core::CutPlane>& cut, model::PartId only)
+                                        const std::optional<core::CutPlane>& cut, model::PartId only, bool solid)
 {
     double reach = std::numeric_limits<double>::infinity();
     bool fromCut = false; // the ray enters the kept half through the plane
@@ -830,8 +877,8 @@ std::optional<Worker::Hit> Worker::cast(core::Vec3 origin, const core::Vec3& dir
         }
     }
     const auto counts = [&](const model::Part& part) {
-        return reach >= 0.0 && (only == 0 || part.id == only) && part.visible && part.mesh && !part.mesh->isEmpty() &&
-               meets(part.mesh->bounds(), origin, direction);
+        return reach >= 0.0 && (only == 0 || part.id == only) && (!solid || isSolid(part)) && part.visible &&
+               part.mesh && !part.mesh->isEmpty() && meets(part.mesh->bounds(), origin, direction);
     };
     const model::Part* hitPart = nullptr;
     core::Vec3 point;
@@ -1001,6 +1048,8 @@ Frame Worker::handle(const Frame& request)
             response = heat(r);
         } else if (op == "preview") {
             response = preview(r);
+        } else if (op == "sketch") {
+            response = sketch(r);
         } else if (op == "pick") {
             response.header["data"] = reference(r);
         } else if (op == "selection") {

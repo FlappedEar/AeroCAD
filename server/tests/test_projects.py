@@ -16,8 +16,10 @@ from pathlib import Path
 
 import pytest
 from conftest import REPO, SCAN
+from pydantic import TypeAdapter
 
 from aerocad_server import selftest, verify
+from aerocad_server.actions import Action, to_command
 from aerocad_server.errors import ApiError
 from aerocad_server.sessions import Sessions
 from aerocad_server.store import Store
@@ -835,6 +837,90 @@ def test_a_click_names_an_edge_or_a_face(api):
     assert found["part"] == scan["id"] and found["body"] is None
 
 
+def test_a_sketch_is_drawn_edited_and_made_solid(start):
+    api = start()
+    id = api.create()["id"]
+
+    def sketch(number, revision):
+        url = f"/api/v1/projects/{id}/sketches/{number}"
+        return api.http.get(url, params={"revision": revision})
+
+    made = api.ok(api.command(id, 0, action="create_sketch", on="XY"))
+    number = made["result"]["id"]
+    assert made["project"]["timeline"]["features"][0]["type"] == "sketch"
+    layout, data = read_mesh(sketch(number, 1))
+    assert (layout["curves"], layout["profiles"], data) == ([], [], b"")
+
+    curves = [
+        {"type": "rectangle", "corner": [0.0, 0.0], "width": "2 * 10 mm", "height": 10},
+        {"type": "circle", "center": [5.0, 5.0], "diameter": 4},
+        {"type": "line", "start": [30.0, 0.0], "end": [40.0, 0.0]},
+        {"type": "tangent_arc", "from": {"curve": 5, "point": "end"}, "end": [40.0, 10.0]},
+    ]
+    api.ok(api.command(id, 1, action="add_curves", sketch=number, curves=curves))
+    layout, data = read_mesh(sketch(number, 2))
+    assert [c["kind"] for c in layout["curves"]] == ["line"] * 4 + ["circle", "line", "arc"]
+    assert layout["plane"]["normal"] == [0, 0, 1]
+    assert sum(p["area"] for p in layout["profiles"]) == pytest.approx(200)
+    assert len(data) == sum(p["positionBytes"] + p["indexBytes"] for p in layout["profiles"])
+    assert error(sketch(number, 1)) == (409, "stale_revision")
+    assert error(sketch(99, 2)) == (422, "command_failed")
+
+    points = [[15.0, 5.0]]
+    made = api.ok(add(api, id, 2, "extrude", sketch=number, points=points, distance=5))["project"]
+    body = made["parts"][-1]
+    assert body["bounds"]["size"] == [20, 10, 5]
+    face = {"body": body["body"], "point": [15.0, 5.0, 5.0]}
+    second = api.ok(api.command(id, 3, action="create_sketch", on=face, offset="1 mm"))["result"]["id"]
+    assert read_mesh(sketch(second, 4))[0]["plane"]["origin"][2] == 6
+    api.ok(api.command(id, 4, action="undo"))
+    lid = api.ok(add(api, id, 5, "box", corner=[0, 0, 20], size=[20, 10, 5]))["project"]["parts"][-1]["body"]
+    to = {"body": lid, "faces": [{"point": [15.0, 5.0, 20.0]}]}
+    extrude = {"extent": "to_object", "to": to, "points": [[5.0, 5.0]]}
+    made = api.ok(add(api, id, 6, "extrude", sketch=number, **extrude))["project"]
+    assert made["parts"][-1]["bounds"]["size"][2] == pytest.approx(20)
+    assert made["timeline"]["features"][3]["params"]["to"]["faces"][0]["kind"] == "plane"
+    api.ok(add(api, id, 7, "revolve", sketch=number, points=[[15.0, 5.0]], axis={"line": 5}, angle=90))
+
+    # The sketch is edited without what was made from it. A save in the meantime stores the whole timeline.
+    pick = {"origin": [15.0, 5.0, 99.0], "direction": [0.0, 0.0, -1.0], "pick": "body", "tolerance": 0.1}
+    api.ok(api.command(id, 8, action="keep_dimension", picks=[pick, pick], show="distance"))
+    before = api.get(id)
+    edited = api.ok(api.command(id, 9, action="edit_sketch", sketch=number))["project"]
+    assert edited["timeline"]["editing"] == number and edited["timeline"]["marker"] == 1
+    assert [p["kind"] for p in edited["parts"]] == ["sketch"]
+    api.ok(api.command(id, 10, action="add_curves", sketch=number, curves=curves[2:3]))
+    api.ok(api.command(id, 11, action="delete_curves", sketch=number, curves=[7]))
+    api.ok(api.save(id, 12))
+    finished = api.ok(api.command(id, 12, action="finish_sketch"))["project"]
+    assert finished["timeline"]["editing"] is None and finished["timeline"]["marker"] == 5
+    assert [p["name"] for p in finished["parts"]] == [p["name"] for p in before["parts"]]
+    api.ok(api.command(id, 13, action="edit_sketch", sketch=number))
+    api.ok(api.save(id, 14))
+    start.stop(api)
+    api = start()
+    again = api.get(id)
+    assert again["timeline"]["editing"] is None and again["timeline"]["marker"] == 5
+
+
+def test_a_sketch_goes_on_a_construction_plane():
+    where = {"on": {"plane": 3}, "offset": "2 mm"}
+    action = TypeAdapter(Action).validate_python({"action": "create_sketch", **where})
+    assert to_command(action, "", None, {}) == ("sketch.create", {"plane": {"plane": 3}, "offset": "2 mm"})
+
+
+def test_an_expression_has_a_value(api):
+    id = api.create()["id"]
+
+    def value(expression):
+        body = {"expectedRevision": 0, "expression": expression}
+        return api.http.post(f"/api/v1/projects/{id}/evaluate", json=body)
+
+    assert api.ok(value("1 in + 2 * 3")) == {"value": pytest.approx(31.4)}
+    assert error(value("wide")) == (422, "command_failed")
+    assert error(value("")) == (422, "invalid_request")
+
+
 def test_an_imported_solid_becomes_a_body(api):
     id = api.create()["id"]
     asset = api.ok(api.upload(id, "box.brep", (REPO / "web/tests/box.brep").read_bytes()))
@@ -880,6 +966,13 @@ def test_events_tell_other_tabs(api):
         {"action": "add_feature", "feature": {"type": "box", "params": {"size": [1, 1]}}},
         {"action": "add_feature", "feature": {"type": "box", "params": {"size": [1, 1, "1\n1"]}}},
         {"action": "add_feature", "feature": {"type": "fillet", "params": {"body": 1, "edges": []}}},
+        {"action": "create_sketch", "on": "/etc/passwd"},
+        {"action": "add_curves", "sketch": 1, "curves": [{"type": "airfoil", "dat": "x"}]},
+        {
+            "action": "add_curves",
+            "sketch": 1,
+            "curves": [{"type": "line", "start": [0.0, 0.0], "end": [1.0]}],
+        },
     ],
 )
 def test_only_listed_actions_are_accepted(api, command):

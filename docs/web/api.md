@@ -25,6 +25,8 @@ explains the rules that a schema cannot express.
 | `POST /api/v1/projects/{id}/parts/{part}/deviation`, `…/thickness` | A part with a value at every vertex, see [below](#dimensions-and-heat-maps). |
 | `POST /api/v1/projects/{id}/preview` | What a feature would show, see [below](#features-and-the-timeline). |
 | `POST /api/v1/projects/{id}/pick` | The body, edge or face that a click means, see [below](#features-and-the-timeline). |
+| `GET /api/v1/projects/{id}/sketches/{sketch}?revision=` | Plane, curves and closed profiles of a sketch, see [below](#sketches). |
+| `POST /api/v1/projects/{id}/evaluate` | `{expectedRevision, expression}` gives the `value` in mm or degrees. |
 | `GET`, `POST /api/v1/projects/{id}/simulations` | State of the solver and all runs; start one (`202`). |
 | `GET /api/v1/projects/{id}/simulations/{run}` | One run with its results. |
 | `POST /api/v1/projects/{id}/simulations/{run}/cancel` | End it. |
@@ -115,7 +117,8 @@ nothing. For a scan of 3.6 million triangles it took 2.4 s the first time and 0.
 ## Features and the timeline
 
 `timeline` in the state of the project has the `features` in order (`id`, `type`, `name`, `suppressed`, `status`: `ok`,
-`error`, `suppressed` or `rolled_back`, `error`, `warnings`, `params`) and the `marker`, the number of features before it.
+`error`, `suppressed` or `rolled_back`, `error`, `warnings`, `params`), the `marker`, the number of features before it, and
+`editing`, the sketch that the timeline is rolled back for, or null.
 `params` is null for types that cannot be edited here yet. A part that a feature has made has its number as `body`.
 
 | Action | Fields |
@@ -127,7 +130,7 @@ nothing. For a scan of 3.6 million triangles it took 2.4 s the first time and 0.
 | `set_marker` | `position` |
 | `convert_to_body` | `part`: an imported part becomes a body and is hidden |
 
-Types: `box`, `cylinder`, `sphere`, `fillet`, `chamfer`, `shell`, `combine`, with the parameters of the engine's commands
+Types: `extrude`, `revolve`, `box`, `cylinder`, `sphere`, `fillet`, `chamfer`, `shell`, `combine`, with the parameters of the engine's commands
 (`features.py` lists them; anything else is refused). A size is a number in mm or degrees, or an expression such as
 `"2 * 3 mm"` or `"width / 2"`. Edges and faces are `{point}`; the engine adds notes to them that help to find them again after
 a change of an earlier feature, and an edit sends these back.
@@ -140,6 +143,31 @@ When the same action is run afterwards, the part gets the same `geometry`, so th
 `pick` takes a ray like a measure request, `kind` (`body`, `edge`, `face`), `before` (the feature that is being edited) and
 `among`, the references chosen so far. It answers `part`, `body` (null when the part is not of the timeline), `point` and `same`, the
 places in `among` that are the same edge or face.
+
+`extrude` and `revolve` name the closed profiles of their `sketch` by `points` inside them, in the plane of the sketch. The
+object of an extrusion (`to`) is `{body, faces: [{point}]}` or `{part}`, the axis of a revolution `"X"`, `"Y"`, `"Z"` or
+`{line}`, the number of a line of the sketch.
+
+## Sketches
+
+| Action | Fields | `result` |
+|---|---|---|
+| `create_sketch` | `on`: `"XY"`, `"XZ"`, `"YZ"`, `{plane}` (a construction plane) or `{body, point}` (a flat face); `offset` along its normal | `id` |
+| `edit_sketch` | `sketch`: rolls the timeline back to it, so it is drawn without what was made from it | |
+| `finish_sketch` | rolls forward to where the timeline was | |
+| `add_curves` | `sketch`, `curves`, one step of the history together | |
+| `delete_curves` | `sketch`, `curves`: their numbers | |
+
+Curves have a `type` and the fields of the engine's `sketch.add_curves` (`sketches.py`): `line`, `rectangle`,
+`center_rectangle`, `three_point_rectangle`, `circle`, `arc`, `center_arc`, `tangent_arc`, `polygon`, `slot`, `ellipse`, `spline`,
+`point`. Places are two numbers in the plane of the sketch, in mm; sizes can be expressions. A rectangle becomes four lines.
+
+`GET …/sketches/{sketch}` answers with one layout: `plane` (`origin`, `normal`, `xDir`, `yDir`), `curves` as the engine has solved
+them (`index`, `kind`, `points`, and `center`, `radius` or `samples` to draw them), `degreesOfFreedom`, `constraints`, `onFace` and
+`profiles`, each with `area`, `centroid` and the layout of a [mesh](#meshes); the buffers follow in that order.
+
+A save, a copy or a restart while a sketch is edited stores the timeline rolled forward. A page that is reloaded meanwhile finds
+`editing` set and offers to go on or to finish.
 
 ## Scan tools
 

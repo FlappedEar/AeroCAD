@@ -68,17 +68,20 @@ def _public_part(part: dict) -> dict:
     }
 
 
-def _identity(state: dict) -> list:
+def _identity(state: dict, modelled: bool = True) -> list:
     """What must survive a save. Bodies of the timeline are rebuilt on opening, so their
-    triangles may differ; imported geometry must be bit for bit the same, with what is selected on it."""
+    triangles may differ; imported geometry must be bit for bit the same, with what is selected on it.
+    `modelled`: with the parts that the timeline makes."""
+    timeline = state["timeline"]
     return [
         [p["id"], p["name"], p["kind"], p["visible"], p["color"]]
         + ([p["triangles"], p["geometry"], p["selection"]] if p["kind"] == "imported" else [])
         for p in state["parts"]
+        if modelled or p["kind"] == "imported"
     ] + [
         [[d["show"], d["a"], d.get("b")] for d in state["dimensions"]],
-        [[f[k] for k in FEATURE[:4]] for f in state["timeline"]["features"]],
-        state["timeline"]["marker"],
+        [[f[k] for k in FEATURE[:4]] for f in timeline["features"]],
+        timeline["savedMarker"],
     ]
 
 
@@ -382,6 +385,7 @@ class Sessions:
     def _public_timeline(self, timeline: dict) -> dict:
         return {
             "marker": timeline["marker"],
+            "editing": timeline["editing"],
             "features": [
                 {k: f[k] for k in FEATURE}
                 | {
@@ -605,7 +609,10 @@ class Sessions:
             raise ApiError(
                 500, "save_failed", self.public(f"Not saved: the new file does not open ({e})")
             ) from e
-        if _identity(reopened) != _identity(state):
+        # While a sketch is edited the timeline is rolled back, and the file holds it rolled forward.
+        timeline = state["timeline"]
+        same_parts = timeline["marker"] == timeline["savedMarker"]
+        if _identity(reopened, same_parts) != _identity(state, same_parts):
             raise ApiError(500, "save_failed", "Not saved: the new file does not match the project")
 
     async def mesh(
@@ -668,6 +675,14 @@ class Sessions:
 
     async def pick(self, project: str, fields: dict, expected: int) -> dict:
         return (await self._look(project, expected, "pick", **fields))[0]
+
+    async def sketch(self, project: str, sketch: int, expected: int) -> tuple[dict, bytes]:
+        """The plane, the curves and the profiles; these are meshes."""
+        return await self._look(project, expected, "sketch", sketch=sketch)
+
+    async def evaluate(self, project: str, expression: float | str, expected: int) -> dict:
+        params = {"expression": expression}
+        return (await self._look(project, expected, "execute", name="parameter.evaluate", params=params))[0]
 
     async def face(self, project: str, part: int, fields: dict, expected: int) -> dict:
         """The placement that lays the clicked face on the ground, or turns it to the front."""

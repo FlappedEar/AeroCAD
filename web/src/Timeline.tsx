@@ -73,7 +73,7 @@ export function Timeline({ project, editing, onRun, onEdit }: {
       {button("chevron-right", "One step forward", marker + 1)}
       {button("timeline-end", "Go to the end", features.length)}
       <ol ref={list} onPointerMove={move} onPointerUp={drop} onPointerCancel={() => setDrag(null)}>
-        {!features.length && <li className="muted">Create a box, a cylinder or a sphere to start modelling, or convert an imported part to a body.</li>}
+        {!features.length && <li className="muted">Create a sketch, a box, a cylinder or a sphere to start modelling, or convert an imported part to a body.</li>}
         {features.map((f, i) => (
           <Chip key={f.id} feature={f} before={gap(i)} editing={f.id === editing} dragged={f.id === drag?.feature && drag.slot !== null}
             renaming={f.id === renaming}
@@ -91,8 +91,8 @@ export function Timeline({ project, editing, onRun, onEdit }: {
       </ol>
       {menu && chosen && (
         <Popup at={menu} label={chosen.name} onClose={() => setMenu(null)}>
-          <Item icon="tool" label="Edit" hint="Enter" disabled={!chosen.params}
-            title={chosen.params ? undefined : "This kind of feature can be edited in the desktop application"}
+          <Item icon="tool" label="Edit" hint="Enter" disabled={!chosen.params && chosen.type !== "sketch"}
+            title={chosen.params || chosen.type === "sketch" ? undefined : "This kind of feature can be edited in the desktop application"}
             onClick={() => (setMenu(null), onEdit(chosen))} />
           <Item icon="rename" label="Rename" hint="F2" onClick={() => (setMenu(null), setRenaming(chosen.id))} />
           <Item icon={chosen.suppressed ? "visible" : "hidden"} label={chosen.suppressed ? "Unsuppress" : "Suppress"}

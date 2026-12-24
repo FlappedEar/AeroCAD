@@ -21,7 +21,7 @@
 namespace aerocad::worker {
 
 /// Bumped when a request or response changes in a way an older gateway would misread.
-inline constexpr int kProtocolVersion = 10;
+inline constexpr int kProtocolVersion = 11;
 
 /// Answers the gateway's requests on one live Session, in order. Requests:
 ///
@@ -38,6 +38,8 @@ inline constexpr int kProtocolVersion = 10;
 ///                                               MeshBuffer with a value per vertex (NaN = none), and statistics
 ///   {id, op: "preview", name, params}           what a command would show: the parts that change as MeshBuffers,
 ///                                               one after another. Nothing of it stays
+///   {id, op: "sketch", sketch}                  plane, curves (sketch.curves) and profiles of a sketch, the
+///                                               profiles as MeshBuffers, one after another
 ///   {id, op: "pick", origin, direction, section?, kind, before?, among?}   the body under a ray and its nearest
 ///                                               `edge` or `face`, on the body as it was `before` a feature; which
 ///                                               of the references `among` mean the same one
@@ -146,12 +148,14 @@ private:
     [[nodiscard]] Frame heat(const nlohmann::json& request);
     [[nodiscard]] Frame preview(const nlohmann::json& request);
     [[nodiscard]] nlohmann::json timeline() const;
+    [[nodiscard]] Frame sketch(const nlohmann::json& request);
     [[nodiscard]] nlohmann::json reference(const nlohmann::json& request);
     [[nodiscard]] const nlohmann::json& selectionOf(const model::Part& part);
     [[nodiscard]] nlohmann::json fitOf(const model::Part& part) const;
     [[nodiscard]] nlohmann::json onSurface(const std::string& name, nlohmann::json params);
     [[nodiscard]] std::optional<Hit> cast(core::Vec3 origin, const core::Vec3& direction,
-                                          const std::optional<core::CutPlane>& cut, model::PartId only = 0);
+                                          const std::optional<core::CutPlane>& cut, model::PartId only = 0,
+                                          bool solid = false);
     [[nodiscard]] nlohmann::json face(const nlohmann::json& request);
     [[nodiscard]] nlohmann::json pick(const nlohmann::json& ray, const std::optional<core::CutPlane>& cut);
     [[nodiscard]] nlohmann::json measure(const nlohmann::json& picks, const std::optional<core::CutPlane>& cut);

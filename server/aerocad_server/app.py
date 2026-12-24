@@ -34,7 +34,7 @@ from .actions import (
 from .auth import COOKIE, LIFETIME, Auth
 from .config import Settings
 from .errors import ApiError
-from .features import FeatureId, References
+from .features import FeatureId, Number, References
 from .sessions import LEVELS, Sessions
 from .simulations import NewRun, Simulations
 from .store import FORMAT, MARKER, Store, new_id
@@ -119,6 +119,11 @@ class PickReference(_Body):
     before: FeatureId | None = None
     #: What is chosen already: a second click on the same thing removes it.
     among: Annotated[References, Field(max_length=1000)] = []
+
+
+class Evaluate(_Body):
+    expectedRevision: Annotated[int, Field(ge=0)]
+    expression: Number
 
 
 class Thickness(_Body):
@@ -417,6 +422,14 @@ def create_app(settings: Settings) -> FastAPI:
     async def pick(project: str, body: PickReference):
         fields = body.model_dump(exclude={"expectedRevision"}, exclude_none=True)
         return await finish(sessions.pick(project, fields, body.expectedRevision))
+
+    @app.get("/api/v1/projects/{project}/sketches/{sketch}")
+    async def sketch(project: str, sketch: int, revision: int):
+        return mesh_answer(*await finish(sessions.sketch(project, sketch, revision)))
+
+    @app.post("/api/v1/projects/{project}/evaluate")
+    async def evaluate(project: str, body: Evaluate):
+        return await finish(sessions.evaluate(project, body.expression, body.expectedRevision))
 
     @app.post("/api/v1/projects/{project}/section")
     async def section(project: str, body: Section):

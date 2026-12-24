@@ -36,6 +36,8 @@ export function Viewport(props: {
   const host = useRef<HTMLDivElement>(null);
   const cube = useRef<HTMLDivElement>(null);
   const loaded = useRef(new Map<number, Loaded>());
+  /** The project had parts when it was last shown. */
+  const filled = useRef(false);
   /** The selected areas that are drawn or on their way: which part, and which selection of it. */
   const areas = useRef(new Map<number, { key: string; abort: AbortController }>());
   const current = useRef(props);
@@ -67,6 +69,7 @@ export function Viewport(props: {
       entries.clear();
       for (const entry of chosen.values()) entry.abort.abort();
       chosen.clear();
+      filled.current = false;
       view.current?.dispose();
       view.current = null;
     };
@@ -75,9 +78,10 @@ export function Viewport(props: {
   useEffect(() => {
     const scene = view.current;
     if (!scene) return;
-    const wasEmpty = loaded.current.size === 0;
     scene.setBounds(project.bounds);
-    if (wasEmpty && project.parts.length) scene.look();
+    // Not whether meshes are loaded: a change that comes quickly after another one drops them for a moment.
+    if (!filled.current && project.parts.length) scene.look();
+    filled.current = project.parts.length > 0;
 
     for (const [id, entry] of loaded.current) {
       const part = project.parts.find((p) => p.id === id);
@@ -121,7 +125,7 @@ export function Viewport(props: {
           const mesh = await fetchMesh(project.id, part.id, current.current.project.revision, level, abort.signal, progress);
           if (abort.signal.aborted) return;
           const now = current.current.project.parts.find((p) => p.id === part.id);
-          scene!.setPart(part.id, mesh, now?.color ?? "");
+          scene!.setPart(part.id, mesh, now?.color ?? "", ["sketch", "plane", "axis"].includes(part.kind));
           entry.drawn = true;
           scene!.setVisible(part.id, now?.visible ?? false);
           setDetail((d) => new Map(d).set(part.id, { shown: mesh.layout.triangleCount, source: part.triangles }));
