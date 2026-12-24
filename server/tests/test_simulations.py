@@ -205,6 +205,33 @@ def test_projects_share_the_places_in_the_queue(server, jobs, monkeypatch):
     assert code(simulate(api, one)) == (503, "queue_full")
 
 
+def test_cancelled_runs_leave_their_places_in_the_queue(server, jobs, monkeypatch):
+    """The solver removes their entries only when it gets to them, which can take hours."""
+    api = server()
+    one, two = api.with_scan("One"), api.with_scan("Two")
+    solver_answers(jobs)
+
+    def cancel(run):
+        url = f"/api/v1/projects/{one['id']}/simulations/{run}/cancel"
+        assert api.ok(api.http.post(url))["state"] == "cancelled"
+
+    waiting = [api.ok(simulate(api, one))["id"] for _ in range(MAX_QUEUED)]
+    assert code(simulate(api, two)) == (503, "queue_full")
+    for run in waiting[:2]:
+        cancel(run)
+    # The same after a restart, and for two that ask for the last places at once with a third one.
+    api = server()
+    with ThreadPoolExecutor() as pool:
+        answers = list(pool.map(lambda state: simulate(api, state), (one, two, one)))
+    assert sorted(a.status_code for a in answers) == [202, 202, 503]
+    assert code(simulate(api, two)) == (503, "queue_full")
+    for run in waiting[2:]:
+        cancel(run)
+    api.ok(simulate(api, two))
+    states = [r["state"] for r in (*runs(api, one), *runs(api, two))]
+    assert (states.count("queued"), states.count("cancelled")) == (3, MAX_QUEUED)
+
+
 class Solver:
     def __init__(self, jobs, folder):
         self.jobs, self.openfoam = jobs, folder / "openfoam"
