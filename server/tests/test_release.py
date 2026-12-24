@@ -267,3 +267,72 @@ def test_the_first_backup_makes_its_key_only_while_it_is_alone(docker, deploy, r
     assert json.loads(settings.read_text())["id"] == "one" and len(made) > 30
     tool.main()
     assert key.read_text() == made
+
+
+# A repository is a folder with the key that opens it. `broken` holds the command that fails next.
+RESTIC = """#!/bin/sh
+cd "$(dirname "$0")" && echo "$1" >> restic.log
+[ "$(cat broken 2> /dev/null)" = "$1" ] && { rm broken; echo "no connection" >&2; exit 1; }
+opens() { cmp -s "$RESTIC_PASSWORD_FILE" "$RESTIC_REPOSITORY/key" || { echo "wrong password or no key found" >&2; exit 1; }; }
+case $1 in
+init) [ ! -e "$RESTIC_REPOSITORY/key" ] || { echo "config already initialized" >&2; exit 1; }
+  mkdir -p "$RESTIC_REPOSITORY" && cp "$RESTIC_PASSWORD_FILE" "$RESTIC_REPOSITORY/key"
+  [ ! -e lost ] || { rm lost; echo "no connection" >&2; exit 1; } ;;
+cat) opens; cat "$RESTIC_REPOSITORY/config" 2> /dev/null || echo '{"id": "one"}' ;;
+snapshots) opens; echo '[{"short_id": "1", "time": "2026-12-24T08:00:00"}]' ;;
+*) opens ;;
+esac
+"""
+
+
+@pytest.fixture
+def restic(docker, deploy):
+    deploy(ONE)
+    (docker / "restic").write_text(RESTIC)
+    (docker / "restic").chmod(0o755)
+    return docker
+
+
+@pytest.mark.parametrize("interrupted", ["reading the new repository", "the answer to init"])
+def test_an_interrupted_first_backup_goes_on(restic, root, tmp_path, interrupted):
+    staging, target = tool.Staging(root), str(tmp_path / "backups")
+    (restic / "broken").write_text("cat")
+    if interrupted == "the answer to init":
+        (restic / "lost").touch()
+    with pytest.raises(tool.Problem):
+        staging.backup(target)
+    key = (root / "config/restic.key").read_text()
+    assert json.loads((root / "config/backup.json").read_text())["id"] is None
+
+    staging.backup(target)
+    assert json.loads((root / "config/backup.json").read_text())["id"] == "one"
+    assert (root / "config/restic.key").read_text() == key
+    staging.backup()
+    assert (restic / "restic.log").read_text().count("init") == 2, (
+        "an established one is not initialised again"
+    )
+
+
+def test_backups_never_go_to_a_repository_of_somebody_else(restic, root, tmp_path):
+    staging, target = tool.Staging(root), tmp_path / "backups"
+    target.mkdir()
+    (target / "key").write_text("another key")
+    for _ in range(2):
+        with pytest.raises(tool.Problem, match="already initialized"):
+            staging.backup(str(target))
+    assert json.loads((root / "config/backup.json").read_text())["id"] is None
+    assert "backup" not in (restic / "restic.log").read_text().split()
+
+    # Its key fits, but it does not say who it is.
+    (target / "key").write_text((root / "config/restic.key").read_text())
+    (target / "config").write_text('{"version": 2}')
+    with pytest.raises(tool.Problem, match="no identity"):
+        staging.backup()
+    (target / "config").unlink()
+    staging.backup()
+    # Once it is known, neither another address nor another repository at this one is taken.
+    with pytest.raises(tool.Problem, match="Backups already go to"):
+        staging.backup(str(tmp_path / "elsewhere"))
+    (target / "config").write_text('{"id": "two"}')
+    with pytest.raises(tool.Problem, match="another backup repository"):
+        staging.backup()
