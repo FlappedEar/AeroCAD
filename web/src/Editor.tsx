@@ -1,0 +1,478 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import { useCallback, useEffect, useRef, useState, type DragEvent, type FormEvent, type RefObject } from "react";
+import {
+  ApiError,
+  getProject,
+  listen,
+  runCommand,
+  saveProject,
+  uploadFile,
+  type Bounds,
+  type Command,
+  type Part,
+  type Project,
+} from "./api";
+import { bytes, number } from "./App";
+import { Icon } from "./icons";
+import type { View } from "./view";
+import { Viewport } from "./Viewport";
+
+const ACCEPT = ".stl,.obj,.ply,.3mf,.step,.stp,.iges,.igs,.brep";
+/** These files carry no unit. */
+const UNITLESS = /\.(stl|obj|ply|brep)$/i;
+const UNITS = { mm: "Millimetres", cm: "Centimetres", m: "Metres", in: "Inches", ft: "Feet", um: "Micrometres" };
+const MAC = navigator.platform.startsWith("Mac");
+const keys = (key: string) => (MAC ? `⌘${key}` : `Ctrl+${key}`);
+
+type Notice = { text: string; kind: "error" | "warning"; offer?: { label: string; accept: () => void } };
+
+const length = (mm: number) => mm.toLocaleString("en-US", { maximumFractionDigits: 2 });
+const size = ({ size: [x, y, z] }: Bounds) => `${length(x)} × ${length(y)} × ${length(z)} mm`;
+
+/** The field in which a part is being renamed. */
+const draft = () => document.querySelector<HTMLInputElement>("input[data-draft]");
+
+export function Editor({ id, leave, onLoggedOut }: {
+  id: string;
+  leave: RefObject<(() => Promise<boolean>) | null>;
+  onLoggedOut: () => void;
+}) {
+  const [project, setProject] = useState<Project | null>(null);
+  const [selected, setSelected] = useState<number | null>(null);
+  const [renaming, setRenaming] = useState<number | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [connected, setConnected] = useState(true);
+  const [file, setFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState("");
+  const latest = useRef<Project | null>(null);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const picker = useRef<HTMLInputElement>(null);
+  /** A name the user typed that is not in the project. Until they decide about it nothing is saved. */
+  const undecided = useRef<Notice | null>(null);
+  const naming = useRef<Promise<unknown> | null>(null);
+  const view = useRef<View | null>(null);
+
+  const show = useCallback((next: Project) => {
+    // Answers can overtake each other; an older state never replaces a newer one.
+    if (latest.current && next.revision < latest.current.revision) return;
+    latest.current = next;
+    setProject(next);
+  }, []);
+
+  const fail = useCallback(
+    (e: unknown) => {
+      if (e instanceof ApiError && e.status === 401) return onLoggedOut();
+      setNotice({ text: (e as Error).message, kind: "error" });
+    },
+    [onLoggedOut],
+  );
+
+  const reload = useCallback(() => getProject(id).then(show).catch(fail), [id, show, fail]);
+
+  /** One change after another, each made against the state the previous one left. */
+  const change = useCallback(
+    (action: (current: Project) => Promise<Project>) => {
+      const next = queue.current.then(async () => {
+        if (!latest.current) return false;
+        try {
+          show(await action(latest.current));
+          return true;
+        } catch (e) {
+          fail(e);
+          await reload();
+          return false;
+        }
+      });
+      queue.current = next;
+      return next;
+    },
+    [show, fail, reload],
+  );
+
+  const clearNotice = useCallback(() => setNotice(undecided.current), []);
+
+  const run = useCallback(
+    (command: Command) => {
+      clearNotice();
+      return change(async (current) => {
+        const { project, result } = await runCommand(id, current.revision, command);
+        if (result.warnings?.length) setNotice({ text: result.warnings.join(" "), kind: "warning" });
+        return project;
+      });
+    },
+    [id, change, clearNotice],
+  );
+
+  /** `from` is the name the user saw when they began to type. When somebody else has given the part
+   *  another name since, that one stays until the user decides. */
+  const rename = useCallback(
+    (part: number, from: string, name: string) => {
+      undecided.current = null;
+      setNotice(null);
+      naming.current = change(async (current) => {
+        const refuse = (why: string, given: string) => {
+          undecided.current = {
+            text: `Not renamed: ${why}`,
+            kind: "warning",
+            offer: { label: `Rename to “${name}”`, accept: () => void rename(part, given, name) },
+          };
+          setNotice(undecided.current);
+        };
+        const taken = (now: Project) => {
+          const given = now.parts.find((p) => p.id === part)?.name;
+          if (given === undefined || given === from || given === name) return false;
+          refuse(`the part was changed in another window and is now called “${given}”.`, given);
+          return true;
+        };
+        if (taken(current)) return current;
+        try {
+          return (await runCommand(id, current.revision, { action: "rename", part, name })).project;
+        } catch (e) {
+          if (e instanceof ApiError && e.status === 401) throw e;
+          // The other change can be on its way to this tab.
+          const now = await getProject(id).catch(() => current);
+          if (!taken(now)) refuse((e as Error).message, from);
+          return now;
+        }
+      });
+    },
+    [id, change],
+  );
+
+  /** Reminds of a name that waits for a decision; false when there is none. */
+  const insist = useCallback((what: string) => {
+    const open = undecided.current;
+    if (open) setNotice({ ...open, text: `${what}, first decide about the name. ${open.text}` });
+    return !!open;
+  }, []);
+
+  useEffect(() => {
+    leave.current = async () => {
+      // Leaving the page keeps the project open on the server, so a typed name goes there.
+      draft()?.blur();
+      await naming.current;
+      return !insist("Not left yet");
+    };
+    return () => void (leave.current = null);
+  }, [leave, insist]);
+
+  const save = useCallback(() => {
+    // A name that is still being typed belongs to what the user wants to save.
+    draft()?.blur();
+    clearNotice();
+    return change(async (current) => (insist("Not saved yet") ? current : saveProject(id, current.revision)));
+  }, [id, change, clearNotice, insist]);
+
+  const importFile = async (chosen: File, units: string) => {
+    setFile(null);
+    clearNotice();
+    try {
+      const asset = await uploadFile(id, chosen, (share) =>
+        setBusy(share < 1 ? `Uploading ${chosen.name}: ${Math.round(share * 100)}%` : `Reading ${chosen.name}…`),
+      );
+      setBusy(`Reading ${chosen.name}…`);
+      await run({ action: "import", asset: asset.id, units });
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy("");
+    }
+  };
+
+  useEffect(() => {
+    void reload();
+    return listen(
+      id,
+      (event) => {
+        const now = latest.current;
+        if (event.type === "session_lost") void reload();
+        else if (now && event.revision === now.revision) show({ ...now, ...event });
+        // Behind a running command of this tab, its own answer brings the state first.
+        else void queue.current.then(() => (event.revision === latest.current?.revision ? undefined : reload()));
+      },
+      setConnected,
+    );
+  }, [id, reload, show]);
+
+  useEffect(() => {
+    if (project) document.title = `${project.dirty ? "• " : ""}${project.name} - AeroCAD`;
+    const warn = (e: BeforeUnloadEvent) => {
+      const name = draft();
+      if (project?.dirty || undecided.current || (name && name.value !== name.defaultValue)) e.preventDefault();
+    };
+    addEventListener("beforeunload", warn);
+    return () => removeEventListener("beforeunload", warn);
+  }, [project]);
+
+  const part = project?.parts.find((p) => p.id === selected);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      // While a name is typed, keys belong to the text field; only Save works everywhere.
+      const typing = e.target instanceof HTMLElement && e.target.closest("input, select, dialog");
+      const command = e.metaKey || e.ctrlKey;
+      const key = e.key.toLowerCase();
+      if (command && key === "s") void save();
+      else if (typing) return;
+      else if (command && ((key === "z" && e.shiftKey) || key === "y")) void run({ action: "redo" });
+      else if (command && key === "z") void run({ action: "undo" });
+      else if (command || e.altKey) return;
+      else if (e.key === "F6") view.current?.fit();
+      else if (e.key === "F2" && part) setRenaming(part.id);
+      else if (key === "v" && part) void run({ action: "set_visible", part: part.id, visible: !part.visible });
+      else if (e.key === "Escape") setSelected(null);
+      else return;
+      e.preventDefault();
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, [part, run, save]);
+
+  if (!project)
+    return (
+      <main className="card">
+        {notice ? <p role="alert" className="error">{notice.text}</p> : <p className="muted">Opening the project…</p>}
+        <a href="#/">All projects</a>
+      </main>
+    );
+
+  const drop = (e: DragEvent) => {
+    e.preventDefault();
+    const dropped = e.dataTransfer.files[0];
+    if (dropped) setFile(dropped);
+  };
+  const dismiss = () => {
+    undecided.current = null;
+    setNotice(null);
+  };
+  const hidden = project.parts.filter((p) => !p.visible);
+  const { history } = project;
+  return (
+    <div className="editor" onDragOver={(e) => e.preventDefault()} onDrop={drop}>
+      <header className="toolbar">
+        <a href="#/" className="tool" title="All projects"><Icon name="timeline-back" /></a>
+        <h1>{project.name}</h1>
+        <button className="tool" onClick={() => picker.current!.click()} disabled={!!busy}>
+          <Icon name="import" /> Import
+        </button>
+        <button
+          className="tool"
+          aria-label="Undo"
+          title={`Undo ${history.undoLabel} (${keys("Z")})`}
+          disabled={!history.canUndo}
+          onClick={() => run({ action: "undo" })}
+        >
+          <Icon name="undo" />
+        </button>
+        <button
+          className="tool"
+          aria-label="Redo"
+          title={`Redo ${history.redoLabel} (${MAC ? "⇧⌘Z" : "Ctrl+Y"})`}
+          disabled={!history.canRedo}
+          onClick={() => run({ action: "redo" })}
+        >
+          <Icon name="redo" />
+        </button>
+        <button className="tool" aria-label="Fit all" title="Fit all (F6)" onClick={() => view.current?.fit()}>
+          <Icon name="fit" />
+        </button>
+        <button className="tool" aria-label="Home view" title="Home view" onClick={() => view.current?.fit(null, true)}>
+          <Icon name="home" />
+        </button>
+        <span className="spacer" />
+        <SaveState project={project} />
+        <button
+          className="primary"
+          title={`Save (${keys("S")})`}
+          disabled={project.saving || (!project.dirty && project.savedRevision !== null && renaming === null)}
+          // The name field keeps the focus until the click, or this button would be disabled in between.
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={save}
+        >
+          Save
+        </button>
+      </header>
+
+      <aside className="tree" aria-label="Parts">
+        <h2>Parts</h2>
+        <ul>
+          {project.parts.map((p) => (
+            <PartRow
+              key={p.id}
+              part={p}
+              selected={p.id === selected}
+              renaming={p.id === renaming}
+              onSelect={() => setSelected(p.id)}
+              onRename={() => setRenaming(p.id)}
+              onNamed={(from, name) => {
+                setRenaming(null);
+                if (name && name !== from) void rename(p.id, from, name);
+              }}
+              onToggle={() => run({ action: "set_visible", part: p.id, visible: !p.visible })}
+            />
+          ))}
+        </ul>
+        {part && (
+          <section aria-label="Properties">
+            <h2>Properties</h2>
+            <dl>
+              <dt>Triangles</dt>
+              <dd data-testid="triangles">{number(part.triangles)}</dd>
+              <dt>Size</dt>
+              <dd data-testid="size">{part.bounds ? size(part.bounds) : "empty"}</dd>
+              <dt>Type</dt>
+              <dd>{part.exact ? "Exact CAD body" : "Mesh"}</dd>
+              {part.file && <><dt>File</dt><dd>{part.file}</dd></>}
+            </dl>
+          </section>
+        )}
+      </aside>
+
+      <Viewport project={project} selected={selected} onSelect={setSelected} view={view}
+        onError={(text) => setNotice({ text, kind: "error" })} />
+
+      <div className="notices">
+        {!connected && <p className="notice warning" role="status">Connection lost. Reconnecting…</p>}
+        {project.lostChanges && (
+          <p className="notice warning" role="status">
+            The modelling process stopped. Changes since the last save are lost; this is the last saved state.
+          </p>
+        )}
+        {busy && <p className="notice" role="status">{busy}</p>}
+        {notice && (
+          <p className={`notice ${notice.kind}`} role="alert">
+            {notice.text}
+            {notice.offer && <button onClick={notice.offer.accept}>{notice.offer.label}</button>}
+            <button className="tool" aria-label="Dismiss" onClick={dismiss}><Icon name="close" /></button>
+          </p>
+        )}
+      </div>
+
+      <footer>
+        {!project.parts.length ? (
+          <span>Empty project</span>
+        ) : hidden.length === project.parts.length ? (
+          <span>
+            All parts hidden{" "}
+            <button onClick={() => hidden.forEach((p) => void run({ action: "set_visible", part: p.id, visible: true }))}>
+              Show all
+            </button>
+          </span>
+        ) : (
+          <span>{project.bounds ? size(project.bounds) : "No geometry"}</span>
+        )}
+        <span>Units: mm</span>
+        <span>Z up</span>
+        <span className="spacer" />
+        <span>Right drag: orbit. Shift + right drag or middle drag: pan. Wheel: zoom.</span>
+      </footer>
+
+      <input
+        ref={picker}
+        type="file"
+        accept={ACCEPT}
+        hidden
+        data-testid="file"
+        onChange={(e) => {
+          setFile(e.target.files?.[0] ?? null);
+          e.target.value = "";
+        }}
+      />
+      {file && <ImportDialog file={file} onImport={importFile} onCancel={() => setFile(null)} />}
+    </div>
+  );
+}
+
+function SaveState({ project }: { project: Project }) {
+  const [text, kind] = project.saving
+    ? ["Saving…", "muted"]
+    : project.saveError
+      ? ["Not saved", "error"]
+      : project.dirty
+        ? ["Unsaved changes", "warning"]
+        : project.savedAt
+          ? [`Saved ${new Date(project.savedAt * 1000).toLocaleTimeString()}`, "success"]
+          : ["Not saved yet", "muted"];
+  return <span className={kind} data-testid="save-state">{text}</span>;
+}
+
+function PartRow(props: {
+  part: Part;
+  selected: boolean;
+  renaming: boolean;
+  onSelect: () => void;
+  onRename: () => void;
+  onNamed: (from: string, name: string | null) => void;
+  onToggle: () => void;
+}) {
+  const { part } = props;
+  const cancelled = useRef(false);
+  const before = useRef(part.name); // the name when typing began; events can change part.name meanwhile
+  return (
+    <li className={props.selected ? "selected" : ""} data-testid="part">
+      <button
+        className="tool"
+        aria-label={part.visible ? `Hide ${part.name}` : `Show ${part.name}`}
+        title={`${part.visible ? "Hide" : "Show"} (V)`}
+        onClick={props.onToggle}
+      >
+        <Icon name={part.visible ? "visible" : "hidden"} />
+      </button>
+      <Icon name={part.exact ? "body" : "mesh"} />
+      {props.renaming ? (
+        <input
+          aria-label="Part name"
+          data-draft
+          defaultValue={part.name}
+          maxLength={200}
+          autoFocus
+          onFocus={(e) => {
+            cancelled.current = false;
+            before.current = part.name;
+            e.target.select();
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") cancelled.current = true;
+            if (e.key === "Escape" || e.key === "Enter") e.currentTarget.blur();
+          }}
+          onBlur={(e) => props.onNamed(before.current, cancelled.current ? null : e.target.value.trim())}
+        />
+      ) : (
+        <button className="name" aria-pressed={props.selected} title="Rename: F2 or double click"
+          onClick={props.onSelect} onDoubleClick={props.onRename}>
+          {part.name}
+        </button>
+      )}
+    </li>
+  );
+}
+
+function ImportDialog(props: { file: File; onImport: (file: File, units: string) => void; onCancel: () => void }) {
+  const { file } = props;
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => dialog.current!.showModal(), []);
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    props.onImport(file, String(new FormData(e.currentTarget).get("units") ?? "mm"));
+  };
+  return (
+    <dialog ref={dialog} onClose={props.onCancel} aria-label="Import">
+      <form onSubmit={submit}>
+        <h2>Import {file.name}</h2>
+        <p className="muted">{bytes(file.size)}</p>
+        {UNITLESS.test(file.name) && (
+          <label>
+            Unit of the file (it does not say)
+            <select name="units" defaultValue="mm">
+              {Object.entries(UNITS).map(([unit, name]) => <option key={unit} value={unit}>{name}</option>)}
+            </select>
+          </label>
+        )}
+        <div className="row end">
+          <button type="button" onClick={props.onCancel}>Cancel</button>
+          <button className="primary" autoFocus>Import</button>
+        </div>
+      </form>
+    </dialog>
+  );
+}

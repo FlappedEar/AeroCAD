@@ -15,7 +15,7 @@ The full plan with milestones M0 to M8 is [PLAN.md](https://github.com/FlappedEa
 |---|---|---|
 | Project worker (`aerocad-worker`) | in review | CAD-308 |
 | Gateway: login, projects, uploads, revisions | in review, see [API](api.md) | CAD-309 |
-| Browser viewport, first working path | not started | CAD-310 |
+| Browser viewport, first working path | in review, see [Browser client](client.md) | CAD-310 |
 | Staging container and release tool | not started | CAD-311 |
 | Solver prototype | not started | CAD-312 |
 

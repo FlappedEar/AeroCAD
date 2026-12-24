@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Whatever goes wrong, the last good save opens and the user is told what happened.
+import { createWithScan, expect, importFile, part, rename, save, saveState, shown, test } from "./server";
+
+test("a second tab follows changes, and a conflicting edit is refused", async ({ app }) => {
+  await createWithScan(app, "Two tabs");
+  const live = await app.context().newPage();
+  await live.goto(app.url());
+  await expect(part(live)).toHaveText("dome_scan");
+  // This tab gets no events, like one on a stalled connection, and edits an old state.
+  const stale = await app.context().newPage();
+  await stale.routeWebSocket(/events/, () => {});
+  await stale.goto(app.url());
+  await expect(part(stale)).toHaveText("dome_scan");
+
+  await rename(app, "From the first tab");
+  await expect(part(live)).toHaveText("From the first tab");
+  await expect(part(stale)).toHaveText("dome_scan");
+  await rename(stale, "From the stale tab");
+  await expect(stale.getByRole("alert")).toContainText("changed in another window");
+  await expect(part(stale)).toHaveText("From the first tab");
+  await expect(part(app)).toHaveText("From the first tab");
+  await stale.getByRole("button", { name: "Dismiss" }).click();
+  await expect(stale.getByRole("alert")).toBeHidden();
+  await expect(part(app)).toHaveText("From the first tab");
+});
+
+test("a rename typed while another tab renames the part waits for a decision", async ({ app }) => {
+  await createWithScan(app, "Two names");
+  const other = await app.context().newPage();
+  await other.goto(app.url());
+  await expect(part(other)).toHaveText("dome_scan");
+
+  const typed = app.getByLabel("Part name");
+  await part(app).dblclick();
+  await typed.pressSequentially("Mine");
+  await rename(other, "Theirs");
+  await expect(part(other)).toHaveText("Theirs");
+  // The other change has reached this tab: what the row offers follows the new name.
+  await expect(app.getByRole("button", { name: "Hide Theirs" })).toBeVisible();
+  await expect(typed).toHaveValue("Mine");
+  await app.keyboard.press("Enter");
+  await expect(app.getByRole("alert")).toContainText("changed in another window and is now called “Theirs”");
+  await expect(part(app)).toHaveText("Theirs");
+  await expect(part(other)).toHaveText("Theirs");
+
+  await app.getByRole("button", { name: "Rename to “Mine”" }).click();
+  await expect(part(app)).toHaveText("Mine");
+  await expect(part(other)).toHaveText("Mine");
+  await expect(app.getByRole("alert")).toBeHidden();
+
+  // A change of something else does not get in the way.
+  await part(app).dblclick();
+  await typed.pressSequentially("Final");
+  await other.getByRole("button", { name: "Hide Mine" }).click();
+  await expect(app.getByRole("button", { name: "Show Mine" })).toBeVisible();
+  await app.keyboard.press("Enter");
+  await expect(part(other)).toHaveText("Final");
+  await expect(app.getByRole("alert")).toBeHidden();
+});
+
+test("saving while a name is typed saves that name", async ({ app }) => {
+  await createWithScan(app, "Save while typing");
+  const other = await app.context().newPage();
+  await other.goto(app.url());
+  const typed = app.getByLabel("Part name");
+  await part(app).click();
+  await app.keyboard.press("F2");
+  await typed.pressSequentially("Typed");
+  await save(app);
+  await expect(part(app)).toHaveText("Typed");
+  await expect(part(other)).toHaveText("Typed");
+  await app.reload();
+  await expect(part(app)).toHaveText("Typed");
+  await expect(saveState(app)).toHaveText(/^Saved /);
+
+  // The same with the button, although nothing but the draft is unsaved.
+  await part(app).dblclick();
+  await typed.pressSequentially("Clicked");
+  await app.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(part(app)).toHaveText("Clicked");
+  await expect(part(other)).toHaveText("Clicked");
+  await expect(saveState(app)).toHaveText(/^Saved /);
+  await app.reload();
+  await expect(part(app)).toHaveText("Clicked");
+
+  // Escape drops the draft, and the save after it does not bring it back.
+  await part(app).dblclick();
+  await typed.pressSequentially("Dropped");
+  await app.keyboard.press("Escape");
+  await app.keyboard.press("ControlOrMeta+s");
+  await expect(saveState(app)).toHaveText(/^Saved /);
+  await app.reload();
+  await expect(part(app)).toHaveText("Clicked");
+
+  // Leaving with a draft asks first, although the project itself is saved.
+  await part(app).dblclick();
+  await typed.pressSequentially("Draft");
+  const question = app.waitForEvent("dialog");
+  await app.evaluate(() => void setTimeout(() => location.reload()));
+  const asked = await question;
+  expect(asked.type()).toBe("beforeunload");
+  await asked.dismiss();
+  await app.keyboard.press("Enter");
+  await expect(part(app)).toHaveText("Draft");
+});
+
+test("a save waits for a decision when another tab gave the part a name meanwhile", async ({ app }) => {
+  await createWithScan(app, "Undecided");
+  await save(app);
+  const other = await app.context().newPage();
+  await other.goto(app.url());
+  const alert = app.getByRole("alert");
+  const type = async (name: string) => {
+    await part(app).dblclick();
+    await app.getByLabel("Part name").pressSequentially(name);
+  };
+
+  await type("Mine");
+  await rename(other, "Theirs");
+  await expect(app.getByRole("button", { name: "Hide Theirs" })).toBeVisible();
+  await app.keyboard.press("ControlOrMeta+s");
+  await expect(alert).toContainText("Not saved yet");
+  await expect(alert).toContainText("now called “Theirs”");
+  await expect(saveState(app)).toHaveText("Unsaved changes");
+  // Something else in between does not lose the question.
+  await app.getByRole("button", { name: "Hide Theirs" }).click();
+  await expect(app.getByRole("button", { name: "Show Theirs" })).toBeVisible();
+  await app.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(alert).toContainText("Not saved yet");
+  await app.getByRole("button", { name: "Rename to “Mine”" }).click();
+  await expect(part(other)).toHaveText("Mine");
+  await save(app);
+  await expect(saveState(other)).toHaveText(/^Saved /);
+
+  await type("Mine again");
+  await rename(other, "Theirs again");
+  await expect(app.getByRole("button", { name: "Show Theirs again" })).toBeVisible();
+  await app.keyboard.press("ControlOrMeta+s");
+  await expect(alert).toContainText("Not saved yet");
+  await app.getByRole("button", { name: "Dismiss" }).click();
+  await save(app);
+  await app.reload();
+  await expect(part(app)).toHaveText("Theirs again");
+});
+
+test("a name the server did not take is offered again before saving", async ({ app }) => {
+  await createWithScan(app, "Refused name");
+  await save(app);
+  const json = { error: { code: "command_failed", message: "No such luck" } };
+  await app.route("**/commands", (route) => route.fulfill({ status: 422, json }), { times: 1 });
+  await part(app).dblclick();
+  await app.getByLabel("Part name").pressSequentially("Kept");
+  await app.keyboard.press("ControlOrMeta+s");
+  await expect(app.getByRole("alert")).toContainText("Not saved yet");
+  await app.getByRole("button", { name: "Rename to “Kept”" }).click();
+  await expect(part(app)).toHaveText("Kept");
+  await save(app);
+});
+
+test("going back to the project list keeps a typed name", async ({ app }) => {
+  await createWithScan(app, "Way back");
+  const address = app.url();
+  const typed = app.getByLabel("Part name");
+  await part(app).dblclick();
+  await typed.pressSequentially("Kept");
+  await app.goBack();
+  await app.getByRole("link", { name: "Way back" }).click();
+  await expect(part(app)).toHaveText("Kept");
+
+  // A name that needs a decision keeps the project open, with the button and with the link.
+  const other = await app.context().newPage();
+  await other.goto(address);
+  await expect(part(other)).toHaveText("Kept");
+  const alert = app.getByRole("alert");
+  for (const go of [() => app.goBack(), () => app.getByRole("link", { name: "All projects" }).click()]) {
+    const theirs = `Theirs ${Math.random()}`;
+    await part(app).dblclick();
+    await typed.pressSequentially("Mine");
+    await rename(other, theirs);
+    await expect(app.getByRole("button", { name: `Hide ${theirs}` })).toBeVisible();
+    await go();
+    await expect(alert).toContainText("Not left yet");
+    await expect(alert).toContainText(theirs);
+    expect(app.url()).toBe(address);
+    await app.getByRole("button", { name: "Dismiss" }).click();
+    await expect(part(app)).toHaveText(theirs);
+  }
+  await app.goBack();
+  await expect(app.getByRole("link", { name: "Way back" })).toBeVisible();
+});
+
+test("a save in one tab shows as saved in the other", async ({ app }) => {
+  await createWithScan(app, "Saved elsewhere");
+  const other = await app.context().newPage();
+  await other.goto(app.url());
+  const button = other.getByRole("button", { name: "Save", exact: true });
+  await expect(saveState(other)).toHaveText("Unsaved changes");
+  await expect(button).toBeEnabled();
+  await save(app);
+  const first = await saveState(app).innerText();
+  await expect(saveState(other)).toHaveText(first);
+  await expect(button).toBeDisabled();
+
+  await rename(other, "Again");
+  await expect(saveState(app)).toHaveText("Unsaved changes");
+  await app.waitForTimeout(1100); // the time shown has whole seconds
+  await save(other);
+  const second = await saveState(other).innerText();
+  expect(second).not.toBe(first);
+  await expect(saveState(app)).toHaveText(second);
+});
+
+test("a corrupt file is refused and nothing changes", async ({ app }) => {
+  await createWithScan(app, "Corrupt");
+  await save(app);
+  await importFile(app, { name: "broken.stl", mimeType: "model/stl", buffer: Buffer.from("not a mesh at all") });
+  await expect(app.getByRole("alert")).toBeVisible();
+  await expect(part(app)).toHaveText("dome_scan");
+  await expect(saveState(app)).toHaveText(/^Saved /);
+});
+
+test("a crash of the modelling process brings back the last save and says so", async ({ app, server }) => {
+  await createWithScan(app, "Crash");
+  await rename(app, "Saved name");
+  await save(app);
+  await rename(app, "Never saved");
+  await expect(part(app)).toHaveText("Never saved");
+  server.crashWorkers();
+  await expect(app.getByRole("status")).toContainText("Changes since the last save are lost");
+  await expect(part(app)).toHaveText("Saved name");
+  await shown(app, 9375);
+  await rename(app, "Work goes on");
+  await expect(part(app)).toHaveText("Work goes on");
+  await save(app);
+});
+
+test("a server that dies during a save keeps the previous save", async ({ app, server }) => {
+  await createWithScan(app, "Interrupted");
+  await save(app);
+  await rename(app, "Second");
+  await expect(part(app)).toHaveText("Second");
+  await app.keyboard.press("ControlOrMeta+s");
+  await server.kill();
+  await app.reload();
+  // Either the save finished before the end or it never happened; nothing in between.
+  await expect(part(app)).toHaveText(/^(Second|dome_scan)$/);
+  await shown(app, 9375);
+  await rename(app, "After the restart");
+  await expect(part(app)).toHaveText("After the restart");
+  await save(app);
+});

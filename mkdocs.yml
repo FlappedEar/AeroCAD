@@ -84,6 +84,7 @@ nav:
       - Overview and architecture: web/index.md
       - Project worker: web/worker.md
       - Gateway API: web/api.md
+      - Browser client: web/client.md
       - Parity matrix: web/parity.md
   - Developers:
       - Building: building.md
