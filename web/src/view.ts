@@ -62,7 +62,9 @@ export class View {
 
     this.readColors();
     this.setPose(this.homePose());
-    new ResizeObserver(() => this.resize()).observe(host);
+    const observer = new ResizeObserver(() => this.resize());
+    observer.observe(host);
+    this.stop.signal.addEventListener("abort", () => observer.disconnect());
     this.resize();
     this.listen();
   }
@@ -401,6 +403,7 @@ export class View {
 
   private requestFrame() {
     cancelAnimationFrame(this.frame);
+    if (this.stop.signal.aborted) return; // disposing removes the parts, which would draw once more
     this.frame = requestAnimationFrame(() => this.draw());
   }
 

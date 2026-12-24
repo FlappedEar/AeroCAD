@@ -284,7 +284,9 @@ export function Editor({ id, leave, onLoggedOut }: {
         <button
           className="primary"
           title={`Save (${keys("S")})`}
-          disabled={project.saving || (!project.dirty && project.savedRevision !== null)}
+          disabled={project.saving || (!project.dirty && project.savedRevision !== null && renaming === null)}
+          // The name field keeps the focus until the click, or this button would be disabled in between.
+          onMouseDown={(e) => e.preventDefault()}
           onClick={save}
         >
           Save

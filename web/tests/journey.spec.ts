@@ -51,6 +51,15 @@ test("import, inspect, rename, undo, redo, save, restart and reopen", async ({ b
   await later.context().close();
 });
 
+test("leaving a project ends its view without an error", async ({ app }) => {
+  await createWithScan(app, "Left");
+  const canvas = app.getByTestId("viewport");
+  await app.getByRole("link", { name: "All projects" }).click();
+  await expect(canvas).toBeHidden();
+  // Whatever was still to be drawn; the fixture fails the test when that throws.
+  await app.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+});
+
 test("navigation with a real mouse", async ({ app }) => {
   await createWithScan(app, "Navigation");
   const viewport = app.getByTestId("viewport");
