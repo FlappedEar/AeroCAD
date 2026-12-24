@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Managed by AeroCAD backup
+[Unit]
+Description=Schedule AeroCAD staging status
+
+[Timer]
+OnCalendar=*-*-* *:45:00
+Persistent=true
+Unit=aerocad-backup@status.service
+
+[Install]
+WantedBy=timers.target

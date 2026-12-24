@@ -87,6 +87,7 @@ nav:
       - Browser client: web/client.md
       - Solver: web/solver.md
       - Staging deployment: web/deployment.md
+      - Scheduled backups and recovery: web/automated-backup.md
       - Parity matrix: web/parity.md
   - Developers:
       - Building: building.md
