@@ -26,12 +26,14 @@ Every request may carry an `id`, which the response repeats. Responses have `ok`
 | `op` | Fields | Answer |
 |---|---|---|
 | `hello` | | protocol, build stamp, project format, units, up axis |
-| `state` | | `project.info`, parts with a `geometry` digest and `selection` (`triangles`, `area`, `digest`) and `fit` (`maxDeviation`, `tolerance`, `withinTolerance`) or null and `unlikelySize`, bounds, undo history, `dimensions` as `inspect.dimensions` measures them, `isolation` (`id`, `hidden`) or null |
+| `state` | | `project.info`, parts with a `geometry` digest and `selection` (`triangles`, `area`, `digest`) and `fit` (`maxDeviation`, `tolerance`, `withinTolerance`) or null and `unlikelySize`, bounds, undo history, `dimensions` as `inspect.dimensions` measures them, `timeline` (`features` with `status`, `error`, `warnings` and, except for sketches, `params`; `marker`), `isolation` (`id`, `hidden`) or null |
 | `execute` | `name`, `params`, optional `then` | result of the engine command. `then` lists more commands (`name`, `params`); all of them become one step of the history, and when one fails none is kept |
 | `prepareRun` | `params` of `simulation.run` | writes the OpenFOAM case into `AEROCAD_CFD_DIR` and starts nothing |
 | `measure` | `picks`: one or two rays (`origin`, `direction`, `tolerance`, `pick`); `section` or null | `inspect.measure` of the first visible surface each ray hits |
 | `face` | `part`, `origin`, `direction`, `section` or null, `mode` and what else `part.face_orientation` takes | the result of that command for the face that the ray hits on this part |
 | `heat` | `name` (`inspect.deviation` or `inspect.thickness`), `params`, `maxTriangles` | the part as a mesh buffer with a value per vertex, and the statistics of that command |
+| `preview` | `name` (`feature.*`), `params` | what that command would show: `parts` that change or appear, each with the layout of a mesh buffer, `gone`, `broken` (later features that would fail) and `warnings`; the buffers follow each other in the payload |
+| `pick` | `origin`, `direction`, `section` or null, `kind` (`body`, `edge`, `face`), optional `before` and `among` | the part and `body` that the ray hits (null for one that is not of the timeline) and a `point` that names its nearest edge or face; `same`: which of the references `among` mean that one too |
 | `section` | `origin`, `normal` | curves of the cut and their closed surface as a mesh buffer, `parts` with length, area and number of surface triangles, which follow each other in the order of `parts` |
 | `selection` | `part`, `maxTriangles` | the selected triangles of a part as a mesh buffer, reduced when there are more |
 | `begin` | `name` (`document.import`, `surface.fit_selection` or `surface.fit_regions`), `params` | starts to read the file or to compute the surface; `triangles` that it is fitted to |
@@ -51,6 +53,13 @@ triangles under them to the engine, so a stroke does not search a big scan again
 
 `inspect.add_dimension` takes `picks` and `section` like `measure` in place of `a` and `b`. The kept dimensions are measured
 again only when a part they belong to has changed.
+
+`preview` runs the command and takes it back within the one request (`Session::preview`, as the dialogs of the desktop
+application do). So there is no preview that another tab, a save or a copy could find, and nothing to clean up when a browser
+goes away. The history with what can be redone, hidden sketches and selected areas are as before.
+
+`pick` follows its ray on the real model, whatever the browser shows. While a feature is edited, `before` names it, and
+edges and faces are those of the body as it was before that feature.
 
 A file is read and a surface computed on a thread of its own, as the desktop application does, and requests are
 answered meanwhile. After a fit `finish` compares the scan, the selection and the options with those that were fitted. When they

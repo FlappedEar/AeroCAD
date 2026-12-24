@@ -21,7 +21,7 @@
 namespace aerocad::worker {
 
 /// Bumped when a request or response changes in a way an older gateway would misread.
-inline constexpr int kProtocolVersion = 9;
+inline constexpr int kProtocolVersion = 10;
 
 /// Answers the gateway's requests on one live Session, in order. Requests:
 ///
@@ -36,6 +36,11 @@ inline constexpr int kProtocolVersion = 9;
 ///   {id, op: "section", origin, normal}         the cut through the visible parts as a MeshBuffer
 ///   {id, op: "heat", name, params, maxTriangles}   inspect.deviation or inspect.thickness: the part as a
 ///                                               MeshBuffer with a value per vertex (NaN = none), and statistics
+///   {id, op: "preview", name, params}           what a command would show: the parts that change as MeshBuffers,
+///                                               one after another. Nothing of it stays
+///   {id, op: "pick", origin, direction, section?, kind, before?, among?}   the body under a ray and its nearest
+///                                               `edge` or `face`, on the body as it was `before` a feature; which
+///                                               of the references `among` mean the same one
 ///   {id, op: "selection", part, maxTriangles}   the selected triangles of a part as a MeshBuffer
 ///   {id, op: "begin", name, params}             starts document.import, surface.fit_selection or
 ///                                               surface.fit_regions on a thread
@@ -139,6 +144,9 @@ private:
     [[nodiscard]] Frame section(const core::CutPlane& plane);
     [[nodiscard]] Frame selection(const nlohmann::json& request);
     [[nodiscard]] Frame heat(const nlohmann::json& request);
+    [[nodiscard]] Frame preview(const nlohmann::json& request);
+    [[nodiscard]] nlohmann::json timeline() const;
+    [[nodiscard]] nlohmann::json reference(const nlohmann::json& request);
     [[nodiscard]] const nlohmann::json& selectionOf(const model::Part& part);
     [[nodiscard]] nlohmann::json fitOf(const model::Part& part) const;
     [[nodiscard]] nlohmann::json onSurface(const std::string& name, nlohmann::json params);

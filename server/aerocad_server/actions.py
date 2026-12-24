@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from .config import Settings
 from .errors import ApiError
+from .features import Feature, FeatureId, params, patch
 from .store import Store
 
 IMPORT_TYPES = {".stl", ".obj", ".ply", ".3mf", ".step", ".stp", ".iges", ".igs", ".brep"}
@@ -288,6 +289,58 @@ class RemoveDimensions(_Action):
     action: Literal["remove_dimensions"]
 
 
+class ConvertToBody(_Action):
+    """Makes an imported part a body of the timeline, so that features can change it. It is hidden then."""
+
+    action: Literal["convert_to_body"]
+    part: PartId
+
+
+class AddFeature(_Action):
+    """At the marker of the timeline."""
+
+    action: Literal["add_feature"]
+    feature: Feature
+
+
+class EditFeature(_Action):
+    action: Literal["edit_feature"]
+    id: FeatureId
+    feature: Feature
+
+
+class RenameFeature(_Action):
+    action: Literal["rename_feature"]
+    id: FeatureId
+    name: Name
+
+
+class SuppressFeature(_Action):
+    action: Literal["suppress_feature"]
+    id: FeatureId
+    suppressed: bool
+
+
+class DeleteFeature(_Action):
+    action: Literal["delete_feature"]
+    id: FeatureId
+
+
+class MoveFeature(_Action):
+    """To another place in the timeline, counted without the feature itself."""
+
+    action: Literal["move_feature"]
+    id: FeatureId
+    position: Annotated[int, Field(ge=0, le=100_000)]
+
+
+class SetMarker(_Action):
+    """Features after it are rolled back. The position is the number of features before it."""
+
+    action: Literal["set_marker"]
+    position: Annotated[int, Field(ge=0, le=100_000)]
+
+
 class _Task(BaseModel):
     """Takes seconds to minutes, so it runs beside the actions (Sessions.begin)."""
 
@@ -368,6 +421,14 @@ Action = Annotated[
     | KeepDimension
     | RemoveDimension
     | RemoveDimensions
+    | ConvertToBody
+    | AddFeature
+    | EditFeature
+    | RenameFeature
+    | SuppressFeature
+    | DeleteFeature
+    | MoveFeature
+    | SetMarker
     | Undo
     | Redo,
     Field(discriminator="action"),
@@ -440,6 +501,25 @@ def to_command(action: _Action, project: str, store: Store, state: dict) -> tupl
             return "inspect.remove_dimension", {"id": action.dimension}
         case RemoveDimensions():
             return "inspect.remove_dimension", {"all": True}
+        case ConvertToBody():
+            return "feature.base_body", {"part": action.part}
+        case AddFeature():
+            return f"feature.{action.feature.type}", params(action.feature)
+        case EditFeature():
+            old = next((f for f in state["timeline"]["features"] if f["id"] == action.id), None)
+            if old is None or old["type"] != action.feature.type:
+                raise ApiError(422, "command_failed", "The feature is not in the timeline any more")
+            return "feature.edit", {"id": action.id, "params": patch(action.feature, old["params"])}
+        case RenameFeature():
+            return "feature.rename", {"id": action.id, "name": action.name}
+        case SuppressFeature():
+            return "feature.suppress", {"id": action.id, "suppressed": action.suppressed}
+        case DeleteFeature():
+            return "feature.delete", {"id": action.id}
+        case MoveFeature():
+            return "timeline.move_feature", {"id": action.id, "position": action.position}
+        case SetMarker():
+            return "timeline.set_marker", {"position": action.position}
         case Undo():
             return "edit.undo", {}
         case Redo():

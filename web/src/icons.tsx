@@ -3,7 +3,7 @@
 import type { CSSProperties } from "react";
 
 const files = import.meta.glob<string>(
-  "../../src/app/icons/{undo,redo,import,fit,home,visible,hidden,mesh,body,close,timeline-back,wind-tunnel,isolate,fit-selection,rename,duplicate,delete,menu,measure,section,repair,ortho,perspective,brush,surface,move,deviation,thickness,orbit,pan,zoom,grid}.svg",
+  "../../src/app/icons/{undo,redo,import,fit,home,visible,hidden,mesh,body,close,timeline-back,wind-tunnel,isolate,fit-selection,rename,duplicate,delete,menu,measure,section,repair,ortho,perspective,brush,surface,move,deviation,thickness,orbit,pan,zoom,grid,timeline-start,timeline-end,chevron-right,warning,tool,mesh-to-body,box,cylinder,sphere,torus,fillet,chamfer,shell,combine,sketch,extrude,revolve,hole,sweep,loft,mirror,pattern,circular-pattern,pipe,rib,coil,thread,scale,plane,axis,grow}.svg",
   { eager: true, query: "?url", import: "default" },
 );
 

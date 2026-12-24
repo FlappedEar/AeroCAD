@@ -16,6 +16,7 @@ from pathlib import Path
 from .actions import FIT_REPORT, Import, ImportFile, _Action, _Task, follow_up, to_command, to_task
 from .config import Settings
 from .errors import ApiError, not_found
+from .features import FEATURES
 from .store import Store, copy_revision, file_digest
 from .worker import PROTOCOL, Worker, WorkerFailed, WorkerLost
 
@@ -42,6 +43,7 @@ CHECKS = (
 
 DIMENSION = ("id", "show", "value", "unit", "pointA", "pointB", "error")
 PLACEMENT = ("translate", "axis", "angle", "scale")
+FEATURE = ("id", "type", "name", "suppressed", "status")
 
 
 def _public_part(part: dict) -> dict:
@@ -60,6 +62,8 @@ def _public_part(part: dict) -> dict:
         "selection": part["selection"],
         "fit": part["fit"],
         "unlikelySize": part["unlikelySize"],
+        # Features name a body by this number.
+        "body": part["featureId"] if part["kind"] == "body" else None,
         "file": Path(part["source"]).name if part["source"].startswith("/") else "",
     }
 
@@ -71,7 +75,11 @@ def _identity(state: dict) -> list:
         [p["id"], p["name"], p["kind"], p["visible"], p["color"]]
         + ([p["triangles"], p["geometry"], p["selection"]] if p["kind"] == "imported" else [])
         for p in state["parts"]
-    ] + [[d["show"], d["a"], d.get("b")] for d in state["dimensions"]]
+    ] + [
+        [[d["show"], d["a"], d.get("b")] for d in state["dimensions"]],
+        [[f[k] for k in FEATURE[:4]] for f in state["timeline"]["features"]],
+        state["timeline"]["marker"],
+    ]
 
 
 class Session:
@@ -365,9 +373,24 @@ class Sessions:
                 {k: self.public(d[k]) if k == "error" else d[k] for k in DIMENSION if k in d}
                 for d in s.state["dimensions"]
             ],
+            "timeline": self._public_timeline(s.state["timeline"]),
             "isolated": s.state["isolation"] and s.state["isolation"]["id"],
             "history": history,
             "viewers": len(s.listeners),
+        }
+
+    def _public_timeline(self, timeline: dict) -> dict:
+        return {
+            "marker": timeline["marker"],
+            "features": [
+                {k: f[k] for k in FEATURE}
+                | {
+                    "error": self.public(f["error"]),
+                    "warnings": [self.public(w) for w in f["warnings"]],
+                    "params": f["params"] if f["type"] in FEATURES else None,
+                }
+                for f in timeline["features"]
+            ],
         }
 
     async def get(self, project: str) -> dict:
@@ -416,7 +439,9 @@ class Sessions:
             raise self.lost(s, e) from e
         message = self.public(str(failed))
         # state["project"] is left out: a refused import marks the document as modified.
-        if failed and all(state[k] == before[k] for k in ("parts", "history", "bounds", "dimensions")):
+        if failed and all(
+            state[k] == before[k] for k in ("parts", "history", "bounds", "dimensions", "timeline")
+        ):
             raise ApiError(422, "command_failed", message)
         # A command can fail after changing the document (the timeline could not follow a
         # source change). That is a new revision too, or other tabs would miss it.
@@ -631,6 +656,18 @@ class Sessions:
     async def heat(self, project: str, name: str, params: dict, expected: int) -> tuple[dict, bytes]:
         """A part with a value at every vertex, to draw instead of the part."""
         return await self._look(project, expected, "heat", name=name, params=params, maxTriangles=LEVELS[2])
+
+    async def preview(self, project: str, action: _Action, expected: int) -> tuple[dict, bytes]:
+        """What adding or editing a feature would show. Nothing of it stays in the project."""
+        async with self.locked(project) as s:
+            await self.ready(s)
+            self.require_current(s, expected)
+            name, params = to_command(action, project, self.store, s.state)
+        layout, payload = await self._look(project, expected, "preview", name=name, params=params)
+        return layout | {"warnings": [self.public(w) for w in layout["warnings"]]}, payload
+
+    async def pick(self, project: str, fields: dict, expected: int) -> dict:
+        return (await self._look(project, expected, "pick", **fields))[0]
 
     async def face(self, project: str, part: int, fields: dict, expected: int) -> dict:
         """The placement that lays the clicked face on the ground, or turns it to the front."""

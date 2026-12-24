@@ -15,7 +15,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from conftest import SCAN
+from conftest import REPO, SCAN
 
 from aerocad_server import selftest, verify
 from aerocad_server.errors import ApiError
@@ -738,6 +738,118 @@ def test_a_heat_map_changes_nothing(api):
     assert error(heat("deviation", tolerance=1.0)) == (422, "invalid_request")
 
 
+def add(api, id, revision, type, **params):
+    return api.command(id, revision, action="add_feature", feature={"type": type, "params": params})
+
+
+def test_features_are_added_edited_and_listed(start, settings):
+    api = start(settings)
+    id = api.create()["id"]
+    made = api.ok(add(api, id, 0, "box", size=[20, 10, "2 * 3 mm"]))["project"]
+    (body,), (box,) = made["parts"], made["timeline"]["features"]
+    assert body["body"] == box["id"] and body["exact"] and body["bounds"]["size"] == [20, 10, 6]
+    assert box["params"]["size"] == [20, 10, "2 * 3 mm"] and box["status"] == "ok"
+
+    edges = [{"point": [10.0, 0.0, 6.0]}]
+    made = api.ok(add(api, id, 1, "fillet", body=box["id"], edges=edges, radius="1 mm", radius_end=2))[
+        "project"
+    ]
+    fillet = made["timeline"]["features"][1]
+    assert fillet["params"]["edges"][0]["kind"] == "line"  # the engine's own notes
+    # They go back with an edit, and what is left out is removed.
+    change = {"body": box["id"], "edges": fillet["params"]["edges"], "radius": 1.5}
+    feature = {"type": "fillet", "params": change}
+    made = api.ok(api.command(id, 2, action="edit_feature", id=fillet["id"], feature=feature))["project"]
+    assert made["timeline"]["features"][1]["params"] == change
+    assert made["history"]["undoLabel"] == "Edit Feature"
+
+    api.ok(api.command(id, 3, action="rename_feature", id=fillet["id"], name="Soft edge"))
+    api.ok(api.command(id, 4, action="suppress_feature", id=fillet["id"], suppressed=True))
+    made = api.ok(api.command(id, 5, action="set_marker", position=1))["project"]
+    assert [f["status"] for f in made["timeline"]["features"]] == ["ok", "rolled_back"]
+    assert made["timeline"]["marker"] == 1
+    api.ok(api.command(id, 6, action="set_marker", position=2))
+    api.ok(api.command(id, 7, action="suppress_feature", id=fillet["id"], suppressed=False))
+    assert error(api.command(id, 8, action="move_feature", id=box["id"], position=1)) == (
+        422,
+        "command_failed",
+    )
+    assert error(api.command(id, 8, action="edit_feature", id=box["id"], feature=feature)) == (
+        422,
+        "command_failed",
+    )
+    assert error(api.command(id, 8, action="edit_feature", id=99, feature=feature)) == (422, "command_failed")
+
+    timeline = api.ok(api.save(id, 8))["timeline"]
+    start.stop(api)
+    api = start(settings)
+    assert api.get(id)["timeline"] == timeline
+    made = api.ok(api.command(id, 8, action="delete_feature", id=box["id"]))["project"]
+    (left,) = made["timeline"]["features"]
+    assert left["name"] == "Soft edge" and left["status"] == "error" and left["error"]
+
+
+def test_a_preview_changes_nothing(api):
+    id = api.create()["id"]
+    api.ok(add(api, id, 0, "box", size=[20, 10, 5]))
+    before = api.get(id)
+    box = before["parts"][0]["body"]
+
+    def preview(type, revision=1, **params):
+        command = {"action": "add_feature", "feature": {"type": type, "params": params}}
+        body = {"expectedRevision": revision, "command": command}
+        return api.http.post(f"/api/v1/projects/{id}/preview", json=body)
+
+    with api.events(id) as tab:
+        tab.receive_json()
+        edges = [{"point": [10.0, 0.0, 5.0]}]
+        layout, data = read_mesh(preview("fillet", body=box, edges=edges, radius=1))
+        assert [p["part"] for p in layout["parts"]] == [before["parts"][0]["id"]]
+        sizes = ("positionBytes", "indexBytes", "segmentBytes")
+        assert len(data) == sum(p[k] for p in layout["parts"] for k in sizes)
+        assert error(preview("fillet", body=box, edges=edges, radius=50)) == (422, "command_failed")
+        assert error(preview("box", revision=0, size=[1, 1, 1])) == (409, "stale_revision")
+        assert api.get(id) == {**before, "viewers": 1}
+        # What was previewed is what is made, and only that is an event.
+        made = api.ok(add(api, id, 1, "fillet", body=box, edges=edges, radius=1))["project"]
+        assert made["parts"][0]["geometry"] == layout["parts"][0]["geometry"]
+        assert tab.receive_json()["revision"] == 2
+
+
+def test_a_click_names_an_edge_or_a_face(api):
+    id = api.with_scan()["id"]
+    api.ok(add(api, id, 1, "box", size=[20, 10, 5], corner=[1000, 1000, 1000]))
+    scan, box = api.get(id)["parts"]
+
+    def pick(x, y, kind, z=2000.0, **fields):
+        ray = {"origin": [x, y, z], "direction": [0.0, 0.0, -1.0]}
+        body = {"expectedRevision": 2, "kind": kind, **ray, **fields}
+        return api.http.post(f"/api/v1/projects/{id}/pick", json=body)
+
+    edge = api.ok(pick(1003.0, 1000.2, "edge", among=[{"point": [1010.0, 1000.0, 1005.0]}, 0]))
+    assert edge["body"] == box["body"] and edge["point"] == [1010.0, 1000.0, 1005.0]
+    assert 0 in edge["same"]
+    assert error(pick(-5000.0, 0.0, "edge")) == (422, "command_failed")
+    middle = [(a + b) / 2 for a, b in zip(scan["bounds"]["min"], scan["bounds"]["max"], strict=True)]
+    found = api.ok(pick(middle[0] + 0.1, middle[1] + 0.1, "face"))
+    assert found["part"] == scan["id"] and found["body"] is None
+
+
+def test_an_imported_solid_becomes_a_body(api):
+    id = api.create()["id"]
+    asset = api.ok(api.upload(id, "box.brep", (REPO / "web/tests/box.brep").read_bytes()))
+    api.ok(api.command(id, 0, action="import", asset=asset["id"]))
+    part = api.get(id)["parts"][0]
+    made = api.ok(api.command(id, 1, action="convert_to_body", part=part["id"]))["project"]
+    old, new = made["parts"]
+    assert (
+        not old["visible"] and new["body"] and new["bounds"]["size"] == pytest.approx(old["bounds"]["size"])
+    )
+    (feature,) = made["timeline"]["features"]
+    assert feature["type"] == "base_body" and feature["params"] is None  # not editable here
+    api.ok(add(api, id, 2, "sphere", diameter=1, operation="join"))
+
+
 def test_events_tell_other_tabs(api):
     state = api.with_scan()
     id = state["id"]
@@ -763,6 +875,11 @@ def test_events_tell_other_tabs(api):
         {"action": "import", "asset": "../../../etc/passwd"},
         {"action": "rename", "part": 1, "name": "x", "extra": 1},
         {"action": "rename", "part": 1, "name": ""},
+        {"action": "add_feature", "feature": {"type": "import", "params": {"path": "/etc/passwd"}}},
+        {"action": "add_feature", "feature": {"type": "box", "params": {"size": [1, 1, 1], "path": "/etc"}}},
+        {"action": "add_feature", "feature": {"type": "box", "params": {"size": [1, 1]}}},
+        {"action": "add_feature", "feature": {"type": "box", "params": {"size": [1, 1, "1\n1"]}}},
+        {"action": "add_feature", "feature": {"type": "fillet", "params": {"body": 1, "edges": []}}},
     ],
 )
 def test_only_listed_actions_are_accepted(api, command):

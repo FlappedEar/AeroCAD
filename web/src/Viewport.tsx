@@ -93,8 +93,16 @@ export function Viewport(props: {
     for (const part of project.parts) {
       scene.setVisible(part.id, part.visible);
       scene.setColor(part.id, part.color);
-      if (part.visible && !loaded.current.has(part.id)) void load(part, false);
+      if (!part.visible || loaded.current.has(part.id)) continue;
+      const shown = scene.adoptPreview(part.id, part.geometry);
+      if (shown === null) void load(part, false);
+      else {
+        loaded.current.set(part.id, { geometry: part.geometry, full, drawn: true, abort: new AbortController() });
+        scene.setColor(part.id, part.color);
+        setDetail((d) => new Map(d).set(part.id, { shown, source: part.triangles }));
+      }
     }
+    scene.settlePreview();
 
     async function load(part: Part, drawn: boolean) {
       const abort = new AbortController();

@@ -16,7 +16,7 @@ The full plan with milestones M0 to M8 is [PLAN.md](https://github.com/FlappedEa
 | Project worker (`aerocad-worker`) | in review | CAD-308 |
 | Gateway: login, projects, uploads, revisions | in review, see [API](api.md) | CAD-309 |
 | Browser viewport, first working path | in review, see [Browser client](client.md) | CAD-310 |
-| Staging container and release tool | in review, staging with everything in this table runs on the server since 2026-12-24, see [Staging deployment](deployment.md) | CAD-311 |
+| Staging container and release tool | in review, staging runs on the server since 2026-12-24 with everything up to CAD-327, see [Staging deployment](deployment.md) | CAD-311 |
 | Mesh compression | in review, see [Loading time](client.md#loading-time) | CAD-318 |
 | ViewCube, isolate, part actions | in review, see [Browser client](client.md) | CAD-319 |
 | Copies and recovery of unsaved changes | in review, see [Browser client](client.md) | CAD-320 |
@@ -30,6 +30,7 @@ The full plan with milestones M0 to M8 is [PLAN.md](https://github.com/FlappedEa
 | Importing several files, with progress and cancel | in review, see [Browser client](client.md) | CAD-327 |
 | Offset and thicken a surface, all fit options | in review, see [Browser client](client.md) | CAD-338 |
 | Moving with handles, turning by a face, scaling, size warnings | in review, see [Browser client](client.md) | CAD-340 |
+| Timeline, live preview, first solids | in review, see [API](api.md#features-and-the-timeline) | CAD-343 |
 | Solver prototype | runs real OpenFOAM on the home server, see [Solver](solver.md) | CAD-312 |
 
 What each workflow still needs is in the [parity matrix](parity.md).

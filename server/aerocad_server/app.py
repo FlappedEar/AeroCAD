@@ -17,10 +17,24 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from .actions import Action, Name, PartId, Pick, Placement, Plane, Task, Vector, asset_name, check_upload
+from .actions import (
+    Action,
+    AddFeature,
+    EditFeature,
+    Name,
+    PartId,
+    Pick,
+    Placement,
+    Plane,
+    Task,
+    Vector,
+    asset_name,
+    check_upload,
+)
 from .auth import COOKIE, LIFETIME, Auth
 from .config import Settings
 from .errors import ApiError
+from .features import FeatureId, References
 from .sessions import LEVELS, Sessions
 from .simulations import NewRun, Simulations
 from .store import FORMAT, MARKER, Store, new_id
@@ -87,6 +101,24 @@ class TurnByFace(_Body):
     section: Plane | None = None
     mode: Literal["down", "front"]
     placement: Placement = Placement()
+
+
+class Preview(_Body):
+    expectedRevision: Annotated[int, Field(ge=0)]
+    command: Annotated[AddFeature | EditFeature, Field(discriminator="action")]
+
+
+class PickReference(_Body):
+    """A click on a body, for a feature. When one is edited, `before` is its number."""
+
+    expectedRevision: Annotated[int, Field(ge=0)]
+    origin: Vector
+    direction: Vector
+    section: Plane | None = None
+    kind: Literal["body", "face", "edge"]
+    before: FeatureId | None = None
+    #: What is chosen already: a second click on the same thing removes it.
+    among: Annotated[References, Field(max_length=1000)] = []
 
 
 class Thickness(_Body):
@@ -376,6 +408,15 @@ def create_app(settings: Settings) -> FastAPI:
             body.model_dump(include={"origin", "direction", "section", "mode"}) | body.placement.model_dump()
         )
         return await finish(sessions.face(project, part, fields, body.expectedRevision))
+
+    @app.post("/api/v1/projects/{project}/preview")
+    async def preview(project: str, body: Preview):
+        return mesh_answer(*await finish(sessions.preview(project, body.command, body.expectedRevision)))
+
+    @app.post("/api/v1/projects/{project}/pick")
+    async def pick(project: str, body: PickReference):
+        fields = body.model_dump(exclude={"expectedRevision"}, exclude_none=True)
+        return await finish(sessions.pick(project, fields, body.expectedRevision))
 
     @app.post("/api/v1/projects/{project}/section")
     async def section(project: str, body: Section):

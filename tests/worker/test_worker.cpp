@@ -1074,3 +1074,152 @@ TEST_CASE("A broken stream ends the worker", "[worker]")
         CHECK_THROWS_AS(aerocad::worker::serve(requests.fd[0], responses.fd[1]), aerocad::worker::FrameError);
     }
 }
+
+TEST_CASE("the state lists the timeline")
+{
+    Worker worker;
+    CHECK(state(worker).at("timeline") == Json{{"features", Json::array()}, {"marker", 0}});
+    const auto box = execute(worker, "feature.box", {{"size", {20, 10, "5 + 1"}}}).at("id");
+    execute(worker, "feature.fillet", {{"body", box}, {"edges", {0}}, {"radius", 1}, {"name", "Soft"}});
+    Json timeline = state(worker).at("timeline");
+    REQUIRE(timeline.at("features").size() == 2);
+    CHECK(timeline.at("marker") == 2);
+    CHECK(timeline.at("features")[0].at("params").at("size") == Json{20, 10, "5 + 1"});
+    CHECK(timeline.at("features")[1].at("name") == "Soft");
+    CHECK(timeline.at("features")[1].at("status") == "ok");
+
+    // A feature that has lost its body says so.
+    execute(worker, "feature.suppress", {{"id", box}, {"suppressed", true}});
+    timeline = state(worker).at("timeline");
+    CHECK(timeline.at("features")[0].at("status") == "suppressed");
+    CHECK(timeline.at("features")[1].at("status") == "error");
+    CHECK_FALSE(timeline.at("features")[1].at("error").get<std::string>().empty());
+}
+
+TEST_CASE("a preview shows what a command would do and leaves nothing behind")
+{
+    Worker worker;
+    const auto preview = [&](const std::string& name, const Json& params) {
+        return ask(worker, {{"id", 7}, {"op", "preview"}, {"name", name}, {"params", params}});
+    };
+    const auto box = execute(worker, "feature.box", {{"size", {20, 10, 5}}}).at("id");
+    const auto part = state(worker).at("parts")[0].at("id");
+    execute(worker, "feature.box", {{"size", {20, 10, 5}}, {"corner", {0, 0, 50}}});
+    execute(worker, "edit.undo"); // the preview must not lose what can be redone
+    execute(worker, "selection.pick_region", {{"id", part}, {"point", {10, 5, 5}}, {"maxAngle", 5}});
+    const Json before = state(worker);
+    REQUIRE(before.at("parts")[0].at("selection").at("triangles") == 2);
+
+    Frame shown = preview("feature.fillet", {{"body", box}, {"edges", {0, 1}}, {"radius", 1}});
+    REQUIRE(shown.header.at("ok") == true);
+    const Json data = shown.header.at("data");
+    REQUIRE(data.at("parts").size() == 1);
+    CHECK(data.at("parts")[0].at("part") == part);
+    CHECK(data.at("parts")[0].at("triangleCount") > 12);
+    CHECK(data.at("gone").empty());
+    CHECK(state(worker) == before);
+
+    // The same command makes what the preview has shown, so a browser need not load it again.
+    execute(worker, "feature.fillet", {{"body", box}, {"edges", {0, 1}}, {"radius", 1}});
+    CHECK(state(worker).at("parts")[0].at("geometry") == data.at("parts")[0].at("geometry"));
+    execute(worker, "edit.undo");
+
+    // Two new parts come one after another in the buffer.
+    const Json split = {{"size", {4, 4, 20}}, {"corner", {8, 3, -5}}, {"operation", "new_body"}};
+    shown = preview("feature.box", split);
+    REQUIRE(shown.header.at("data").at("parts").size() == 1);
+    const Json layout = shown.header.at("data").at("parts")[0];
+    CHECK(decode(layout, shown.payload).indices.size() == 36);
+
+    // A body that disappears.
+    const auto second = execute(worker, "feature.box", split).at("id");
+    const Json two = state(worker);
+    shown = preview("feature.combine", {{"target", box}, {"tools", {second}}, {"operation", "cut"}});
+    CHECK(shown.header.at("data").at("parts").size() == 1);
+    CHECK(shown.header.at("data").at("gone") == Json{two.at("parts")[1].at("id")});
+    CHECK(state(worker) == two);
+
+    // An edit that a later feature cannot follow.
+    execute(worker, "feature.fillet", {{"body", second}, {"edges", {0}}, {"radius", 1.5}, {"name", "Soft"}});
+    const Json three = state(worker);
+    shown = preview("feature.edit", {{"id", second}, {"params", {{"size", {1, 1, 20}}}}});
+    CHECK(shown.header.at("data").at("broken") == Json{"Soft"});
+    CHECK(state(worker) == three);
+
+    // Refused ones change nothing either.
+    CHECK(preview("feature.fillet", {{"body", box}, {"edges", {0}}, {"radius", 50}}).header.at("ok") == false);
+    CHECK(preview("feature.box", {{"size", {0, 0, 0}}}).header.at("ok") == false);
+    CHECK(preview("part.remove", {{"id", part}}).header.at("ok") == false);
+    CHECK(preview("project.new", Json::object()).header.at("ok") == false);
+    CHECK(state(worker) == three);
+}
+
+TEST_CASE("another tool after a cancelled preview starts afresh")
+{
+    Worker worker;
+    const auto shown =
+        ask(worker, {{"id", 1}, {"op", "preview"}, {"name", "feature.box"}, {"params", {{"size", {5, 5, 5}}}}});
+    REQUIRE(shown.header.at("ok") == true);
+    execute(worker, "feature.sphere", {{"diameter", 5}});
+    Worker fresh;
+    execute(fresh, "feature.sphere", {{"diameter", 5}});
+    CHECK(state(worker).at("parts") == state(fresh).at("parts"));
+    CHECK(state(worker).at("timeline") == state(fresh).at("timeline"));
+}
+
+TEST_CASE("a sketch that the user has hidden stays hidden after a preview")
+{
+    Worker worker;
+    const Json square{{"type", "rectangle"}, {"corner", {0, 0}}, {"width", 10}, {"height", 10}};
+    const auto sketch = execute(worker, "sketch.create", {{"plane", "XY"}, {"curves", Json::array({square})}}).at("id");
+    const auto part = state(worker).at("parts")[0].at("id");
+    execute(worker, "part.set_visible", {{"id", part}, {"visible", false}});
+    const Json before = state(worker);
+    const auto shown = ask(
+        worker,
+        {{"id", 1}, {"op", "preview"}, {"name", "feature.extrude"}, {"params", {{"sketch", sketch}, {"distance", 5}}}});
+    REQUIRE(shown.header.at("ok") == true);
+    CHECK(state(worker) == before);
+}
+
+TEST_CASE("a click names an edge or a face of a body")
+{
+    Worker worker;
+    const auto box = execute(worker, "feature.box", {{"size", {20, 10, 5}}}).at("id");
+    const auto pick = [&](Json fields) {
+        Json request{{"id", 1}, {"op", "pick"}, {"direction", {0, 0, -1}}};
+        request.update(fields);
+        return ask(worker, request).header;
+    };
+    // Just beside the upper edge along X.
+    Json edge = pick({{"origin", {4, 0.3, 50}}, {"kind", "edge"}}).at("data");
+    CHECK(edge.at("body") == box);
+    CHECK(edge.at("point") == Json{10.0, 0.0, 5.0});
+    CHECK(edge.at("same").empty());
+    edge = pick({{"origin", {15, 0.2, 50}}, {"kind", "edge"}, {"among", {{{"point", {3, 9.9, 5}}}, edge}}}).at("data");
+    CHECK(edge.at("same") == Json{1});
+    const Json face = pick({{"origin", {4, 3, 50}}, {"kind", "face"}, {"among", {{{"point", {10, 5, 5}}}}}}).at("data");
+    CHECK(face.at("point") == Json{4.0, 3.0, 5.0});
+    CHECK(face.at("same") == Json{0});
+    CHECK(pick({{"origin", {4, 3, 50}}, {"kind", "body"}}).at("data").at("body") == box);
+    CHECK(pick({{"origin", {400, 3, 50}}, {"kind", "body"}}).at("ok") == false);
+
+    // The edge that a fillet has rounded is found while the fillet is edited.
+    const auto fillet =
+        execute(worker, "feature.fillet", {{"body", box}, {"edges", {{{"point", {10, 0, 5}}}}}, {"radius", 2}})
+            .at("id");
+    edge = pick({{"origin", {4, 0.7, 50}}, {"kind", "edge"}, {"before", fillet}}).at("data");
+    CHECK(edge.at("point") == Json{10.0, 0.0, 5.0});
+    // The box itself is made by the feature that is edited.
+    CHECK(pick({{"origin", {4, 3, 50}}, {"kind", "edge"}, {"before", box}}).at("ok") == false);
+
+    // A part that is no body of the timeline is named, so that it can be converted.
+    const auto scan = execute(worker, "document.import", {{"path", kScan}}).at("id");
+    execute(worker, "part.set_visible", {{"id", state(worker).at("parts")[0].at("id")}, {"visible", false}});
+    const Json bounds = state(worker).at("bounds");
+    const Json middle{(bounds.at("min")[0].get<double>() + bounds.at("max")[0].get<double>()) / 2 + 0.1,
+                      (bounds.at("min")[1].get<double>() + bounds.at("max")[1].get<double>()) / 2 + 0.1, 500};
+    const Json other = pick({{"origin", middle}, {"kind", "edge"}}).at("data");
+    CHECK(other.at("part") == scan);
+    CHECK(other.at("body").is_null());
+}

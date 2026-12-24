@@ -13,6 +13,7 @@ import {
   type Command,
   type CommandResult,
   type Deviation,
+  type Feature,
   type FitOrder,
   type Part,
   type Project,
@@ -21,6 +22,8 @@ import {
 } from "./api";
 import { number } from "./App";
 import { AreaTools } from "./AreaTools";
+import { FeatureDialog, type Tool } from "./FeatureDialog";
+import { KINDS } from "./features";
 import { HeatMap, useHeat, type HeatAt } from "./HeatMap";
 import { Icon } from "./icons";
 import { ACCEPT, ImportDialog, useImport } from "./Import";
@@ -31,6 +34,8 @@ import { ScanTools } from "./ScanTools";
 import { newSection, Section, useSection, type SectionAt } from "./Section";
 import { Simulations } from "./Simulations";
 import { PartMenu, type MenuAt } from "./PartMenu";
+import { Item, Popup, type At } from "./Popup";
+import { Timeline } from "./Timeline";
 import type { View } from "./view";
 import { Viewport } from "./Viewport";
 
@@ -84,10 +89,13 @@ export function Editor({ id, leave, onLoggedOut }: {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [connected, setConnected] = useState(true);
   const [files, setFiles] = useState<File[]>([]);
-  const [panel, setPanel] = useState<"tunnel" | "measure" | "section" | "heat" | "scan" | "area" | "move" | null>(null);
+  const [panel, setPanel] = useState<"tunnel" | "measure" | "section" | "heat" | "scan" | "area" | "move" | "feature" | null>(null);
   const [cut, setCut] = useState<SectionAt | null>(null);
   const [heat, setHeat] = useState<HeatAt | null>(null);
   const [menu, setMenu] = useState<MenuAt | null>(null);
+  /** The feature that is made or edited in its panel; every opening is a new one. */
+  const [tool, setTool] = useState<Tool & { opened: number }>({ type: "", opened: 0 });
+  const [kinds, setKinds] = useState<(At & { menu: "Create" | "Modify" }) | null>(null);
   const [navigation, setNavigation] = useState(remembered);
   const latest = useRef<Project | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
@@ -297,6 +305,23 @@ export function Editor({ id, leave, onLoggedOut }: {
     [run],
   );
 
+  const model = useCallback((next: Tool) => {
+    setTool((t) => ({ ...next, opened: t.opened + 1 }));
+    setPanel("feature");
+  }, []);
+
+  /** Makes or edits a feature. A new body is selected, as in the desktop application. */
+  const modelled = useCallback(
+    async (command: Command) => {
+      const before = new Set(latest.current?.parts.map((p) => p.id));
+      const done = await run(command);
+      const made = latest.current?.parts.filter((p) => p.body !== null && !before.has(p.id)) ?? [];
+      if (done && command.action !== "edit_feature" && made.length) setSelected(made.at(-1)!.id);
+      return done;
+    },
+    [run],
+  );
+
   const recovery = (action: "restore" | "discard") => {
     clearNotice();
     void change(async (current) =>
@@ -370,6 +395,14 @@ export function Editor({ id, leave, onLoggedOut }: {
     remember(next);
   };
   const { scheme } = navigation;
+  const edit = ({ id, type, name, params }: Feature) =>
+    params ? model({ type, edit: id }) : tell(`“${name}” can be edited in the desktop application, not here yet.`, "warning");
+  const kindMenu = (menu: "Create" | "Modify", icon: string, title: string) => (
+    <button className="tool named" aria-haspopup="menu" title={title}
+      onClick={(e) => setKinds({ menu, x: e.currentTarget.getBoundingClientRect().left, y: e.currentTarget.getBoundingClientRect().bottom + 4 })}>
+      <Icon name={icon} /> {menu}
+    </button>
+  );
   const toggle = (name: typeof panel) => setPanel(panel === name ? null : name);
   const endSection = () => {
     setCut(null);
@@ -423,6 +456,8 @@ export function Editor({ id, leave, onLoggedOut }: {
         >
           <Icon name="redo" />
         </button>
+        {kindMenu("Create", "box", "Make a solid")}
+        {kindMenu("Modify", "fillet", "Change a body")}
         <button className="tool named" aria-pressed={panel === "measure"} title="Measure (I)" onClick={() => toggle("measure")}>
           <Icon name="measure" /> Measure
         </button>
@@ -544,6 +579,13 @@ export function Editor({ id, leave, onLoggedOut }: {
         <HeatMap project={project} selected={selected} at={heat} result={heated} onChange={setHeat} onClose={endHeat} />
       )}
 
+      {panel === "feature" && (
+        <FeatureDialog key={tool.opened} project={project} tool={tool} chosen={part?.body ?? null} section={section.plane}
+          view={view} onRun={modelled} onDone={close} onClose={close} />
+      )}
+
+      <Timeline project={project} editing={panel === "feature" ? tool.edit : undefined} onRun={run} onEdit={edit} />
+
       <div className="notices">
         {!connected && <p className="notice warning" role="status">Connection lost. Reconnecting…</p>}
         {project.lostChanges && (
@@ -636,6 +678,13 @@ export function Editor({ id, leave, onLoggedOut }: {
           onRename={() => setRenaming(menuPart.id)} onFit={() => view.current?.fit(menuPart.bounds)}
           onSurface={() => setPanel("area")} onMove={() => setPanel("move")}
           onClose={() => setMenu(null)} />
+      )}
+      {kinds && (
+        <Popup at={kinds} label={kinds.menu} onClose={() => setKinds(null)}>
+          {Object.entries(KINDS).filter(([, kind]) => kind.menu === kinds.menu).map(([type, kind]) => (
+            <Item key={type} icon={type} label={kind.title} onClick={() => (setKinds(null), model({ type }))} />
+          ))}
+        </Popup>
       )}
       {files.length > 0 && (
         <ImportDialog files={files} onCancel={() => setFiles([])}

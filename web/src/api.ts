@@ -23,7 +23,26 @@ export type Part = {
   fit: Deviation | null;
   /** So small or so big that the wrong unit is the likely reason. */
   unlikelySize: boolean;
+  /** The number that features know a body of the timeline by. */
+  body: number | null;
   file: string;
+};
+
+/** Millimetres or degrees, or an expression with units and parameters. */
+export type Value = number | string;
+/** An edge or a face, by a point on it; the engine adds notes that help to find it again. */
+export type Reference = { point: Vec3 } | number;
+export type FeatureOrder = { type: string; params: Record<string, unknown> };
+export type Feature = {
+  id: number;
+  type: string;
+  name: string;
+  suppressed: boolean;
+  status: "ok" | "error" | "suppressed" | "rolled_back";
+  error: string;
+  warnings: string[];
+  /** Null when it cannot be edited here. */
+  params: Record<string, unknown> | null;
 };
 
 export type Deviation = { maxDeviation: number; tolerance: number; withinTolerance: boolean };
@@ -74,6 +93,8 @@ export type Project = SessionStatus & {
   bounds: Bounds | null;
   parts: Part[];
   dimensions: Dimension[];
+  /** Features after the marker, which is a number of features, are rolled back. */
+  timeline: { features: Feature[]; marker: number };
   /** The part that Isolate shows alone. */
   isolated: number | null;
   history: { canUndo: boolean; canRedo: boolean; undoLabel: string; redoLabel: string };
@@ -133,8 +154,19 @@ export type Command =
   | { action: "keep_dimension"; picks: Pick[]; section: Plane | null; show: Shows }
   | { action: "remove_dimension"; dimension: number }
   | { action: "remove_dimensions" }
+  | { action: "convert_to_body"; part: number }
+  | FeatureCommand
+  | { action: "rename_feature"; id: number; name: string }
+  | { action: "suppress_feature"; id: number; suppressed: boolean }
+  | { action: "delete_feature"; id: number }
+  | { action: "move_feature"; id: number; position: number }
+  | { action: "set_marker"; position: number }
   | { action: "undo" }
   | { action: "redo" };
+
+export type FeatureCommand =
+  | { action: "add_feature"; feature: FeatureOrder }
+  | { action: "edit_feature"; id: number; feature: FeatureOrder };
 
 /** Scaled and turned (degrees) about its middle, then moved. */
 export type Turn = { translate: Vec3; axis: Vec3; angle: number; scale: number };
@@ -432,6 +464,30 @@ export async function fetchSection(id: string, expectedRevision: number, plane: 
   return decodeMesh(new Uint8Array(await response.arrayBuffer()));
 }
 
+/** What a feature would show: the parts that it changes, and those that disappear. */
+export type Preview = {
+  parts: Mesh<MeshLayout & { part: number; geometry: string; color: string }>[];
+  gone: number[];
+  /** Later features that could not follow. */
+  broken: string[];
+  warnings: string[];
+};
+
+export async function fetchPreview(id: string, expectedRevision: number, command: FeatureCommand): Promise<Preview> {
+  const response = await call("POST", `/projects/${id}/preview`, { expectedRevision, command });
+  return decode(new Uint8Array(await response.arrayBuffer()), (layout: Omit<Preview, "parts"> & { parts: Preview["parts"][0]["layout"][] }, mesh) =>
+    ({ ...layout, parts: layout.parts.map((part) => mesh(part)) }));
+}
+
+/** What a click means to a modelling tool. `body` is null for a part that is not of the timeline, and
+ *  `same` are the places in `among` of what is the same edge or face. */
+export type Picked = { part: number; body: number | null; point: Vec3; same?: number[] };
+export const pickReference = (
+  id: string, expectedRevision: number, ray: Ray, section: Plane | null, kind: "body" | "edge" | "face",
+  before: number | null, among: Reference[],
+): Promise<Picked> =>
+  json("POST", `/projects/${id}/pick`, { expectedRevision, origin: ray.origin, direction: ray.direction, section, kind, before, among });
+
 export type HeatOrder =
   | { kind: "deviation"; part: number; reference: number; tolerance: number }
   | { kind: "thickness"; part: number };
@@ -453,11 +509,17 @@ export async function fetchHeat(id: string, expectedRevision: number, order: Hea
   return decodeMesh<Heat["layout"]>(new Uint8Array(await response.arrayBuffer())) as Promise<Heat>;
 }
 
-async function decodeMesh<Layout extends MeshLayout>(bytes: Uint8Array<ArrayBuffer>): Promise<Mesh<Layout>> {
+const decodeMesh = <Layout extends MeshLayout>(bytes: Uint8Array<ArrayBuffer>): Promise<Mesh<Layout>> =>
+  decode(bytes, (layout: Layout, mesh) => mesh(layout));
+
+/** An answer with meshes: its description, and then their buffers in that order. */
+async function decode<Head, Result>(
+  bytes: Uint8Array<ArrayBuffer>,
+  read: (head: Head, mesh: <Layout extends MeshLayout>(layout: Layout) => Mesh<Layout>) => Result,
+): Promise<Result> {
   await MeshoptDecoder.ready;
   try {
     const head = new DataView(bytes.buffer).getUint32(0, true);
-    const layout: Layout = JSON.parse(new TextDecoder().decode(bytes.subarray(4, 4 + head)));
     let offset = 4 + head;
     const next = (size: number) => bytes.subarray(offset, (offset += size));
     const floats = (count: number, size: number, each = 3) => {
@@ -466,13 +528,15 @@ async function decodeMesh<Layout extends MeshLayout>(bytes: Uint8Array<ArrayBuff
       if (count) MeshoptDecoder.decodeVertexBuffer(new Uint8Array(target.buffer), count, each * 4, source);
       return target;
     };
-    const positions = floats(layout.vertexCount, layout.positionBytes);
-    const indices = new Uint32Array(layout.triangleCount * 3);
-    const source = next(layout.indexBytes);
-    if (indices.length) MeshoptDecoder.decodeIndexBuffer(new Uint8Array(indices.buffer), indices.length, 4, source);
-    const segments = floats(layout.segmentCount * 2, layout.segmentBytes);
-    const { valueBytes } = layout as Partial<Heat["layout"]>;
-    return { layout, positions, indices, segments, ...(valueBytes && { values: floats(layout.vertexCount, valueBytes, 1) }) };
+    return read(JSON.parse(new TextDecoder().decode(bytes.subarray(4, 4 + head))), (layout) => {
+      const positions = floats(layout.vertexCount, layout.positionBytes);
+      const indices = new Uint32Array(layout.triangleCount * 3);
+      const source = next(layout.indexBytes);
+      if (indices.length) MeshoptDecoder.decodeIndexBuffer(new Uint8Array(indices.buffer), indices.length, 4, source);
+      const segments = floats(layout.segmentCount * 2, layout.segmentBytes);
+      const { valueBytes } = layout as Partial<Heat["layout"]>;
+      return { layout, positions, indices, segments, ...(valueBytes && { values: floats(layout.vertexCount, valueBytes, 1) }) };
+    });
   } catch {
     throw new ApiError(200, "damaged_mesh", "The answer of the server is damaged. Reload the page");
   }
