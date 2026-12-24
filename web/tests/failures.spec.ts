@@ -235,6 +235,36 @@ test("a corrupt file is refused and nothing changes", async ({ app }) => {
   await expect(saveState(app)).toHaveText(/^Saved /);
 });
 
+test("unsaved changes come back after a restart of the server", async ({ app, server }) => {
+  await createWithScan(app, "Recovery");
+  await save(app);
+  await rename(app, "Not saved");
+  await server.restart();
+  const offer = app.getByRole("status").filter({ hasText: "Unsaved changes were copied at" });
+  await expect(offer).toBeVisible({ timeout: 20_000 });
+  await expect(part(app)).toHaveText("dome_scan");
+  const other = await app.context().newPage();
+  await other.goto(app.url());
+  await offer.getByRole("button", { name: "Restore" }).click();
+  await expect(part(app)).toHaveText("Not saved");
+  await expect(part(other)).toHaveText("Not saved");
+  await expect(offer).toBeHidden();
+  await expect(saveState(app)).toHaveText("Unsaved changes");
+  await save(app);
+  await app.reload();
+  await expect(part(app)).toHaveText("Not saved");
+
+  // Work of the new session comes first: the copy waits.
+  await rename(app, "Thrown away");
+  await server.restart();
+  await expect(offer).toBeVisible({ timeout: 20_000 });
+  await rename(app, "Newer");
+  await expect(offer.getByRole("button", { name: "Restore" })).toBeDisabled();
+  await offer.getByRole("button", { name: "Discard" }).click();
+  await expect(offer).toBeHidden();
+  await expect(part(app)).toHaveText("Newer");
+});
+
 test("a crash of the modelling process brings back the last save and says so", async ({ app, server }) => {
   await createWithScan(app, "Crash");
   await rename(app, "Saved name");

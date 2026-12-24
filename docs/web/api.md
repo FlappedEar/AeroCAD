@@ -52,9 +52,16 @@ At most `AEROCAD_MAX_WORKERS` projects (4) are open at once, also when several a
 moment. The one unused for longest makes room; projects with unsaved changes or shown in a browser never
 do, and then the answer is `503 too_many_projects`. The check of a save runs in one more, short-lived process.
 
-Changes since the last save live only in the worker. When it crashes or the service restarts they are
-gone: the project reopens from the last save under a new revision with `lostChanges: true`, and tabs that
+Changes since the last save live only in the worker, and as a [copy](#recovery) that is at most a minute older. When it
+crashes or the service restarts, the project reopens from the last save under a new revision with `lostChanges: true`, and tabs that
 still show the lost work get a conflict instead of writing over it.
+
+## Recovery
+
+`recovery` in the project says that unsaved changes of an earlier session were copied: the `revision` they had and
+`copiedAt`. `POST …/recovery` with `action` `restore` or `discard`, `copy` (that revision) and `expectedRevision`
+decides about it. Restoring makes a new, unsaved revision. It is refused with `409 unsaved_changes` while there are
+other unsaved changes. A copy that does not open is reported and stays.
 
 ## Meshes
 

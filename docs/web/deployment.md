@@ -69,6 +69,7 @@ refuses one that this key does not open. Backups are started by hand; there is n
 | Path in `/srv/apps/aerocad-staging` | Content |
 |---|---|
 | `data/` | Catalogue, saved revisions, uploads. Owner 10001, marker `.aerocad-data` |
+| `data/autosave/` | Copies of unsaved changes, one per open project and those not decided about. **Not** in snapshots and backups |
 | `jobs/` | Simulations, shared with the solver. **Not** in snapshots and backups |
 | `solver/` | The script of the solver, one folder per version |
 | `config/` | Password hash, backup target and key |
@@ -107,6 +108,7 @@ logs of 3 × 10 MB. Every worker is limited to 6 GB and is the first to end when
 | `AEROCAD_MAX_WORKERS`, `AEROCAD_WORKER_MEMORY` | 4, 6 GiB | Open projects, memory of each |
 | `AEROCAD_JOBS` | none in a plain start, `/jobs` in the container | Folder shared with the solver; without it there are no simulations |
 | `AEROCAD_SOLVER_PROCESSES` | 4 | OpenFOAM processes of a run |
+| `AEROCAD_AUTOSAVE` | 50 | Seconds until unsaved changes are copied; 0 copies only when the server stops |
 | `AEROCAD_COMMAND_TIMEOUT`, `AEROCAD_KEEP_REVISIONS` | 600 s, 20 | Longest operation, saves kept per project |
 | `AEROCAD_REQUIRE_MARKER` | 1 | Refuse a data folder without the marker |
 

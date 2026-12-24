@@ -9,7 +9,7 @@ import os
 import sqlite3
 import struct
 from contextlib import asynccontextmanager
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Query, Request, Response, WebSocket, WebSocketDisconnect
@@ -59,6 +59,12 @@ class Command(_Body):
 
 
 class Save(_Body):
+    expectedRevision: Annotated[int, Field(ge=0)]
+
+
+class Recover(_Body):
+    action: Literal["restore", "discard"]
+    copy_: Annotated[int, Field(ge=0, alias="copy")]
     expectedRevision: Annotated[int, Field(ge=0)]
 
 
@@ -124,9 +130,10 @@ def create_app(settings: Settings) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_):
-        evictor = asyncio.create_task(sessions.evict_idle())
+        tasks = [asyncio.create_task(sessions.evict_idle()), asyncio.create_task(sessions.autosave())]
         yield
-        evictor.cancel()
+        for task in tasks:
+            task.cancel()
         await sessions.close()
         store.close()
 
@@ -267,6 +274,10 @@ def create_app(settings: Settings) -> FastAPI:
     @app.post("/api/v1/projects/{project}/save")
     async def save(project: str, body: Save):
         return await finish(sessions.save(project, body.expectedRevision))
+
+    @app.post("/api/v1/projects/{project}/recovery")
+    async def recover(project: str, body: Recover):
+        return await finish(sessions.recover(project, body.action, body.copy_, body.expectedRevision))
 
     @app.get("/api/v1/projects/{project}/parts/{part}/mesh")
     async def mesh(project: str, part: int, revision: int, request: Request, lod: int = 0):

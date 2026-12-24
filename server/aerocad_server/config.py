@@ -32,6 +32,8 @@ class Settings:
     worker_memory: int = 6 * GIB
     command_timeout: float = 600.0
     keep_revisions: int = 20
+    # Seconds until unsaved changes are copied; 0: only when the server stops.
+    autosave: float = 50.0
     # The folder shared with the solver service (docs/web/solver.md); None: no simulations.
     jobs: Path | None = None
     solver_processes: int = 4
@@ -63,6 +65,7 @@ class Settings:
             worker_memory=int(env("AEROCAD_WORKER_MEMORY", 6 * GIB)),
             command_timeout=float(env("AEROCAD_COMMAND_TIMEOUT", 600)),
             keep_revisions=int(env("AEROCAD_KEEP_REVISIONS", 20)),
+            autosave=float(env("AEROCAD_AUTOSAVE", 50)),
             jobs=Path(env("AEROCAD_JOBS")) if env("AEROCAD_JOBS") else None,
             solver_processes=int(env("AEROCAD_SOLVER_PROCESSES", 4)),
             require_marker=env("AEROCAD_REQUIRE_MARKER", "1") == "1",

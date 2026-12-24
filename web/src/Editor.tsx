@@ -4,6 +4,7 @@ import {
   ApiError,
   getProject,
   listen,
+  recover,
   runCommand,
   saveProject,
   uploadFile,
@@ -176,6 +177,13 @@ export function Editor({ id, leave, onLoggedOut }: {
     },
     [run],
   );
+
+  const recovery = (action: "restore" | "discard") => {
+    clearNotice();
+    void change(async (current) =>
+      current.recovery ? recover(id, action, current.recovery.revision, current.revision) : current,
+    );
+  };
 
   const importFile = async (chosen: File, units: string) => {
     setFile(null);
@@ -366,7 +374,19 @@ export function Editor({ id, leave, onLoggedOut }: {
         {!connected && <p className="notice warning" role="status">Connection lost. Reconnecting…</p>}
         {project.lostChanges && (
           <p className="notice warning" role="status">
-            The modelling process stopped. Changes since the last save are lost; this is the last saved state.
+            {project.recovery
+              ? "The modelling process stopped. This is the last saved state."
+              : "The modelling process stopped. Changes since the last save are lost; this is the last saved state."}
+          </p>
+        )}
+        {project.recovery && (
+          <p className="notice warning" role="status">
+            Unsaved changes were copied at {new Date(project.recovery.copiedAt * 1000).toLocaleString()}.
+            <button className="primary" disabled={project.dirty} onClick={() => recovery("restore")}
+              title={project.dirty ? "Save or undo your changes first: the copy would replace them" : undefined}>
+              Restore
+            </button>
+            <button onClick={() => recovery("discard")}>Discard</button>
           </p>
         )}
         {busy && <p className="notice" role="status">{busy}</p>}

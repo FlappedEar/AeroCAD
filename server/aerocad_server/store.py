@@ -70,12 +70,16 @@ def file_digest(path: Path) -> str:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def copy_revision(path: Path) -> int:
+    return int(path.name.split(".")[1])
+
+
 class Store:
     def __init__(self, root: Path, require_marker: bool = False):
         self.root = root
         if require_marker and not (root / MARKER).is_file():
             raise RuntimeError(f"{root} has no {MARKER}: the data disk is not mounted or not installed")
-        for name in ("projects", "assets", "uploads", "orphans"):
+        for name in ("projects", "assets", "uploads", "orphans", "autosave"):
             (root / name).mkdir(parents=True, exist_ok=True)
         # Used only on the event loop, which may run in another thread than this constructor.
         self.db = sqlite3.connect(root / "catalogue.sqlite", isolation_level=None, check_same_thread=False)
@@ -104,7 +108,8 @@ class Store:
             raise
 
     def _reconcile(self) -> None:
-        for leftover in (self.root / "uploads").iterdir():
+        unfinished = (self.root / "autosave").glob("*.tmp-*")
+        for leftover in [*(self.root / "uploads").iterdir(), *unfinished]:
             self.discard(leftover)
         known = {(r["project"], r["file"]) for r in self.db.execute("SELECT project, file FROM revisions")}
         for path in (self.root / "projects").glob("*/*"):
@@ -228,6 +233,32 @@ class Store:
             path.unlink(missing_ok=True)
         except OSError as e:
             log.warning("Cannot delete %s, which is no longer needed: %s", path.name, e)
+
+    # --- copies of unsaved changes ---------------------------------------------------------
+    # Only files: `<project>.<revision>.copy.aerocad` belongs to the open session, and becomes
+    # `….recovery.aerocad` when that ended without a save. The catalogue does not know them.
+
+    def copy_path(self, project: str, revision: int) -> Path:
+        return self.root / "autosave" / f"{project}.{revision:08d}.copy.aerocad"
+
+    def drop_copies(self, project: str, *but: Path) -> None:
+        for path in (self.root / "autosave").glob(f"{project}.*.copy.aerocad"):
+            if path not in but:
+                self.discard(path)
+
+    def recoveries(self, project: str, saved: int | None, lost: bool) -> list[Path]:
+        """What can be recovered, oldest first, at the start of a session. `lost`: the one before
+        ended with unsaved changes. A copy that a later save already contains is dropped."""
+        for path in (self.root / "autosave").glob(f"{project}.*.copy.aerocad"):
+            if lost and copy_revision(path) > (saved or 0):
+                path.rename(path.with_name(path.name.replace(".copy.", ".recovery.")))
+        self.drop_copies(project)
+        return sorted((self.root / "autosave").glob(f"{project}.*.recovery.aerocad"))
+
+    def set_revision(self, project: str, revision: int) -> None:
+        self.db.execute(
+            "UPDATE projects SET revision = ?, modified = ? WHERE id = ?", (revision, time.time(), project)
+        )
 
     def start_after_loss(self, project: str, last: int) -> int:
         """The session holding unsaved changes is gone. The saved content continues under a new
