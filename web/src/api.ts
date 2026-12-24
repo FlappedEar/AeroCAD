@@ -60,14 +60,26 @@ export type Curve = { construction?: boolean } & (
   | { type: "arc"; start: Vec2; through: Vec2; end: Vec2 }
   | { type: "center_arc"; center: Vec2; radius: Value; startAngle: number; endAngle: number }
   | { type: "tangent_arc"; from: { curve: number; point: "start" | "end" }; end: Vec2 }
-  | { type: "polygon"; center: Vec2; radius: Value; sides: number; angle: number }
-  | { type: "slot"; start: Vec2; end: Vec2; width: Value }
+  | { type: "tangent_circle"; curves: number[]; near: Vec2 }
+  | { type: "polygon"; mode: "inscribed" | "circumscribed"; center: Vec2; radius: Value; sides: number; angle: number }
+  | { type: "polygon"; mode: "edge"; start: Vec2; end: Vec2; sides: number }
+  | { type: "slot"; mode: "center_to_center" | "overall"; start: Vec2; end: Vec2; width: Value }
+  | { type: "slot"; mode: "center_point"; center: Vec2; end: Vec2; width: Value }
+  | { type: "arc_slot"; center: Vec2; radius: Value; width: Value; start_angle: number; end_angle: number }
   | { type: "ellipse"; center: Vec2; major_radius: Value; minor_radius: Value; angle: number }
+  | { type: "elliptical_arc"; center: Vec2; major_radius: Value; minor_radius: Value; angle: number; start_angle: number; end_angle: number }
+  | { type: "conic"; start: Vec2; end: Vec2; apex: Vec2; rho: Value }
+  | { type: "control_spline"; points: Vec2[]; closed: boolean; degree: number }
+  | { type: "text"; at: Vec2; text: string; height: Value; angle: number }
+  | ({ type: "airfoil"; at: Vec2; chord: Value; angle: number } & ({ naca: string } | { dat: string }))
   | { type: "spline"; points: Vec2[]; closed: boolean }
   | { type: "point"; at: Vec2 }
 );
-/** A world plane, a construction plane, or a flat face of a body by a point on it. */
-export type SketchOn = "XY" | "XZ" | "YZ" | { plane: number } | { body: number; point: Vec3 };
+/** A world plane, a construction plane, or a flat face of a body by a point on it; or over a scan, a surface or
+ *  a curved body, on the plane that fits it best, or `across` it for a fin. */
+export type SketchOn =
+  | "XY" | "XZ" | "YZ" | { plane: number } | { body: number; point: Vec3 }
+  | { part: number; point?: Vec3; useSelection?: boolean; facing?: Vec3; across?: boolean; angle?: number };
 
 export type Deviation = { maxDeviation: number; tolerance: number; withinTolerance: boolean };
 
@@ -552,9 +564,12 @@ export type Picked = {
   /** A construction axis, or the line of an edge or a round face, which is told by `on`. */
   axis?: { feature: number } | { origin: Vec3; direction: Vec3 };
   on?: Record<"edge" | "face", { body: number; point: Vec3 }>;
+  /** For a sketch: a flat face of a body. */
+  flat?: boolean;
 };
-/** `plane`: a flat face or a construction plane. `target`: any face, part or construction plane. */
-export type Wanted = "body" | "edge" | "face" | "plane" | "target" | "axis";
+/** `plane`: a flat face or a construction plane. `target`: any face, part or construction plane.
+ *  `sketch`: the same, and the nearest surface for a click through a hole of a scan. */
+export type Wanted = "body" | "edge" | "face" | "plane" | "target" | "axis" | "sketch";
 export const pickReference = (
   id: string, expectedRevision: number, { origin, direction, tolerance }: Ray, section: Plane | null, kind: Wanted,
   before: number | null, among: Reference[],

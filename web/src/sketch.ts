@@ -25,6 +25,10 @@ export type Sketch = Solved & {
   plane: SketchPlane;
   /** It lies on a face of a body. */
   onFace: boolean;
+  /** Over a scan, a surface or a curved body. */
+  over: { part: number; point?: Vec3; across?: boolean } | null;
+  /** Across a surface, for a fin: the lines where the plane cuts it. */
+  surface: Vec2[][];
   /** Closed areas: the smallest ones that the curves bound. */
   profiles: Mesh<MeshLayout & { area: number; centroid: Vec2 }>[];
 };
@@ -35,11 +39,14 @@ export type Size = { given: Value; mm: number };
 export type Placed = { at: Vec2; sizes: (Size | null)[] };
 export type DrawTool =
   | "line" | "rectangle" | "center_rectangle" | "rectangle_3point" | "circle" | "circle_2point" | "circle_3point"
-  | "arc" | "center_arc" | "tangent_arc" | "polygon" | "slot" | "ellipse" | "spline" | "point";
+  | "circle_2tangent" | "circle_3tangent" | "arc" | "center_arc" | "tangent_arc" | "polygon" | "slot" | "arc_slot"
+  | "arc_slot_3pt" | "ellipse" | "elliptical_arc" | "conic" | "spline" | "cp_spline" | "text" | "airfoil" | "point";
 
 /** `clicks` are what the tool asks for one after another; the sizes that can be typed belong to the click at
  *  the same place in the list. */
-export const TOOLS: Record<DrawTool, { title: string; icon: string; clicks: string[]; sizes: string[][]; key?: string }> = {
+type Steps = { clicks: string[]; sizes: string[][] };
+/** Some tools have other ways to draw the same, by the names that the engine has for them. */
+export const TOOLS: Record<DrawTool, Steps & { title: string; icon: string; key?: string; modes?: Record<string, Partial<Steps> & { title: string }> }> = {
   line: { title: "Line", icon: "line", key: "L", clicks: ["the start", "the next point; an existing one or Esc ends the chain"], sizes: [[], ["Length"]] },
   rectangle: { title: "Rectangle", icon: "rectangle", key: "R", clicks: ["a corner", "the opposite corner"], sizes: [[], ["Width", "Height"]] },
   center_rectangle: { title: "Center rectangle", icon: "center-rectangle", clicks: ["the centre", "a corner"], sizes: [[], ["Width", "Height"]] },
@@ -47,15 +54,38 @@ export const TOOLS: Record<DrawTool, { title: string; icon: string; clicks: stri
   circle: { title: "Circle", icon: "circle", key: "C", clicks: ["the centre", "a point on the circle"], sizes: [[], ["Diameter"]] },
   circle_2point: { title: "2-point circle", icon: "circle-2point", clicks: ["one end of a diameter", "the other end"], sizes: [[], ["Diameter"]] },
   circle_3point: { title: "3-point circle", icon: "circle-3point", clicks: ["a point on the circle", "a second one", "a third one"], sizes: [[], [], []] },
+  circle_2tangent: { title: "2-tangent circle", icon: "circle-2tangent", clicks: ["a line, an arc or a circle", "a second one", "where the circle goes"], sizes: [] },
+  circle_3tangent: { title: "3-tangent circle", icon: "circle-3tangent", clicks: ["a line, an arc or a circle", "a second one", "a third one"], sizes: [] },
   arc: { title: "3-point arc", icon: "arc", clicks: ["the start", "the end", "a point on the arc"], sizes: [[], [], []] },
   center_arc: { title: "Center arc", icon: "center-arc", clicks: ["the centre", "the start", "the end, counter-clockwise"], sizes: [[], ["Radius"], []] },
   tangent_arc: { title: "Tangent arc", icon: "tangent-arc", clicks: ["an end of a line or an arc", "the end of the arc"], sizes: [[], []] },
-  polygon: { title: "Polygon", icon: "polygon", clicks: ["the centre", "a corner"], sizes: [[], ["Radius"]] },
-  slot: { title: "Slot", icon: "slot", clicks: ["the centre of one end", "the centre of the other end", "the width"], sizes: [[], ["Length"], ["Width"]] },
+  polygon: { title: "Polygon", icon: "polygon", clicks: ["the centre", "a corner"], sizes: [[], ["Radius"]], modes: {
+    inscribed: { title: "Inscribed" },
+    circumscribed: { title: "Circumscribed", clicks: ["the centre", "the middle of a side"] },
+    edge: { title: "Edge", clicks: ["one end of a side", "the other end; the polygon lies to the left"], sizes: [[], ["Side"]] },
+  } },
+  slot: { title: "Slot", icon: "slot", clicks: ["the centre of one end", "the centre of the other end", "the width"], sizes: [[], ["Length"], ["Width"]], modes: {
+    center_to_center: { title: "Center to center" },
+    overall: { title: "Overall", clicks: ["the tip of one end", "the tip of the other end", "the width"] },
+    center_point: { title: "Center point", clicks: ["the middle of the slot", "the centre of one end", "the width"], sizes: [[], ["Half length"], ["Width"]] },
+  } },
+  arc_slot: { title: "Arc slot", icon: "arc-slot", clicks: ["the centre of the arc", "the centre of one end", "the direction of the other end", "the width"], sizes: [[], ["Radius"], [], ["Width"]] },
+  arc_slot_3pt: { title: "3-point arc slot", icon: "arc-slot-3pt", clicks: ["the centre of one end", "the centre of the other end", "a point on the arc between them", "the width"], sizes: [[], [], [], ["Width"]] },
   ellipse: { title: "Ellipse", icon: "ellipse", clicks: ["the centre", "the end of the major axis", "the minor radius"], sizes: [[], ["Major radius"], ["Minor radius"]] },
+  elliptical_arc: { title: "Elliptical arc", icon: "elliptical_arc", clicks: ["the centre", "the end of the major axis", "the minor radius", "the start", "the end, counter-clockwise"], sizes: [[], ["Major radius"], ["Minor radius"], [], []] },
+  conic: { title: "Conic curve", icon: "conic", clicks: ["the start", "the end", "the apex that it bends towards"], sizes: [[], ["Length"], ["Rho (0 to 1, empty: 0.5)"]] },
   spline: { title: "Spline", icon: "spline", clicks: ["the first point", "the next point; the first one closes it, Enter or a second click ends it"], sizes: [[], []] },
+  cp_spline: { title: "Control point spline", icon: "cp-spline", clicks: ["the first control point", "the next one; the first one closes it, Enter or a second click ends it"], sizes: [[], []] },
+  text: { title: "Text", icon: "text", clicks: ["where the text starts", "its height and direction"], sizes: [[], ["Height"]] },
+  airfoil: { title: "Airfoil", icon: "airfoil", clicks: ["the leading edge", "the trailing edge"], sizes: [[], ["Chord"]] },
   point: { title: "Point", icon: "point", clicks: ["where it goes"], sizes: [[]] },
 };
+export function stepsOf(tool: DrawTool, mode?: string): Steps {
+  const { clicks, sizes, modes } = TOOLS[tool];
+  return { clicks, sizes, ...(mode && modes?.[mode]) };
+}
+/** Curves that a circle can touch. */
+export const TOUCHED: Drawn["kind"][] = ["line", "arc", "circle"];
 /** Tools whose two points can also be the two ends of a drag. */
 export const DRAGGED: DrawTool[] = ["rectangle", "center_rectangle", "circle", "circle_2point", "polygon"];
 
@@ -152,6 +182,81 @@ function splinePath(points: Vec2[], closed: boolean): Vec2[] {
   return [...out, at(closed ? 0 : n - 1)];
 }
 
+/** The B-spline of a control polygon, as the engine makes it: open from end to end, or closed. */
+function controlPath(points: Vec2[], closed: boolean): Vec2[] {
+  const n = points.length;
+  if (n < 3) return points;
+  const degree = Math.min(3, n - 1);
+  const poles = closed ? [...points, ...points.slice(0, degree)] : points;
+  const knots = Array.from({ length: poles.length + degree + 1 }, (_, j) => (closed ? j : Math.min(Math.max(j - degree, 0), poles.length - degree)));
+  const at = (u: number): Vec2 => {
+    let k = degree;
+    while (k < poles.length - 1 && u >= knots[k + 1]!) ++k;
+    const c = Array.from({ length: degree + 1 }, (_, j) => poles[j + k - degree]!);
+    for (let r = 1; r <= degree; ++r)
+      for (let j = degree; j >= r; --j) {
+        const [from, to] = [knots[j + k - degree]!, knots[j + 1 + k - r]!];
+        const w = to > from ? (u - from) / (to - from) : 0;
+        c[j] = [0, 1].map((i) => (1 - w) * c[j - 1]![i]! + w * c[j]![i]!) as Vec2;
+      }
+    return c[degree]!;
+  };
+  const [low, high] = [knots[degree]!, knots[poles.length]!];
+  const steps = (high - low) * 16;
+  return Array.from({ length: steps + 1 }, (_, i) => (i === steps ? (closed ? at(low) : poles.at(-1)!) : at(low + i / 16)));
+}
+
+/** Weights 1, rho / (1 - rho) and 1. */
+function conicPath(start: Vec2, apex: Vec2, end: Vec2, rho: number): Vec2[] {
+  return Array.from({ length: 49 }, (_, i) => {
+    const t = i / 48;
+    const [p, q, r] = [(1 - t) ** 2, (2 * t * (1 - t) * rho) / (1 - rho), t * t];
+    return [0, 1].map((k) => (p * start[k]! + q * apex[k]! + r * end[k]!) / (p + q + r)) as Vec2;
+  });
+}
+
+type Ellipse = { center: Vec2; major: number; minor: number; way: number };
+const onEllipse = ({ center, major, minor, way }: Ellipse, t: number): Vec2 => [
+  center[0] + major * cos(t) * cos(way) - minor * sin(t) * sin(way),
+  center[1] + major * cos(t) * sin(way) + minor * sin(t) * cos(way),
+];
+const ellipsePath = (ellipse: Ellipse, from = 0, sweep = 2 * PI) => arcPath([0, 0], 1, from, sweep).map(([x, y]) => onEllipse(ellipse, atan2(y, x)));
+/** The parameter of the ellipse in the direction of a point. */
+function ellipseAngle({ center, major, minor, way }: Ellipse, [x, y]: Vec2) {
+  const [dx, dy] = [x - center[0], y - center[1]];
+  return turnLeft(atan2((dy * cos(way) - dx * sin(way)) / minor, (dx * cos(way) + dy * sin(way)) / major));
+}
+
+function arcSlotPath(center: Vec2, radius: number, width: number, from: number, sweep: number): Vec2[] {
+  const end = (angle: number): Vec2 => [center[0] + radius * cos(angle), center[1] + radius * sin(angle)];
+  const path = [
+    ...arcPath(center, radius + width / 2, from, sweep), ...arcPath(end(from + sweep), width / 2, from + sweep, PI),
+    ...arcPath(center, Math.max(0, radius - width / 2), from + sweep, -sweep), ...arcPath(end(from), width / 2, from + PI, PI),
+  ];
+  return [...path, path[0]!];
+}
+
+/** The four digits of a NACA airfoil that the engine takes: it has a thickness, and a camber has a position. */
+export function nacaOf(text: string): string | null {
+  const [, code] = /^\s*(?:naca)?\s*(\d{4})\s*$/i.exec(text) ?? [];
+  return code && Number(code.slice(2)) > 0 && (code[0] === "0" || code[1] !== "0") ? code : null;
+}
+
+function airfoilPath(code: string, a: Vec2, b: Vec2): Vec2[] {
+  const [m, p, t] = [Number(code[0]) / 100, Number(code[1]) / 10, Number(code.slice(2)) / 100];
+  const side = (up: 1 | -1) => Array.from({ length: 33 }, (_, i): Vec2 => {
+    const x = (1 - cos((PI * i) / 32)) / 2;
+    const half = 5 * t * (0.2969 * sqrt(x) - 0.126 * x - 0.3516 * x ** 2 + 0.2843 * x ** 3 - 0.1036 * x ** 4);
+    const front = x < p;
+    const k = m && m / (front ? p * p : (1 - p) ** 2);
+    const camber = k * ((front ? 0 : 1 - 2 * p) + 2 * p * x - x * x);
+    const turn = Math.atan(2 * k * (p - x));
+    const [u, v] = [x - up * half * sin(turn), camber + up * half * cos(turn)];
+    return [a[0] + u * (b[0] - a[0]) - v * (b[1] - a[1]), a[1] + u * (b[1] - a[1]) + v * (b[0] - a[0])];
+  });
+  return [...side(1), ...side(-1).reverse()];
+}
+
 /** The lines that show a curve. */
 export function pathsOf({ kind, points, center, radius, samples, outlines }: Pick<Drawn, "kind" | "points" | "center" | "radius" | "samples" | "outlines">): Vec2[][] {
   if (outlines?.length) return outlines;
@@ -211,20 +316,23 @@ export function curveAt(curves: Drawn[], at: Vec2, mm: number): number | null {
 export function place(tool: DrawTool, placed: Placed[], pointer: Vec2, sizes: (Size | null)[]): Placed {
   const [size] = sizes;
   const before = placed.at(-1)?.at;
-  if (!before || !size || placed.length !== 1 || TOOLS[tool].sizes[1]!.length !== 1) return { at: pointer, sizes };
+  if (!before || !size || placed.length !== 1 || sizes.length !== 1) return { at: pointer, sizes };
   const far = distance(before, pointer);
   const way = far < 1e-9 ? [1, 0] : [(pointer[0] - before[0]) / far, (pointer[1] - before[1]) / far];
   const reach = tool === "circle" ? size.mm / 2 : size.mm;
   return { at: rounded([before[0] + way[0]! * reach, before[1] + way[1]! * reach]), sizes };
 }
 
-/** `curve` is null while more clicks are needed. */
-export type Built = { curve: Curve | null; path: Vec2[]; said: string };
+/** `curve` is null while more clicks are needed, or the text or the code of the tool. With `asks` only the engine
+ *  can tell what it looks like. */
+export type Built = { curve: Curve | null; path: Vec2[]; said: string; asks?: boolean };
+/** What is set in the panel of a tool. */
+export type Options = { mode?: string; sides: number; text: string; dat?: string; curves: Drawn[] };
 const text = (mm: number) => mm.toLocaleString("en-US", { maximumFractionDigits: 2, useGrouping: false });
 
 /** The curve that the clicks make when the last of them is the pointer; null when it would be nothing. */
-export function build(tool: DrawTool, placed: Placed[], options: { sides: number; curves: Drawn[] }): Built | null {
-  const [a, b, c] = placed.map((p) => p.at) as [Vec2, Vec2 | undefined, Vec2 | undefined];
+export function build(tool: DrawTool, placed: Placed[], options: Options): Built | null {
+  const [a, b, c, d, e] = placed.map((p) => p.at) as [Vec2, ...(Vec2 | undefined)[]];
   const typed = placed.map((p) => p.sizes[0]);
   if (tool === "point") return { curve: { type: "point", at: a }, path: [], said: `${text(a[0])}, ${text(a[1])}` };
   if (!b || placed.some(({ sizes }) => sizes.some((s) => s && !(s.mm > 0)))) return null;
@@ -300,40 +408,110 @@ export function build(tool: DrawTool, placed: Placed[], options: { sides: number
       return { curve: { type: "tangent_arc", from: { curve: from.curve, point: from.point }, end: b }, path, said: "" };
     }
     case "polygon": {
-      const from = atan2(b[1] - a[1], b[0] - a[0]);
-      const { sides } = options;
+      const { sides, mode } = options;
+      const [half, way] = [PI / sides, atan2(b[1] - a[1], b[0] - a[0])];
+      const corners = (center: Vec2, radius: number, from: number) =>
+        Array.from({ length: sides + 1 }, (_, i): Vec2 => [center[0] + radius * cos(from + 2 * half * i), center[1] + radius * sin(from + 2 * half * i)]);
+      if (mode === "edge") {
+        const [middle, up] = [[(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], far / 2 / Math.tan(half)];
+        const center: Vec2 = [middle[0]! - sin(way) * up, middle[1]! + cos(way) * up];
+        return { curve: { type: "polygon", mode, start: a, end: b, sides }, path: corners(center, far / 2 / sin(half), way - PI / 2 - half), said: `${text(far)} mm` };
+      }
+      const flat = mode === "circumscribed";
       return {
-        curve: { type: "polygon", center: a, radius: typed[1]?.given ?? round(far), sides, angle: round(from * DEGREES) },
-        path: Array.from({ length: sides + 1 }, (_, i) => [a[0] + far * cos(from + (2 * PI * i) / sides), a[1] + far * sin(from + (2 * PI * i) / sides)]),
-        said: `R ${text(far)} mm`,
+        curve: { type: "polygon", mode: flat ? "circumscribed" : "inscribed", center: a, radius: typed[1]?.given ?? round(far), sides, angle: round(way * DEGREES) },
+        path: corners(a, flat ? far / cos(half) : far, flat ? way - half : way), said: `R ${text(far)} mm`,
       };
     }
     case "slot": {
       if (!c) return line;
       const width = typed[2] ?? { given: round(2 * abs(leftOf(a, b, c))), mm: 2 * abs(leftOf(a, b, c)) };
-      if (width.mm < 1e-9) return null;
+      const { mode } = options;
+      const radius = width.mm / 2;
+      if (width.mm < 1e-9 || (mode === "overall" && width.mm >= far)) return null;
       const way = atan2(b[1] - a[1], b[0] - a[0]);
-      const ends = [...arcPath(b, width.mm / 2, way - PI / 2, PI), ...arcPath(a, width.mm / 2, way + PI / 2, PI)];
-      return { curve: { type: "slot", start: a, end: b, width: width.given }, path: [...ends, ends[0]!], said: `${text(width.mm)} mm` };
+      const along = (p: Vec2, by: number): Vec2 => [p[0] + cos(way) * by, p[1] + sin(way) * by];
+      const [from, to] = mode === "overall" ? [along(a, radius), along(b, -radius)] : mode === "center_point" ? [along(a, -far), b] : [a, b];
+      const ends = [...arcPath(to, radius, way - PI / 2, PI), ...arcPath(from, radius, way + PI / 2, PI)];
+      return {
+        curve: mode === "center_point" ? { type: "slot", mode, center: a, end: b, width: width.given }
+          : { type: "slot", mode: mode === "overall" ? "overall" : "center_to_center", start: a, end: b, width: width.given },
+        path: [...ends, ends[0]!], said: `${text(width.mm)} mm`,
+      };
     }
-    case "ellipse": {
+    case "arc_slot":
+    case "arc_slot_3pt": {
+      if (!c) return line;
+      const circle = tool === "arc_slot" ? { center: a, radius: far } : circleThrough(a, c, b);
+      if (!circle) return d ? null : line;
+      const { center, radius } = circle;
+      const angle = (p: Vec2) => atan2(p[1] - center[1], p[0] - center[0]);
+      const [one, other] = tool === "arc_slot" ? [b, c] : [a, b];
+      // From the centre the shorter way round, or else the way through the third point.
+      const all = turnLeft(angle(other) - angle(one));
+      const ahead = tool === "arc_slot" ? all <= PI : turnLeft(angle(c) - angle(one)) < all;
+      const [from, sweep] = ahead ? [angle(one), all] : [angle(other), 2 * PI - all];
+      if (sweep < 1e-6 || 2 * PI - sweep < 1e-6) return null;
+      if (!d) return { curve: null, path: arcPath(center, radius, from, sweep), said: `R ${text(radius)} mm` };
+      const drawn = 2 * abs(distance(center, d) - radius);
+      const width = typed[3] ?? { given: round(drawn), mm: drawn };
+      if (width.mm < 1e-9) return null;
+      return {
+        curve: {
+          type: "arc_slot", center: rounded(center), radius: (tool === "arc_slot" && typed[1]?.given) || round(radius), width: width.given,
+          start_angle: round(from * DEGREES), end_angle: round((from + sweep) * DEGREES),
+        },
+        path: arcSlotPath(center, radius, width.mm, from, sweep), said: `${text(width.mm)} mm`,
+      };
+    }
+    case "ellipse":
+    case "elliptical_arc": {
       if (!c) return line;
       const minor = typed[2] ?? { given: round(abs(leftOf(a, b, c))), mm: abs(leftOf(a, b, c)) };
       if (minor.mm < 1e-9) return null;
-      const way = atan2(b[1] - a[1], b[0] - a[0]);
+      const ellipse: Ellipse = { center: a, major: far, minor: minor.mm, way: atan2(b[1] - a[1], b[0] - a[0]) };
+      const curve = { center: a, major_radius: typed[1]?.given ?? round(far), minor_radius: minor.given, angle: round(ellipse.way * DEGREES) };
+      const whole = { path: ellipsePath(ellipse), said: `${text(far)} × ${text(minor.mm)} mm` };
+      if (tool === "ellipse") return { curve: { type: "ellipse", ...curve }, ...whole };
+      if (!d) return { curve: null, ...whole };
+      const from = ellipseAngle(ellipse, d);
+      if (!e) return { curve: null, path: [a, onEllipse(ellipse, from)], said: `${text(from * DEGREES)}°` };
+      const sweep = turnLeft(ellipseAngle(ellipse, e) - from);
+      if (sweep < 1e-6 || 2 * PI - sweep < 1e-6) return null;
       return {
-        curve: { type: "ellipse", center: a, major_radius: typed[1]?.given ?? round(far), minor_radius: minor.given, angle: round(way * DEGREES) },
-        path: arcPath([0, 0], 1).map(([x, y]) =>
-          [a[0] + x * far * cos(way) - y * minor.mm * sin(way), a[1] + x * far * sin(way) + y * minor.mm * cos(way)]),
-        said: `${text(far)} × ${text(minor.mm)} mm`,
+        curve: { type: "elliptical_arc", ...curve, start_angle: round(from * DEGREES), end_angle: round((from + sweep) * DEGREES) },
+        path: ellipsePath(ellipse, from, sweep), said: `${text(sweep * DEGREES)}°`,
       };
     }
-    case "spline": {
+    case "conic": {
+      if (!c) return line;
+      const rho = typed[2] ?? { given: 0.5, mm: 0.5 };
+      if (!(rho.mm < 1) || abs(leftOf(a, b, c)) < 1e-9) return null;
+      return { curve: { type: "conic", start: a, end: b, apex: c, rho: rho.given }, path: conicPath(a, c, b, rho.mm), said: `ρ ${text(rho.mm)}` };
+    }
+    case "spline":
+    case "cp_spline": {
       const points = placed.map((p) => p.at);
       const closed = points.length > 3 && same(points[0]!, points.at(-1)!);
       if (closed) points.pop();
-      return { curve: { type: "spline", points, closed }, path: splinePath(points, closed), said: "" };
+      if (tool === "spline") return { curve: { type: "spline", points, closed }, path: splinePath(points, closed), said: "" };
+      return {
+        curve: points.length < 3 ? null : { type: "control_spline", points, closed, degree: Math.min(3, points.length - 1) },
+        path: controlPath(points, closed), said: "",
+      };
     }
+    case "text":
+    case "airfoil": {
+      const placing = { at: a, angle: round(atan2(b[1] - a[1], b[0] - a[0]) * DEGREES) };
+      const length = typed[1]?.given ?? round(far);
+      const { text: words, dat } = options;
+      if (tool === "text") return { ...line, curve: words.trim() ? { type: "text", ...placing, text: words, height: length } : null, asks: true };
+      if (dat) return { ...line, curve: { type: "airfoil", ...placing, chord: length, dat }, asks: true };
+      const naca = nacaOf(words);
+      return { ...line, curve: naca ? { type: "airfoil", ...placing, chord: length, naca } : null, path: airfoilPath(naca ?? "0012", a, b) };
+    }
+    default:
+      return null; // these touch curves: TangentCircle in SketchTools.tsx
   }
 }
 

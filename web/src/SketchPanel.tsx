@@ -2,12 +2,12 @@
 // Starts a sketch on a plane or a face, and draws in it, as in the desktop application (SketchOverlay.qml).
 // Every change is one step of the history. Leaving the panel finishes the sketch (Editor.tsx).
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { ApiError, fetchSketch, pickReference, type Command, type CommandResult, type Plane, type Project, type Ray, type SketchOn } from "./api";
+import { ApiError, fetchSketch, pickReference, type Command, type CommandResult, type Plane, type Project, type Ray, type SketchOn, type Vec3 } from "./api";
 import { CONSTRAINTS, nameOf, placeOf, signOf, touched, valueOf, type ConstraintTool, type Kept } from "./constrain";
 import { typed } from "./features";
 import { Icon } from "./icons";
 import { isForm, MODIFY, type ModifyTool } from "./modify";
-import { Choose, Constrain, Corner, Draw, Form, FromBody, Piece, type Bench, type Hand, type Overlay } from "./SketchTools";
+import { Choose, Constrain, Corner, Draw, Form, FromBody, Piece, TangentCircle, type Bench, type Hand, type Overlay } from "./SketchTools";
 import { pathsOf, TOOLS, type DrawTool, type Sketch, type Vec2 } from "./sketch";
 import type { Drawing, View } from "./view";
 
@@ -60,6 +60,8 @@ export function StartSketch({ project, section, view, onRun, onStarted, onClose 
   onStarted: (sketch: number) => void;
 }) {
   const [offset, setOffset] = useState("");
+  const [across, setAcross] = useState(false);
+  const [angle, setAngle] = useState("0");
   const [message, setMessage] = useState("");
   const busy = useRef(false);
   const start = async (on: SketchOn) => {
@@ -69,17 +71,23 @@ export function StartSketch({ project, section, view, onRun, onStarted, onClose 
     busy.current = false;
     if (made?.id !== undefined) onStarted(made.id);
   };
-  const now = useRef({ project, section, start });
-  now.current = { project, section, start };
+  const turned = Number(angle.replace(",", "."));
+  const fin = across && { across, angle: Math.min(90, Math.max(-90, turned || 0)) };
+  const now = useRef({ project, section, start, fin });
+  now.current = { project, section, start, fin };
   useEffect(() => {
     const scene = view.current;
     if (!scene) return;
     scene.onPoint = async (ray: Ray) => {
-      const { project, section, start } = now.current;
+      const { project, section, start, fin } = now.current;
+      setMessage("");
       try {
-        const { body, part, point } = await pickReference(project.id, project.revision, ray, section, "face", null, []);
-        if (body !== null) return void start({ body, point });
-        setMessage(`“${project.parts.find((p) => p.id === part)?.name}” is not a body of the timeline. Choose a plane, or convert it to a body.`);
+        const { body, part, point, plane, flat } = await pickReference(project.id, project.revision, ray, section, "sketch", null, []);
+        if (plane !== undefined) return void start({ plane });
+        if (fin) return void start({ part, point, ...fin });
+        if (body !== null && flat) return void start({ body, point });
+        // A closed body has no one side, so it is the one that is seen.
+        void start({ part, point, ...(body !== null && { facing: ray.direction.map((v) => -v) as Vec3 }) });
       } catch (e) {
         setMessage((e as Error).message);
       }
@@ -103,7 +111,20 @@ export function StartSketch({ project, section, view, onRun, onStarted, onClose 
         <button type="button" className="wide" onClick={() => start("XZ")}>XZ (front)</button>
         <button type="button" className="wide" onClick={() => start("YZ")}>YZ (right)</button>
         {planes.map((p) => <button key={p.id} type="button" className="wide" onClick={() => start({ plane: p.id })}>{p.name}</button>)}
-        <p className={message ? "wide error" : "wide muted"} role="status">{message || "Choose a plane, or click a flat face of a body."}</p>
+        {project.parts.filter((p) => p.selection && p.visible).map((p) => (
+          <button key={p.id} type="button" className="wide" onClick={() => start({ part: p.id, useSelection: true, ...fin })}>Over the selected area of {p.name}</button>
+        ))}
+        <label className="wide check"><input type="checkbox" checked={across} onChange={(e) => setAcross(e.target.checked)} /> Across the surface, for a fin</label>
+        {across && (
+          <label className="wide">
+            Angle (°, 0 is level)
+            <input type="text" inputMode="decimal" value={angle} maxLength={10} autoComplete="off" onChange={(e) => setAngle(e.target.value)} />
+          </label>
+        )}
+        <p className={message ? "wide error" : "wide muted"} role="status">
+          {message || (across ? "Click where the fin stands. The sketch shows the line of the surface; draw the root a little below it."
+            : "Choose a plane, or click what you want to draw on: a flat face, a scan or a curved part. Over those the sketch lies on the plane that fits best.")}
+        </p>
       </form>
     </aside>
   );
@@ -173,7 +194,16 @@ export function DrawSketch({ project, id, section, view, onRun, onExtrude, onClo
   useEffect(() => {
     if (plane === "null") return;
     const part = project.parts.find((p) => p.kind === "sketch" && p.name === feature?.name);
-    view.current?.face(JSON.parse(plane), part?.bounds ?? null);
+    let bounds = part?.bounds ?? null;
+    if (sketch?.over && !sketch.curves.length && project.bounds) {
+      // Around the click, or all of it: what is drawn has to follow the shape there.
+      const { point } = sketch.over;
+      const reach = 0.35 * Math.hypot(...project.bounds.size) / 2;
+      bounds = !point ? project.bounds : {
+        min: point.map((v) => v - reach) as Vec3, max: point.map((v) => v + reach) as Vec3, size: [2 * reach, 2 * reach, 2 * reach],
+      };
+    }
+    view.current?.face(JSON.parse(plane), bounds);
   }, [plane === "null"]);
 
   const drawing: Drawing = { paths: [], dots: [], said: overlay.said };
@@ -181,6 +211,7 @@ export function DrawSketch({ project, id, section, view, onRun, onExtrude, onClo
     const { curves, constraints, degreesOfFreedom } = overlay.instead ?? sketch;
     const reach = Math.max(10, ...curves.flatMap((c) => c.points.flat().map(Math.abs)));
     drawing.paths.push({ points: [[0, 0], [reach, 0]], kind: "axis-x" }, { points: [[0, 0], [0, reach]], kind: "axis-y" });
+    for (const points of sketch.surface) drawing.paths.push({ points, kind: "surface" });
     const picked = constraints.find((c) => c.index === held);
     const lit = new Set([...chosen, ...(overlay.lit ?? []), ...(picked ? touched(picked) : [])]);
     for (const curve of curves) {
@@ -278,6 +309,7 @@ export function DrawSketch({ project, id, section, view, onRun, onExtrude, onClo
       {failure && <p className="error" role="alert">{failure}</p>}
       {!bench ? null
         : !tool ? <Choose bench={bench} held={held} />
+        : tool.name === "circle_2tangent" || tool.name === "circle_3tangent" ? <TangentCircle key={tool.name} bench={bench} tool={tool.name} />
         : tool.group === "draw" ? <Draw key={tool.name} bench={bench} tool={tool.name} />
         : tool.group === "constrain" ? <Constrain key={tool.name} bench={bench} tool={tool.name} />
         : tool.name === "trim" || tool.name === "extend" || tool.name === "break" ? <Piece key={tool.name} bench={bench} tool={tool.name} />

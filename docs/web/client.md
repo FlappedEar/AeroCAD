@@ -101,11 +101,14 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
 ## Sketches
 
 *Create*, *Sketch* asks for a plane: XY, XZ, YZ, a construction plane, or a click on a flat face of a body, with an offset
-if you type one. The view then looks straight at it and the line tool is ready. A double click on a sketch in the timeline
+if you type one. A click on a scan, a fitted surface or a curved face works too: the sketch then lies over the area about the click, or
+over the selected area if you choose that. *Across the surface, for a fin* stands it on the surface, turned by *Angle*, and the line of the
+surface is drawn in the sketch. The view then looks straight at it and the line tool is ready. A double click on a sketch in the timeline
 opens it again: what was made from it is rolled back until you finish, and comes back however you leave it.
 
-- Tools: line, rectangle (two corners, from the centre, 3 points), circle (centre, 2 points, 3 points), arc (3 points, from the
-  centre, tangent), polygon, slot, ellipse, spline and point. The panel says what the next click is for.
+- Tools: line, rectangle (two corners, from the centre, 3 points), circle (centre, 2 points, 3 points, tangent to 2 or 3 curves), arc (3 points,
+  from the centre, tangent, elliptical), polygon and slot with their variants, slot along an arc, ellipse, conic, spline through points or by
+  control points, text, airfoil (a NACA code or a .dat file) and point. The panel says what the next click is for.
 - Clicks snap to ends, centres and the origin within 10 pixels, or else to a grid that follows the zoom. Lines go on from each
   other until one meets an existing point. A drag with the left button draws rectangles, circles and polygons too.
 - Type a number while drawing and it goes to the size (width, length, diameter); Tab goes to the next one and Enter draws it
@@ -138,7 +141,7 @@ opens it again: what was made from it is rolled back until you finish, and comes
 | Esc | Ends the curve, then the tool, then the choice, then the sketch |
 | Delete | Removes the chosen curves or the chosen constraint |
 
-Sketches on scans, inference while drawing and the remaining curves come next (CAD-346).
+Like the desktop application, the client snaps to points and to the grid and adds no constraints by itself while you draw.
 
 ## Navigation
 
