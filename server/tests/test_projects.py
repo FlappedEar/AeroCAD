@@ -1006,7 +1006,7 @@ def test_a_click_names_an_edge_or_a_face(api):
     assert error(pick(1003.0, 1004.0, "vertex")) == (422, "invalid_request")
 
 
-def test_a_sketch_is_drawn_edited_and_made_solid(start):
+def test_a_sketch_is_drawn_edited_and_made_solid(start, settings):
     api = start()
     id = api.create()["id"]
 
@@ -1067,10 +1067,16 @@ def test_a_sketch_is_drawn_edited_and_made_solid(start):
     assert [p["name"] for p in finished["parts"]] == [p["name"] for p in before["parts"]]
     api.ok(api.command(id, 13, action="edit_sketch", sketch=number))
     api.ok(api.save(id, 14))
+    assert api.get(id)["timeline"]["editing"] == number, "saving must leave the sketch in edit mode"
+    summary = api.ok(api.http.get("/api/v1/projects"))["projects"][0]
     start.stop(api)
+    checked = asyncio.run(verify.verify(settings, settings.data))
+    assert checked["ok"], checked["problems"]
     api = start()
     again = api.get(id)
     assert again["timeline"]["editing"] is None and again["timeline"]["marker"] == 5
+    assert summary["parts"] == len(again["parts"]) == len(before["parts"])
+    assert summary["triangles"] > 0
 
 
 def test_a_sketch_is_constrained_and_changed(api):
