@@ -6,7 +6,9 @@
 import * as THREE from "three";
 import { toCreasedNormals } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Bounds, Cut, Look, Mesh, OnScreen, Plane, Ray, Vec3 } from "./api";
+import { Gizmo } from "./gizmo";
 import { dragMove, type Move, type Scheme } from "./navigation";
+import { isStill, matrixOf, type Placement } from "./placement";
 
 const ORBIT_PER_PIXEL = THREE.MathUtils.degToRad(0.3);
 const ZOOM_PER_PIXEL = 1.005;
@@ -31,8 +33,15 @@ type Shown = {
   color: string;
   /** How far the drawn surface can be from the original one: about an edge of a reduced mesh. */
   error: number;
+  /** Where a move put it that the server has applied, until the moved mesh is there. */
+  settled: THREE.Matrix4;
 };
-type Selection = { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>; lift: { value: number }; error: number; triangles: number };
+type Selection = {
+  mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>;
+  lift: { value: number }; error: number; triangles: number; settled: THREE.Matrix4;
+};
+/** What the Move tool holds. */
+type Moving = { part: number; center: THREE.Vector3; at: Placement; handles: boolean };
 /** A tool that draws with the left button; the radius is in mm. */
 export type Stroke = {
   kind: "click" | "brush" | "lasso";
@@ -46,7 +55,15 @@ type Colors = Record<"body" | "mesh" | "selected" | "region" | "edge" | "cut" | 
 export class View {
   onPick: (part: number | null) => void = () => {};
   /** While a tool wants points, clicks go to it instead of selecting parts. */
-  onPoint: ((ray: Ray) => void) | null = null;
+  onPoint: ((ray: Ray, part: number | null) => void) | null = null;
+  /** The handles of the Move tool were dragged. */
+  onPlace: (next: Placement) => void = () => {};
+  private moving: Moving | null = null;
+  private readonly gizmo = new Gizmo({
+    pixel: (p) => this.pixel(p),
+    scaleAt: (p) => this.perPixel(this.depthOf(p)),
+    sight: (x, y) => this.sight(x, y),
+  });
   private stroke: Stroke | null = null;
   /** A right click without a drag; the position is in the window. */
   onMenu: (part: number, x: number, y: number) => void = () => {};
@@ -154,8 +171,9 @@ export class View {
     pick.position.copy(mesh.position);
     this.scene.add(mesh);
     this.pickScene.add(pick);
-    this.parts.set(id, { mesh, edges, pick, exact: layout.exact, triangles: layout.triangleCount, color, error: layout.reduced ? edgeLength(data) : 0 });
+    this.parts.set(id, { mesh, edges, pick, exact: layout.exact, triangles: layout.triangleCount, color, error: layout.reduced ? edgeLength(data) : 0, settled: new THREE.Matrix4() });
     this.placeSelection(id);
+    this.putAll();
     this.clipParts();
     this.paint();
   }
@@ -197,8 +215,9 @@ export class View {
       mesh.visible = false; // as its part, which may be hidden and not even loaded
       this.scene.add(mesh);
       const { triangleCount: triangles, sourceTriangles } = data.layout;
-      this.selections.set(id, { mesh, lift, triangles, error: triangles < sourceTriangles ? edgeLength(data) : 0 });
+      this.selections.set(id, { mesh, lift, triangles, error: triangles < sourceTriangles ? edgeLength(data) : 0, settled: new THREE.Matrix4() });
       this.placeSelection(id);
+      this.putAll();
     }
     this.clipParts();
     this.paint();
@@ -209,6 +228,53 @@ export class View {
     if (!part || !selection) return;
     selection.mesh.visible = part.mesh.visible;
     selection.lift.value = Math.max(part.error, selection.error);
+  }
+
+  /** Shows a part where the Move tool has put it, with handles to go on. Null ends the tool. */
+  place(moving: { part: number; center: Vec3; at: Placement; handles: boolean } | null) {
+    this.moving = moving && { ...moving, center: new THREE.Vector3(...moving.center) };
+    if (!moving?.handles) this.gizmo.end();
+    this.putAll();
+  }
+
+  /** The placement is on its way to the server. The mesh stays there until the new one arrives. */
+  settle(part: number, at: Placement, center: Vec3) {
+    const matrix = matrixOf(at, new THREE.Vector3(...center));
+    for (const shown of [this.parts.get(part), this.selections.get(part)]) shown?.settled.premultiply(matrix);
+    this.putAll();
+  }
+
+  /** The server has refused it. */
+  unsettle(part: number) {
+    for (const shown of [this.parts.get(part), this.selections.get(part)]) shown?.settled.identity();
+    this.putAll();
+  }
+
+  /** Puts everything where it belongs now. */
+  private putAll() {
+    const { moving } = this;
+    const moved = moving && matrixOf(moving.at, moving.center);
+    const put = (id: number, settled: THREE.Matrix4, ...objects: (THREE.Object3D | null)[]) => {
+      const matrix = moving?.part === id ? moved!.clone().multiply(settled) : settled;
+      for (const o of objects) {
+        if (!o) continue;
+        o.matrixAutoUpdate = false;
+        o.matrix.makeTranslation(o.position).premultiply(matrix);
+        o.matrixWorldNeedsUpdate = true;
+      }
+    };
+    for (const [id, { mesh, edges, pick, settled }] of this.parts) put(id, settled, mesh, edges, pick);
+    for (const [id, { mesh, settled }] of this.selections) put(id, settled, mesh);
+    // The cut belongs to where the parts were.
+    const still = !moving || isStill(moving.at);
+    if (this.cutSurface) this.cutSurface.visible = still;
+    if (this.cutPick) this.cutPick.visible = still;
+    this.requestFrame();
+  }
+
+  /** Where the handles are. */
+  private middle() {
+    return this.moving!.center.clone().add(new THREE.Vector3(...this.moving!.at.translate));
   }
 
   /** Takes the left button for a tool, or gives it back. A stroke that is being drawn is dropped. */
@@ -286,6 +352,7 @@ export class View {
       this.cutPick = new THREE.Mesh(surface, data.layout.parts.map(({ id }) => pickMaterial(id)));
       this.cutPick.position.copy(this.cutSurface.position);
       this.pickScene.add(this.cutPick);
+      this.putAll();
     }
     this.host.dataset.cut = data ? `${data.layout.triangleCount} ${data.layout.segmentCount}` : ""; // for browser tests
     this.paint();
@@ -461,7 +528,7 @@ export class View {
 
   /** Swings the camera about the model instead of taking the straight way through it. */
   private moveTo(rotation: THREE.Quaternion, target: THREE.Vector3, distance: number) {
-    if (this.path) return; // a stroke belongs to the view it began in
+    if (this.path || this.gizmo.dragging) return; // a stroke belongs to the view it began in
     this.halt();
     const { position, quaternion } = this.camera;
     const start = this.aim();
@@ -558,9 +625,20 @@ export class View {
     return { part: part || null, point: origin.addScaledVector(direction, along) };
   }
 
-  private ray(x: number, y: number): Ray {
-    const { point } = this.pick(x, y);
-    const depth = point.sub(this.camera.position).dot(forward(this.camera.quaternion));
+  private depthOf(point: THREE.Vector3) {
+    return point.clone().sub(this.camera.position).dot(forward(this.camera.quaternion));
+  }
+
+  /** Where a point is in the picture; null when it is behind the eye. */
+  private pixel(point: THREE.Vector3): [number, number] | null {
+    const camera = this.orthographic ? this.parallel : this.camera;
+    if (!this.orthographic && this.depthOf(point) <= camera.near) return null;
+    const { x, y } = point.clone().project(camera);
+    return [((x + 1) / 2) * this.host.clientWidth, ((1 - y) / 2) * this.host.clientHeight];
+  }
+
+  private ray(x: number, y: number, point: THREE.Vector3): Ray {
+    const depth = this.depthOf(point);
     const tolerance = Math.max(SNAP_PIXELS * this.perPixel(depth), 1e-6);
     const { origin, direction } = this.sight(x, y);
     // A parallel view also shows what is beside and behind the eye.
@@ -667,11 +745,20 @@ export class View {
             pinch = { x, y, apart, pivot: this.pick(x, y).point };
             drag = null;
             this.path = null;
+            this.gizmo.end();
           }
         }
         if (drag || fingers.size > 1) return;
         element.setPointerCapture(e.pointerId);
         this.track(null);
+        if (e.button === 0 && this.moving?.handles) {
+          const middle = this.middle();
+          const handle = this.gizmo.handleAt(middle, at(e), touch ? 22 : 9);
+          if (handle) {
+            this.halt();
+            this.gizmo.begin(handle, middle, this.moving.at, at(e));
+          }
+        }
         drag = { button: e.button, x: e.clientX, y: e.clientY, pivot: null, move: touch ? "orbit" : null };
         if (e.button === 0 && this.stroke && this.stroke.kind !== "click") {
           this.halt(); // the whole path is seen from one place
@@ -697,6 +784,21 @@ export class View {
           this.pan(now.x - pinch.x, now.y - pinch.y, pinch.pivot);
           Object.assign(pinch, now);
           return;
+        }
+        if (drag && this.gizmo.dragging) {
+          if (this.moving) this.onPlace(this.gizmo.drag(at(e), e.shiftKey));
+          return;
+        }
+        if (!drag && e.pointerType !== "touch" && this.moving?.handles) {
+          const over = this.gizmo.handleAt(this.middle(), at(e));
+          if (over !== this.gizmo.hovered) this.requestFrame();
+          this.gizmo.hovered = over;
+          if (over) {
+            this.track(null);
+            this.host.style.cursor = "grab";
+            return;
+          }
+          if (this.hovered === null) this.host.style.cursor = "";
         }
         if (!drag) return e.pointerType === "touch" ? undefined : this.track(at(e));
         if (this.path) {
@@ -732,6 +834,10 @@ export class View {
         if (drag?.button !== e.button) return;
         const { pivot } = drag;
         drag = null;
+        if (this.gizmo.dragging) {
+          this.gizmo.end();
+          return this.requestFrame();
+        }
         if (this.path) return this.finishStroke();
         if (e.button === 0 && !pivot && this.stroke?.kind === "click") {
           this.path = [at(e)];
@@ -739,8 +845,8 @@ export class View {
         }
         if (e.button === 0 && this.stroke) return;
         if (pivot || e.button === 1) return;
-        if (e.button === 0 && this.onPoint) return this.onPoint(this.ray(...at(e)));
-        const { part } = this.pick(...at(e));
+        const { part, point } = this.pick(...at(e));
+        if (e.button === 0 && this.onPoint) return this.onPoint(this.ray(...at(e), point), part);
         if (e.button === 0) this.onPick(part);
         else if (part !== null) this.onMenu(part, e.clientX, e.clientY);
       },
@@ -751,6 +857,7 @@ export class View {
       if (!fingers.size) pinch = null;
       drag = null;
       this.path = null;
+      this.gizmo.end();
       this.requestFrame();
     };
     const leave = () => {
@@ -765,7 +872,7 @@ export class View {
       "wheel",
       (e) => {
         e.preventDefault();
-        if (this.path) return;
+        if (this.path || this.gizmo.dragging) return;
         const [x, y] = at(e);
         // One pick per gesture: the point under the pointer stays where it is while zooming.
         const same = wheel && Math.hypot(wheel.x - x, wheel.y - y) < 4 && e.timeStamp - wheel.time < 400;
@@ -776,7 +883,7 @@ export class View {
       },
       { ...options, passive: false },
     );
-    element.addEventListener("dblclick", (e) => this.onPoint || this.stroke || this.fitPicked(this.pick(...at(e)).part), options);
+    element.addEventListener("dblclick", (e) => this.onPoint || this.stroke || this.gizmo.hovered || this.fitPicked(this.pick(...at(e)).part), options);
     element.addEventListener("auxclick", (e) => e.button === 1 && e.detail === 2 && this.fit(), options);
     matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => this.readColors(), options);
   }
@@ -801,7 +908,9 @@ export class View {
   /** The camera to draw with. Its range follows the model, so depth stays precise for a bolt and for a car. */
   private clip(): THREE.PerspectiveCamera | THREE.OrthographicCamera {
     const depth = this.toMiddle();
-    const reach = this.bounds.radius * 4; // the grid
+    const { at } = this.moving ?? {};
+    const moved = at ? Math.hypot(...at.translate) + this.bounds.radius * at.scale : 0;
+    const reach = Math.max(this.bounds.radius * 4, moved * 1.5); // the grid, and a part that is being moved away
     this.camera.far = Math.max(depth + reach, 1);
     this.camera.near = Math.max((depth - reach) * 0.98, this.camera.far * 1e-4);
     this.camera.updateProjectionMatrix();
@@ -827,7 +936,7 @@ export class View {
   /** In front of the model and always the same size, so a measurement inside a part stays readable. */
   private drawMarks(camera: THREE.Camera & { near: number }) {
     const { points, line } = this.marked;
-    if (!points.length && !line && !this.path && !this.brush && !this.marks.childElementCount) return;
+    if (!points.length && !line && !this.moving && !this.path && !this.brush && !this.marks.childElementCount) return;
     const { clientWidth: width, clientHeight: height } = this.host;
     const seen = (p: Vec3) => new THREE.Vector3(...p).applyMatrix4(camera.matrixWorldInverse);
     const pixel = (p: THREE.Vector3) => {
@@ -857,6 +966,7 @@ export class View {
     }
     for (const p of points.map(seen))
       if (p.z <= limit) shapes.push(shape("circle", { cx: pixel(p)[0], cy: pixel(p)[1], r: 4 }));
+    if (this.moving?.handles) shapes.push(...this.gizmo.shapes(this.middle()));
     this.marks.replaceChildren(...shapes);
   }
 

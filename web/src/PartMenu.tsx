@@ -21,6 +21,7 @@ export function PartMenu(props: {
   onRename: () => void;
   onFit: () => void;
   onSurface: () => void;
+  onMove: () => void;
   onClose: () => void;
 }) {
   const { at, part, project } = props;
@@ -58,6 +59,7 @@ export function PartMenu(props: {
       {item("fit-selection", "Zoom to part", props.onFit)}
       {item("rename", "Rename", props.onRename, "F2")}
       {item("duplicate", "Duplicate", () => props.onRun({ action: "duplicate", part: id }))}
+      {part.kind === "imported" && item("move", "Move, turn, scale", props.onMove, "M")}
       {part.exact && item("surface", "Offset or thicken", props.onSurface)}
       {item("delete", "Delete", () => props.onRun({ action: "remove", part: id }), "Del")}
       <div className="swatches" role="group" aria-label="Colour">

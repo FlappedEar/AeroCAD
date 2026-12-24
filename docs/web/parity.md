@@ -18,8 +18,8 @@ State: **done** (browser test in `web/tests`), **planned** (milestone of [PLAN.m
 | Display of big scans | none | level of detail, smooth normals, cache, moving a reduced mesh (`ScanController`, `MeshGeometry`) | M2 | done (moving a reduced mesh planned) |
 | Isolate, colour, duplicate, remove, place | `part.*` | context menu, isolation state in the saved view | M2 | done |
 | Picking | `view.pick`, `selection.pick_region` | ray casts, pick filters, snap to mesh (`AppController`, `PickFilter`) | M2-M3 | done |
-| Mesh checks and repair | `mesh.*`, `part.check/convert_units/face_orientation` | cached checks in the background, size and open-mesh warnings (`AppController`) | M3 | done, except size warnings and face orientation |
-| Align, calibrate, transform, scale | `part.align/calibrate/transform/scale` | gizmo, point picking (`TransformGizmo`, `ScanPanel`) | M3 | done with picked points and numbers (gizmo, free scale factor planned) |
+| Mesh checks and repair | `mesh.*`, `part.check/convert_units/face_orientation` | cached checks in the background, size and open-mesh warnings (`AppController`) | M3 | done |
+| Align, calibrate, transform, scale | `part.align/calibrate/transform/scale` | gizmo, point picking (`TransformGizmo`, `ScanPanel`) | M3 | done for imported parts (moving a body of the timeline: M4) |
 | Region selection | `selection.*` | live brush preview, lasso capture (`AppController`, `SelectionToolbar`) | M3 | done; the preview is the stroke, not the triangles |
 | Surface fitting | `surface.fit_selection/fit_regions/offset/thicken` | background fit with staging, progress, cancel, stale results (`ScanController`) | M3 | done |
 | Measure and inspect | `inspect.*`, `geometry.measure` | measure panel, section display, heat maps (`InspectGeometry`) | M3 | started: measure, section (kept dimensions, heat maps planned) |

@@ -24,6 +24,7 @@ import { AreaTools } from "./AreaTools";
 import { Icon } from "./icons";
 import { ACCEPT, ImportDialog, useImport } from "./Import";
 import { Measure } from "./Measure";
+import { Move, type Unapplied } from "./Move";
 import { describe, remember, remembered, SCHEMES, type Navigation, type Scheme } from "./navigation";
 import { ScanTools } from "./ScanTools";
 import { newSection, Section, useSection, type SectionAt } from "./Section";
@@ -82,7 +83,7 @@ export function Editor({ id, leave, onLoggedOut }: {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [connected, setConnected] = useState(true);
   const [files, setFiles] = useState<File[]>([]);
-  const [panel, setPanel] = useState<"tunnel" | "measure" | "section" | "scan" | "area" | null>(null);
+  const [panel, setPanel] = useState<"tunnel" | "measure" | "section" | "scan" | "area" | "move" | null>(null);
   const [cut, setCut] = useState<SectionAt | null>(null);
   const [menu, setMenu] = useState<MenuAt | null>(null);
   const [navigation, setNavigation] = useState(remembered);
@@ -96,6 +97,8 @@ export function Editor({ id, leave, onLoggedOut }: {
   /** The task that this page has started, and one of somebody else (or from before a reload) that it saw. */
   const ours = useRef<{ id: string; ended: (task: Task | null) => void } | null>(null);
   const watched = useRef("");
+  /** A move that is shown, but is no step of the project yet. */
+  const unapplied = useRef<Unapplied | null>(null);
 
   const section = useSection(project, cut, view);
 
@@ -277,6 +280,7 @@ export function Editor({ id, leave, onLoggedOut }: {
     // A name that is still being typed belongs to what the user wants to save.
     draft()?.blur();
     clearNotice();
+    unapplied.current?.apply();
     return change(async (current) => (insist("Not saved yet") ? current : saveProject(id, current.revision)));
   }, [id, change, clearNotice, insist]);
 
@@ -316,7 +320,7 @@ export function Editor({ id, leave, onLoggedOut }: {
     if (project) document.title = `${project.dirty ? "• " : ""}${project.name} - AeroCAD`;
     const warn = (e: BeforeUnloadEvent) => {
       const name = draft();
-      if (project?.dirty || queued || undecided.current || (name && name.value !== name.defaultValue)) e.preventDefault();
+      if (project?.dirty || queued || undecided.current || unapplied.current?.waiting() || (name && name.value !== name.defaultValue)) e.preventDefault();
     };
     addEventListener("beforeunload", warn);
     return () => removeEventListener("beforeunload", warn);
@@ -338,6 +342,7 @@ export function Editor({ id, leave, onLoggedOut }: {
       else if (e.key === "F6") view.current?.fit();
       else if (e.key === "F2" && part) setRenaming(part.id);
       else if (key === "i") setPanel("measure");
+      else if (key === "m") setPanel("move");
       else if (key === "v" && part) void run({ action: "set_visible", part: part.id, visible: !part.visible });
       else if ((e.key === "Delete" || e.key === "Backspace") && part) void run({ action: "remove", part: part.id });
       else if (e.key === "Escape") setSelected(null);
@@ -434,6 +439,9 @@ export function Editor({ id, leave, onLoggedOut }: {
           onClick={() => toggle("scan")}>
           <Icon name="repair" /> Scan tools
         </button>
+        <button className="tool" aria-pressed={panel === "move"} title="Move, turn and scale a part (M)" onClick={() => toggle("move")}>
+          <Icon name="move" /> Move
+        </button>
         <button className="tool" aria-pressed={panel === "area"} title="Select an area of a scan"
           onClick={() => toggle("area")}>
           <Icon name="brush" /> Select area
@@ -517,6 +525,9 @@ export function Editor({ id, leave, onLoggedOut }: {
       {panel === "measure" && <Measure project={project} section={section.plane} view={view} onClose={close} />}
       {panel === "scan" && (
         <ScanTools project={project} part={part} section={section.plane} view={view} onRun={run} onClose={close} />
+      )}
+      {panel === "move" && (
+        <Move project={project} part={part} section={section.plane} view={view} unapplied={unapplied} onRun={run} onClose={close} />
       )}
       {panel === "area" && (
         <AreaTools project={project} part={part} section={section.plane} view={view} onRun={run} onFit={fit} onSelect={setSelected} onClose={close} />
@@ -607,7 +618,7 @@ export function Editor({ id, leave, onLoggedOut }: {
       {menu && menuPart && (
         <PartMenu at={menu} part={menuPart} project={project} onRun={run} onIsolate={isolate}
           onRename={() => setRenaming(menuPart.id)} onFit={() => view.current?.fit(menuPart.bounds)}
-          onSurface={() => setPanel("area")}
+          onSurface={() => setPanel("area")} onMove={() => setPanel("move")}
           onClose={() => setMenu(null)} />
       )}
       {files.length > 0 && (

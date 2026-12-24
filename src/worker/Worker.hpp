@@ -21,7 +21,7 @@
 namespace aerocad::worker {
 
 /// Bumped when a request or response changes in a way an older gateway would misread.
-inline constexpr int kProtocolVersion = 7;
+inline constexpr int kProtocolVersion = 8;
 
 /// Answers the gateway's requests on one live Session, in order. Requests:
 ///
@@ -31,6 +31,8 @@ inline constexpr int kProtocolVersion = 7;
 ///                                               ({name, params}) that become one undo step with it
 ///   {id, op: "mesh", part, maxTriangles}        one part as a MeshBuffer (0 = full detail)
 ///   {id, op: "measure", picks: [pick, pick?], section?}   inspect.measure of what one or two rays hit
+///   {id, op: "face", part, origin, direction, section?, mode, ...}   part.face_orientation for what a ray
+///                                               hits on this part; the rest are the parameters of that command
 ///   {id, op: "section", origin, normal}         the cut through the visible parts as a MeshBuffer
 ///   {id, op: "selection", part, maxTriangles}   the selected triangles of a part as a MeshBuffer
 ///   {id, op: "begin", name, params}             starts document.import, surface.fit_selection or
@@ -136,7 +138,8 @@ private:
     [[nodiscard]] nlohmann::json fitOf(const model::Part& part) const;
     [[nodiscard]] nlohmann::json onSurface(const std::string& name, nlohmann::json params);
     [[nodiscard]] std::optional<Hit> cast(core::Vec3 origin, const core::Vec3& direction,
-                                          const std::optional<core::CutPlane>& cut);
+                                          const std::optional<core::CutPlane>& cut, model::PartId only = 0);
+    [[nodiscard]] nlohmann::json face(const nlohmann::json& request);
     [[nodiscard]] nlohmann::json pick(const nlohmann::json& ray, const std::optional<core::CutPlane>& cut);
     [[nodiscard]] nlohmann::json measure(const nlohmann::json& picks, const std::optional<core::CutPlane>& cut);
 

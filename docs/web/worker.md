@@ -26,10 +26,11 @@ Every request may carry an `id`, which the response repeats. Responses have `ok`
 | `op` | Fields | Answer |
 |---|---|---|
 | `hello` | | protocol, build stamp, project format, units, up axis |
-| `state` | | `project.info`, parts with a `geometry` digest and `selection` (`triangles`, `area`, `digest`) and `fit` (`maxDeviation`, `tolerance`, `withinTolerance`) or null, bounds, undo history, `isolation` (`id`, `hidden`) or null |
+| `state` | | `project.info`, parts with a `geometry` digest and `selection` (`triangles`, `area`, `digest`) and `fit` (`maxDeviation`, `tolerance`, `withinTolerance`) or null and `unlikelySize`, bounds, undo history, `isolation` (`id`, `hidden`) or null |
 | `execute` | `name`, `params`, optional `then` | result of the engine command. `then` lists more commands (`name`, `params`); all of them become one step of the history, and when one fails none is kept |
 | `prepareRun` | `params` of `simulation.run` | writes the OpenFOAM case into `AEROCAD_CFD_DIR` and starts nothing |
 | `measure` | `picks`: one or two rays (`origin`, `direction`, `tolerance`, `pick`); `section` or null | `inspect.measure` of the first visible surface each ray hits |
+| `face` | `part`, `origin`, `direction`, `section` or null, `mode` and what else `part.face_orientation` takes | the result of that command for the face that the ray hits on this part |
 | `section` | `origin`, `normal` | curves of the cut and their closed surface as a mesh buffer, `parts` with length, area and number of surface triangles, which follow each other in the order of `parts` |
 | `selection` | `part`, `maxTriangles` | the selected triangles of a part as a mesh buffer, reduced when there are more |
 | `begin` | `name` (`document.import`, `surface.fit_selection` or `surface.fit_regions`), `params` | starts to read the file or to compute the surface; `triangles` that it is fitted to |

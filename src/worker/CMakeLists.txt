@@ -6,7 +6,7 @@ if(NOT WIN32)
     target_include_directories(aerocad_worker_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(aerocad_worker_lib
         PUBLIC AeroCAD::commands
-        PRIVATE AeroCAD::project AeroCAD::buildinfo meshoptimizer)
+        PRIVATE AeroCAD::project AeroCAD::cfd AeroCAD::buildinfo meshoptimizer)
     aerocad_set_warnings(aerocad_worker_lib)
 
     add_executable(aerocad_worker main.cpp)

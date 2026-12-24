@@ -20,6 +20,7 @@ import { Icon } from "./icons";
 import type { View } from "./view";
 
 const count = (n: number, one: string, many: string) => `${number(n)} ${n === 1 ? one : many}`;
+const length = (mm: number) => mm.toLocaleString("en-US", { maximumSignificantDigits: 3 });
 const TARGETS = { xy: "XY (top)", xz: "XZ (front)", yz: "YZ (right)" };
 
 /** Closed loops, with the longest (usually the outline of the scan), and edges that no loop closes. */
@@ -194,12 +195,6 @@ export function ScanTools({ project, part, section, view, onRun, onClose }: {
     };
     void run("Aligning…", command, (r) => `Aligned. The points are ${r.fitRms?.toFixed(4)} mm (RMS) from a plane.`, true);
   });
-  const move = submit((values, part) => {
-    const translate = ["x", "y", "z"].map((axis) => Number(values.get(axis))) as Vec3;
-    const angle = Number(values.get("angle"));
-    if (!angle && !translate.some(Boolean)) return setMessage("Enter a distance or an angle.");
-    void run("Moving…", { action: "move", part, translate, axis: values.get("axis") as "x" | "y" | "z", angle }, () => "Moved.");
-  });
   const place = (onFloor: boolean) =>
     void run("Moving…", { action: "place", part: id!, onFloor },
       () => (onFloor ? "Centred, resting on the floor (Z = 0)." : "Centred on the origin."), true);
@@ -266,6 +261,11 @@ export function ScanTools({ project, part, section, view, onRun, onClose }: {
 
           <section aria-label="Units and scale">
             <h2>Units and scale</h2>
+            {part.unlikelySize && (
+              <p className="warning" role="note">
+                An unlikely size: {length(Math.max(...part.bounds!.size))} mm. Files in metres or inches come in at the wrong size when they are read as mm.
+              </p>
+            )}
             <fieldset disabled={!editable || !!busy}>
               <form onSubmit={convert}>
                 <label>
@@ -329,31 +329,6 @@ export function ScanTools({ project, part, section, view, onRun, onClose }: {
                 <button type="button" onClick={() => place(false)}>Centre</button>
               </form>
             </fieldset>
-          </section>
-          <section aria-label="Move and rotate">
-            <h2>Move and rotate</h2>
-            <fieldset disabled={!editable || !!busy}>
-              <form className="three" onSubmit={move}>
-                {["x", "y", "z"].map((axis) => (
-                  <label key={axis}>
-                    {axis.toUpperCase()} (mm)
-                    <input name={axis} type="number" step="any" defaultValue="0" required />
-                  </label>
-                ))}
-                <label>
-                  About
-                  <select name="axis" defaultValue="z">
-                    {["x", "y", "z"].map((axis) => <option key={axis} value={axis}>{axis.toUpperCase()}</option>)}
-                  </select>
-                </label>
-                <label>
-                  Angle (°)
-                  <input name="angle" type="number" min="-360" max="360" step="any" defaultValue="0" required />
-                </label>
-                <button className="low">Move</button>
-              </form>
-            </fieldset>
-            <p className="muted">Turned about the middle of the part, then moved by these distances.</p>
           </section>
           <p className="muted note">Calculated on the original geometry. Undo takes every step back.</p>
         </>

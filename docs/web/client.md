@@ -40,8 +40,13 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
 - Scan tools for the selected part: *Mesh* lists open boundaries, flipped, non-manifold, duplicate and degenerate
   geometry. *Repair* fixes it and fills holes up to a number of edges. *Units and scale* converts a file that was read
   in the wrong unit, or scales the part so that two picked points have their true distance. *Orient* turns a picked
-  flat area onto a world plane, puts the part on the floor or centres it. *Move and rotate* takes distances and an angle. Every step can be undone; the uploaded file
-  stays as it is. Moving with a gizmo is not there yet.
+  flat area onto a world plane, puts the part on the floor or centres it. Every step can be undone; the uploaded file
+  stays as it is. A part of an unlikely size gets a warning, also before a wind tunnel run, as does a part that is not closed.
+- Move (M): arrows move the selected part along X, Y and Z, rings turn it, the square in the middle scales it. With Shift
+  the steps are whole millimetres, 15° and 5 %. The same values can be typed. *Lay on face* puts a clicked face on the
+  ground, *Face front* turns it to the front. The part is shown there at once, and *Done* makes it one undo step; saving,
+  selecting another part or closing the panel does the same, *Cancel* and Esc put it back. Parts made by the timeline
+  cannot be moved yet.
 - Select area: *Region* takes the smooth surface around a click up to sharp edges, *Lasso* what is drawn around, *Brush*
   what is painted. Each makes a new selection, adds to it or removes from it; *Grow*, *Shrink*, *Invert* and *Clear*
   change it. The original triangles are selected, also while a preview is shown. The area is orange, is saved with the
@@ -75,7 +80,7 @@ The same as in the desktop application ([UI](../ui.md)):
 | One finger, two fingers, tap | Orbit; pan and zoom; select |
 | Wheel, trackpad pinch | Zoom towards the pointer |
 | Double click | Fit the part; on the background, fit all |
-| F6, F2, V, Delete | Fit all, rename, show or hide, delete |
+| F6, F2, V, M, Delete | Fit all, rename, show or hide, move, delete |
 | I | Measure; Esc clears the measurement, then closes the panel |
 | 1, 2, 3, [ and ] | While *Select area* is open: region, lasso, brush, smaller and bigger brush; Esc closes it |
 | Esc | While points are picked for the scan tools: ends the picking |

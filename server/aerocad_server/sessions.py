@@ -40,6 +40,9 @@ CHECKS = (
 )
 
 
+PLACEMENT = ("translate", "axis", "angle", "scale")
+
+
 def _public_part(part: dict) -> dict:
     """Without server paths: only the name of the file a part came from."""
     return {
@@ -55,6 +58,7 @@ def _public_part(part: dict) -> dict:
         "geometry": part["geometry"],
         "selection": part["selection"],
         "fit": part["fit"],
+        "unlikelySize": part["unlikelySize"],
         "file": Path(part["source"]).name if part["source"].startswith("/") else "",
     }
 
@@ -618,6 +622,11 @@ class Sessions:
 
     async def measure(self, project: str, picks: list[dict], section: dict | None, expected: int) -> dict:
         return (await self._look(project, expected, "measure", picks=picks, section=section))[0]
+
+    async def face(self, project: str, part: int, fields: dict, expected: int) -> dict:
+        """The placement that lays the clicked face on the ground, or turns it to the front."""
+        found = (await self._look(project, expected, "face", part=part, **fields))[0]
+        return {k: found[k] for k in PLACEMENT}
 
     async def section(self, project: str, origin: list, normal: list, expected: int) -> tuple[dict, bytes]:
         return await self._look(project, expected, "section", origin=origin, normal=normal)

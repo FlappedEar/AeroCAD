@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   ApiError,
   cancelSimulation,
+  checkMesh,
   getSimulation,
   listSimulations,
   simulationLog,
@@ -43,6 +44,20 @@ export function Simulations(props: {
   const [open, setOpen] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [warnings, setWarnings] = useState<string[]>([]);
+
+  // What makes a run useless is said before it is started, as in the desktop application.
+  const [unclosed, setUnclosed] = useState<{ geometry: string; edges: number } | null>(null);
+  const id = part?.id;
+  const geometry = part?.geometry;
+  useEffect(() => {
+    if (id === undefined || geometry === undefined) return;
+    const abort = new AbortController();
+    checkMesh(project.id, id, project.revision, abort.signal)
+      .then((found) => abort.signal.aborted || setUnclosed({ geometry, edges: found.closed ? 0 : found.boundaryEdges }))
+      .catch(() => {}); // the run itself checks the part again
+    return () => abort.abort();
+  }, [project.id, project.revision, id, geometry]);
+  const openEdges = unclosed?.geometry === geometry ? (unclosed?.edges ?? 0) : 0;
 
   const refresh = useCallback(async () => {
     const { solver, runs } = await listSimulations(project.id);
@@ -121,6 +136,18 @@ export function Simulations(props: {
         <label>Iterations<input name="iterations" type="number" min="1" max="5000" step="1" placeholder="automatic" /></label>
         <label className="wide">Label<input name="label" maxLength={80} /></label>
         <label className="check wide"><input name="ground" type="checkbox" /> Moving floor below the part</label>
+        {part?.unlikelySize && (
+          <p className="wide warning" role="note">
+            An unlikely size: the longest side is {part.bounds!.size.reduce((a, b) => Math.max(a, b)).toPrecision(3)} mm. Correct the
+            unit first (Scan tools); the run takes the size as it is.
+          </p>
+        )}
+        {openEdges > 0 && (
+          <p className="wide warning" role="note">
+            The part is not closed ({openEdges.toLocaleString("en-US")} open edges). Around an open shell the forces depend on the
+            mesh, not on the part. Close it first (Scan tools, Repair), or thicken a surface.
+          </p>
+        )}
         <button className="primary wide" disabled={!part || !solver?.available || starting}>
           {part ? `Run ${part.name}` : "Select a part to run"}
         </button>

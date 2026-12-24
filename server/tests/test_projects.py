@@ -830,13 +830,68 @@ def test_scan_tools_check_repair_scale_and_orient(api):
 
     # A quarter turn about its middle, which is the origin now.
     before = bounds["size"]
-    bounds = run("move", translate=[1.0, 0.0, 100.0], axis="x", angle=90.0)[1]
+    bounds = run("move", translate=[1.0, 0.0, 100.0], axis=[1.0, 0.0, 0.0], angle=90.0)[1]
     assert bounds["size"] == pytest.approx([before[0], before[2], before[1]], abs=1e-3)
     assert bounds["min"][2] + bounds["max"][2] == pytest.approx(200, abs=1e-3)
 
-    for _ in range(8):
+    # Half the size about its middle, moved by 5 mm.
+    middle, size = [(a + b) / 2 for a, b in zip(bounds["min"], bounds["max"], strict=True)], bounds["size"]
+    bounds = run("move", translate=[5.0, 0.0, 0.0], scale=0.5)[1]
+    assert bounds["size"] == pytest.approx([s / 2 for s in size], abs=1e-3)
+    assert (bounds["min"][0] + bounds["max"][0]) / 2 == pytest.approx(middle[0] + 5, abs=1e-3)
+
+    for _ in range(9):
         revision = api.ok(api.command(id, revision, action="undo"))["revision"]
     assert api.ok(check())["triangles"] == 11  # as it was imported
+
+
+def test_a_part_is_turned_by_a_clicked_face(api):
+    id = api.create()["id"]
+    asset = api.ok(api.upload(id, "box.stl", broken_box()))  # 10 x 20 x 30
+    before = api.ok(api.command(id, 0, action="import", asset=asset["id"]))["project"]
+    part = before["parts"][0]["id"]
+
+    def face(part=part, revision=1, **fields):
+        # From +X on the side of 20 x 30 mm, unless something else is given.
+        body = {"origin": [500.0, 8.0, 12.0], "direction": [-1.0, 0.0, 0.0], "mode": "down"} | fields
+        path = f"/api/v1/projects/{id}/parts/{part}/face"
+        return api.http.post(path, json={"expectedRevision": revision} | body)
+
+    found = api.ok(face())
+    assert found["angle"] == pytest.approx(90) and found["scale"] == 1
+    assert api.get(id) == before  # it only looks
+    bounds = api.ok(api.command(id, 1, action="move", part=part, **found))["project"]["parts"][0]["bounds"]
+    assert bounds["size"] == pytest.approx([30, 20, 10], abs=1e-3) and bounds["min"][2] == pytest.approx(
+        0, abs=1e-3
+    )
+    api.ok(api.command(id, 2, action="undo"))
+
+    # On top of what the browser has not applied yet.
+    waiting = {"translate": [0.0, 0.0, 7.0], "scale": 2.0}
+    found = api.ok(face(revision=3, mode="front", placement=waiting))
+    assert (
+        found["scale"] == 2
+        and found["axis"] == pytest.approx([0, 0, -1])
+        and found["angle"] == pytest.approx(90)
+    )
+
+    assert error(face()) == (409, "stale_revision")
+    assert error(face(revision=3, origin=[500.0, 500.0, 0.0])) == (422, "command_failed")
+    assert error(face(revision=3, part=99)) == (422, "command_failed")
+    # Seen from the other side of a section the face is not there.
+    cut = {"origin": [5.0, 0.0, 0.0], "normal": [1.0, 0.0, 0.0]}
+    assert error(face(revision=3, section=cut, origin=[500.0, 8.0, 300.0])) == (422, "command_failed")
+    for bad in ({"mode": "up"}, {"placement": {"scale": 0.0}}, {"direction": [1.0]}, {"triangle": 3}):
+        assert error(face(revision=3, **bad)) == (422, "invalid_request"), bad
+
+
+def test_a_part_of_an_unlikely_size_is_marked(api):
+    id = api.create()["id"]
+    asset = api.ok(api.upload(id, "box.stl", broken_box()))
+    state = api.ok(api.command(id, 0, action="import", asset=asset["id"]))["project"]
+    assert state["parts"][0]["unlikelySize"] is False  # 30 mm
+    metres = api.ok(api.command(id, 1, action="convert_units", part=state["parts"][0]["id"], units="um"))
+    assert metres["project"]["parts"][0]["unlikelySize"] is True
 
 
 def test_scan_tools_refuse_what_they_cannot_do(api):
@@ -863,9 +918,10 @@ def test_scan_tools_refuse_what_they_cannot_do(api):
         ("align", {"points": line[:2], "target": "xy"}),
         ("align", {"points": line, "target": "zz"}),
         ("place", {}),
-        ("move", {}),
-        ("move", {"translate": here, "axis": [0.0, 0.0, 1.0]}),
-        ("move", {"translate": here, "angle": 1e6}),
+        ("move", {"translate": [1.0]}),
+        ("move", {"axis": "z"}),
+        ("move", {"angle": 1e6}),
+        ("move", {"scale": 0.0}),
     ):
         assert refused(action, **fields) == (422, "invalid_request"), (action, fields)
     check = f"/api/v1/projects/{id}/parts"
