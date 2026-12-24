@@ -81,6 +81,16 @@ if(NOT miniz_FOUND)
     add_library(miniz::miniz ALIAS miniz)
 endif()
 
+# --- meshoptimizer (mesh buffers for the browser) ------------------------------
+# The parts of release 1.0 that the worker uses, unchanged (tag archive v1.0.tar.gz, SHA256
+# 30d1c365...14fed4993). Always this copy: the browser's decoder has to know its format.
+if(NOT WIN32)
+    set(_meshoptimizer ${PROJECT_SOURCE_DIR}/third_party/meshoptimizer)
+    add_library(meshoptimizer STATIC ${_meshoptimizer}/allocator.cpp ${_meshoptimizer}/indexcodec.cpp
+        ${_meshoptimizer}/vcacheoptimizer.cpp ${_meshoptimizer}/vertexcodec.cpp ${_meshoptimizer}/vfetchoptimizer.cpp)
+    target_include_directories(meshoptimizer SYSTEM PUBLIC ${_meshoptimizer})
+endif()
+
 # --- Catch2 (tests) ------------------------------------------------------------
 if(AEROCAD_BUILD_TESTS)
     find_package(Catch2 3 CONFIG QUIET)

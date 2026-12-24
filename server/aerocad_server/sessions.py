@@ -16,7 +16,7 @@ from .actions import Import, _Action, to_command
 from .config import Settings
 from .errors import ApiError, not_found
 from .store import Store, file_digest
-from .worker import Worker, WorkerFailed, WorkerLost
+from .worker import PROTOCOL, Worker, WorkerFailed, WorkerLost
 
 log = logging.getLogger("aerocad.sessions")
 
@@ -369,7 +369,7 @@ class Sessions:
             geometry, since = s.changed_at[part]
             if not since <= revision <= s.revision:
                 raise ApiError(409, "stale_revision", "The part has changed", revision=s.revision)
-            tag = f'"{geometry}-{level}"'
+            tag = f'"{geometry}-{level}-{PROTOCOL}"'  # a new format is a new answer
             if known == tag:
                 return tag, None, None
             try:

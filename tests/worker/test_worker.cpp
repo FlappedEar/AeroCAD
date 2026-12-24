@@ -5,9 +5,13 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <meshoptimizer.h>
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -45,6 +49,44 @@ Json execute(Worker& worker, const std::string& name, const Json& params = Json:
 }
 
 Json state(Worker& worker) { return ask(worker, {{"id", 2}, {"op", "state"}}).header.at("data"); }
+
+/// The browser's side of a mesh buffer.
+struct Decoded {
+    std::vector<float> positions;
+    std::vector<std::uint32_t> indices;
+    std::vector<float> segments;
+};
+
+Decoded decode(const Json& layout, const std::string& bytes)
+{
+    const auto size = [&](const char* key) { return layout.at(key).get<std::size_t>(); };
+    const auto* from = reinterpret_cast<const unsigned char*>(bytes.data());
+    Decoded out{std::vector<float>(size("vertexCount") * 3), std::vector<std::uint32_t>(size("triangleCount") * 3),
+                std::vector<float>(size("segmentCount") * 6)};
+    REQUIRE(bytes.size() == size("positionBytes") + size("indexBytes") + size("segmentBytes"));
+    if (!out.indices.empty()) {
+        REQUIRE(meshopt_decodeVertexBuffer(out.positions.data(), size("vertexCount"), 12, from,
+                                           size("positionBytes")) == 0);
+        REQUIRE(meshopt_decodeIndexBuffer(out.indices.data(), out.indices.size(), from + size("positionBytes"),
+                                          size("indexBytes")) == 0);
+    }
+    if (!out.segments.empty())
+        REQUIRE(meshopt_decodeVertexBuffer(out.segments.data(), size("segmentCount") * 2, 12,
+                                           from + size("positionBytes") + size("indexBytes"),
+                                           size("segmentBytes")) == 0);
+    return out;
+}
+
+using Corner = std::array<std::uint32_t, 3>; // the bits of a position, so that nothing is rounded away
+
+/// The triangles of a mesh, whatever their order and their first corner. The winding counts.
+std::vector<std::array<Corner, 3>> sorted(std::vector<std::array<Corner, 3>> triangles)
+{
+    for (auto& t : triangles)
+        std::rotate(t.begin(), std::min_element(t.begin(), t.end()), t.end());
+    std::sort(triangles.begin(), triangles.end());
+    return triangles;
+}
 
 struct TempDir {
     fs::path path = fs::temp_directory_path() /
@@ -246,12 +288,9 @@ TEST_CASE("Mesh buffers carry the engine's geometry", "[worker]")
     CHECK(m.at("sourceTriangles") == part.at("triangles"));
     CHECK(m.at("reduced") == false);
     CHECK(m.at("geometry") == part.at("geometry"));
-    REQUIRE(r.payload.size() == vertices * 12 + triangles * 12);
-
-    std::vector<float> xyz(vertices * 3);
-    std::memcpy(xyz.data(), r.payload.data(), vertices * 12);
-    std::vector<std::uint32_t> index(triangles * 3);
-    std::memcpy(index.data(), r.payload.data() + vertices * 12, triangles * 12);
+    CHECK(r.payload.size() < (vertices * 12 + triangles * 12) / 2);
+    const auto [xyz, index, lines] = decode(m, r.payload);
+    CHECK(lines.empty());
     CHECK(*std::max_element(index.begin(), index.end()) < vertices);
     for (std::size_t axis = 0; axis < 3; ++axis) {
         double lo = std::numeric_limits<double>::max();
@@ -264,6 +303,53 @@ TEST_CASE("Mesh buffers carry the engine's geometry", "[worker]")
         CHECK(lo == Catch::Approx(part.at("bounds").at("min").at(axis).get<double>()).margin(1e-4));
         CHECK(hi == Catch::Approx(part.at("bounds").at("max").at(axis).get<double>()).margin(1e-4));
     }
+}
+
+TEST_CASE("Mesh buffers lose nothing", "[worker]")
+{
+    // Scattered triangles over shared vertices: a poor order, both signs, sizes from 1e-9 to 1e5 mm.
+    aerocad::core::TriangleMesh mesh;
+    constexpr std::uint32_t kVertices = 5000;
+    for (std::uint32_t i = 0; i < kVertices; ++i) {
+        const double t = i;
+        mesh.addVertex({std::sin(t) * 1e5, std::cos(t * 1.7) * std::exp(-t / 250.0), t * 1e-9});
+    }
+    for (std::uint32_t i = 0; i < 20000; ++i)
+        mesh.addTriangle((i * 7919U) % kVertices, (i * 104729U + 1U) % kVertices, (i * 31U + 2U) % kVertices);
+    mesh.addTriangle(5, 5, 6); // scans have such triangles, and the same one twice
+    mesh.addTriangle(1, 2, 3);
+    mesh.addTriangle(1, 2, 3);
+    mesh.addVertex({0.5, 0.5, 0.5}); // without a triangle: moves no bounds, and is not sent
+    const std::vector<aerocad::core::Vec3> lines{{1.0 / 3.0, 2.0, 3.0}, {4.0, -5.0, 6e-7}, {7.0, 8.0, 9.0}, {0, 0, 0}};
+
+    const auto buffer = aerocad::worker::packMesh(mesh, lines);
+    const auto out = decode(buffer.layout, buffer.bytes);
+    CHECK(buffer.layout.at("vertexCount") == kVertices);
+    const auto center = mesh.bounds().center();
+    const auto corner = [&](const aerocad::core::Vec3& p) {
+        return Corner{std::bit_cast<std::uint32_t>(static_cast<float>(p.x - center.x)),
+                      std::bit_cast<std::uint32_t>(static_cast<float>(p.y - center.y)),
+                      std::bit_cast<std::uint32_t>(static_cast<float>(p.z - center.z))};
+    };
+    const auto sent = [](const std::vector<float>& xyz, std::size_t i) {
+        return Corner{std::bit_cast<std::uint32_t>(xyz.at(i * 3)), std::bit_cast<std::uint32_t>(xyz.at(i * 3 + 1)),
+                      std::bit_cast<std::uint32_t>(xyz.at(i * 3 + 2))};
+    };
+    std::vector<std::array<Corner, 3>> before;
+    std::vector<std::array<Corner, 3>> after;
+    for (const auto& t : mesh.triangles())
+        before.push_back({corner(mesh.vertices()[t[0]]), corner(mesh.vertices()[t[1]]), corner(mesh.vertices()[t[2]])});
+    for (std::size_t i = 0; i < out.indices.size(); i += 3)
+        after.push_back({sent(out.positions, out.indices[i]), sent(out.positions, out.indices[i + 1]),
+                         sent(out.positions, out.indices[i + 2])});
+    CHECK(sorted(before) == sorted(after));
+    REQUIRE(out.segments.size() == lines.size() * 3);
+    for (std::size_t i = 0; i < lines.size(); ++i)
+        CHECK(sent(out.segments, i) == corner(lines[i]));
+
+    const auto empty = aerocad::worker::packMesh({}, {});
+    CHECK(empty.bytes.empty());
+    CHECK(empty.layout.at("triangleCount") == 0);
 }
 
 TEST_CASE("A reduced preview is reported and leaves the source alone", "[worker]")

@@ -58,10 +58,10 @@ still show the lost work get a conflict instead of writing over it.
 
 ## Meshes
 
-The answer is `uint32` layout size, the layout as JSON (padded to 4 bytes), then the buffer described in
-[Project worker](worker.md). `lod` 0 is the full mesh, 1 up to 1.5 million and 2 up to 400 000
-triangles; `reduced` in the layout says whether detail is missing. The ETag is the digest of the geometry,
-so a rename or an undo to the same shape costs no transfer. A request for a revision in which the part had
+The answer is `uint32` layout size, the layout as JSON (padded to 4 bytes), then the compressed buffer described in
+[Project worker](worker.md#mesh-buffers). `lod` 0 is the full mesh, 1 up to 1.5 million and 2 up to 400 000
+triangles; `reduced` in the layout says whether detail is missing. The ETag is the digest of the geometry
+and the version of the format, so a rename or an undo to the same shape costs no transfer. A request for a revision in which the part had
 another shape gets `409`.
 
 ## Simulations

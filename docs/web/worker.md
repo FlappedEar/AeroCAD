@@ -38,14 +38,26 @@ starts.
 
 ## Mesh buffers
 
-`vertexCount` × 3 float32 positions, `triangleCount` × 3 uint32 indices, `segmentCount` × 6 float32 line ends,
-without padding. Positions are relative to `origin` (double precision, mm, Z up), so detail survives float32
-for parts far from the document origin.
+Three blocks without padding; the layout has their sizes:
+
+| Block | Size | Decoded |
+|---|---|---|
+| Positions | `positionBytes` | `vertexCount` × 3 float32 |
+| Triangles | `indexBytes` | `triangleCount` × 3 uint32 |
+| Line ends | `segmentBytes` | `segmentCount` × 2 × 3 float32 |
+
+Positions are relative to `origin` (double precision, mm, Z up), so detail survives float32 for parts far from the
+document origin.
+
+The blocks are compressed with the vertex and index codecs of [meshoptimizer](https://github.com/zeux/meshoptimizer)
+(MIT, `third_party/meshoptimizer`). **Nothing is rounded**: a decoded position has the same bits as before, and every
+triangle is there with its winding. Only the order changes, so that neighbours are next to each other; that halves the
+size again and draws faster. The document keeps its double precision geometry in its own order.
 
 `maxTriangles` asks for a preview of a big scan made by `core::decimateToTarget`; `reduced` is then true and
 `sourceTriangles` holds the real count. Exact (B-rep) parts are never reduced. The document is not changed.
-**Triangle numbers of a reduced mesh are not triangle numbers of the scan**: a pick must be resolved on the
-full mesh.
+**Triangle numbers of a mesh buffer are not triangle numbers of the scan**, not even of the full mesh: a pick is sent
+as a ray or a point and resolved by the engine.
 
 `geometry` is a digest of the double-precision geometry. It is equal after a save and a reopen and changes
 with every edit of the shape, not with a rename, so it is the cache key for mesh buffers.

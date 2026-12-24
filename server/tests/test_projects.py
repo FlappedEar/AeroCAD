@@ -19,6 +19,7 @@ from aerocad_server import selftest, verify
 from aerocad_server.errors import ApiError
 from aerocad_server.sessions import Sessions
 from aerocad_server.store import Store
+from aerocad_server.worker import PROTOCOL
 
 
 def read_mesh(response):
@@ -426,13 +427,11 @@ def test_mesh_levels_caching_and_stale_revisions(api):
     full = api.http.get(url, params={"revision": 1})
     layout, payload = read_mesh(full)
     assert layout["triangleCount"] == part["triangles"] and not layout["reduced"]
-    assert (
-        len(payload)
-        == 12 * layout["vertexCount"] + 12 * layout["triangleCount"] + 24 * layout["segmentCount"]
-    )
-    assert (len(full.content) - len(payload)) % 4 == 0, "the buffer is aligned for typed arrays"
+    assert len(payload) == sum(layout[x] for x in ("positionBytes", "indexBytes", "segmentBytes"))
+    assert len(payload) < 6 * layout["vertexCount"] + 6 * layout["triangleCount"]
 
     tag = {"If-None-Match": full.headers["etag"]}
+    assert full.headers["etag"].endswith(f'-{PROTOCOL}"'), "a browser must not reuse another format"
     assert api.http.get(url, params={"revision": 1}, headers=tag).status_code == 304
     # A rename does not touch the geometry: the mesh of revision 1 is still right.
     api.ok(api.command(id, 1, action="rename", part=part["id"], name="New"))

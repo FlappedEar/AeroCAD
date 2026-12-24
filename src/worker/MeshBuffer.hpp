@@ -11,9 +11,11 @@
 namespace aerocad::worker {
 
 /// A mesh packed for the browser's GPU: float32 positions relative to `origin` (3 per
-/// vertex), uint32 triangle indices (3 per triangle), then float32 line segments (6 per
-/// segment, also relative to `origin`). Little-endian, without padding: every part is a
-/// multiple of 4 bytes.
+/// vertex), uint32 triangle indices (3 per triangle), then the ends of float32 line segments
+/// (3 per point, also relative to `origin`). Each of the three is compressed without loss with
+/// meshoptimizer's codecs; `positionBytes`, `indexBytes` and `segmentBytes` in the layout tell
+/// their sizes. Vertices and triangles come in an order that compresses and draws well, not in
+/// the order of the mesh, and a vertex without a triangle is left out.
 struct MeshBuffer {
     nlohmann::json layout;
     std::string bytes;

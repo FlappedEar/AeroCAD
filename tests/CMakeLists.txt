@@ -61,7 +61,7 @@ endif()
 if(TARGET aerocad_worker)
     aerocad_add_test(test_worker
         SOURCES worker/test_worker.cpp
-        LIBS AeroCAD::worker)
+        LIBS AeroCAD::worker meshoptimizer)
 endif()
 
 aerocad_add_test(test_cad
