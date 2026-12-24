@@ -473,6 +473,18 @@ class Sessions:
             layout["level"] = level
             return tag, layout, payload
 
+    async def measure(self, project: str, picks: list[dict], expected: int) -> dict:
+        """Reads only: no new revision and nothing for other tabs."""
+        async with self.locked(project) as s:
+            worker = await self.ready(s)
+            self.require_current(s, expected)
+            try:
+                return await worker.request("measure", picks=picks)
+            except WorkerFailed as e:
+                raise ApiError(422, "command_failed", self.public(str(e))) from e
+            except WorkerLost as e:
+                raise self.lost(s, e) from e
+
     async def probe(self) -> dict:
         """Starts a worker and asks for its versions, at most once a minute."""
         now = time.monotonic()

@@ -72,6 +72,33 @@ export type RunSettings = {
   label: string;
 };
 
+/** A click: from the eye through the pixel. The engine finds what it hits on the original geometry. */
+export type Ray = { origin: Vec3; direction: Vec3; tolerance: number };
+export type Pick = Ray & { pick: "auto" | "point" | "body" };
+export type Measured = {
+  kind: "point" | "vertex" | "edge" | "face" | "body";
+  part: number;
+  partName: string;
+  point: Vec3;
+  type?: string;
+  area?: number;
+  length?: number;
+  radius?: number;
+  volume?: number;
+};
+export type Measurement = {
+  a: Measured;
+  b?: Measured;
+  thickness?: { value: number; pointA: Vec3; pointB: Vec3 };
+  distance?: number;
+  pointA?: Vec3;
+  pointB?: Vec3;
+  delta?: Vec3;
+  angle?: number;
+  interference?: boolean | null;
+  interferenceVolume?: number;
+};
+
 type Forces = { cd: number; cl: number; dragN: number; liftN: number };
 
 export type Run = {
@@ -197,6 +224,9 @@ export const runCommand = (
   command: Command,
 ): Promise<{ project: Project; result: { warnings?: string[] } }> =>
   once(`/projects/${id}/commands`, { expectedRevision, command });
+
+export const measure = (id: string, expectedRevision: number, picks: Pick[]): Promise<Measurement> =>
+  json("POST", `/projects/${id}/measure`, { expectedRevision, picks });
 
 export const listSimulations = (id: string): Promise<{ solver: Solver; runs: Run[] }> =>
   json("GET", `/projects/${id}/simulations`);

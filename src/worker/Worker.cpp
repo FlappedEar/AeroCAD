@@ -8,7 +8,10 @@
 #include "aerocad/project/ProjectFile.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <new>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -24,6 +27,39 @@ Json execute(commands::Session& session, const std::string& name, const Json& pa
     if (!result.ok)
         throw std::runtime_error(result.error);
     return std::move(result.data);
+}
+
+core::Vec3 toVec(const Json& j)
+{
+    return {j.at(0).get<double>(), j.at(1).get<double>(), j.at(2).get<double>()};
+}
+
+Json vec(const core::Vec3& v)
+{
+    return Json::array({v.x, v.y, v.z});
+}
+
+/// Whether the ray origin + t * direction (t >= 0) meets the box.
+bool meets(const core::BoundingBox& box, const core::Vec3& origin, const core::Vec3& direction)
+{
+    double from = 0.0;
+    double to = std::numeric_limits<double>::infinity();
+    const auto slab = [&](double o, double d, double lo, double hi) {
+        if (d == 0.0) {
+            if (o < lo || o > hi)
+                to = -1.0;
+            return;
+        }
+        const double a = (lo - o) / d;
+        const double b = (hi - o) / d;
+        from = std::max(from, std::min(a, b));
+        to = std::min(to, std::max(a, b));
+    };
+    slab(origin.x, direction.x, box.min.x, box.max.x);
+    slab(origin.y, direction.y, box.min.y, box.max.y);
+    slab(origin.z, direction.z, box.min.z, box.max.z);
+    // Rounding must not lose a flat part that lies exactly on the edge of its box.
+    return from <= to + 1e-9 * (1.0 + std::abs(from));
 }
 
 } // namespace
@@ -179,6 +215,58 @@ Frame Worker::mesh(const Json& request)
     return frame;
 }
 
+/// What a click hits: the first visible surface along the ray, on the original geometry. The
+/// browser may draw a reduced mesh, so it cannot say this itself. As a selection of inspect.measure.
+Json Worker::pick(const Json& ray)
+{
+    const core::Vec3 origin = toVec(ray.at("origin"));
+    const core::Vec3 direction = toVec(ray.at("direction")).normalized();
+    if (direction.length() == 0.0)
+        throw std::runtime_error("The direction must not be zero");
+    const model::Part* hitPart = nullptr;
+    std::optional<core::MeshRayHit> hit;
+    for (const model::Part& part : m_session.document().parts()) {
+        if (!part.visible || !part.mesh || part.mesh->isEmpty() || !meets(part.mesh->bounds(), origin, direction))
+            continue;
+        const auto found = m_session.inspect().bvh(part.mesh)->raycast(
+            origin, direction, hit ? hit->t : std::numeric_limits<double>::infinity());
+        if (found && (!hit || found->t < hit->t)) {
+            hit = found;
+            hitPart = &part;
+        }
+    }
+    if (!hit)
+        throw std::runtime_error("There is no surface at this point");
+    Json selection{{"part", hitPart->id}, {"point", vec(hit->point)}, {"pick", ray.value("pick", "auto")}};
+    if (ray.contains("tolerance"))
+        selection["tolerance"] = ray.at("tolerance");
+    return selection;
+}
+
+Json Worker::measure(const Json& picks)
+{
+    const Json a = pick(picks.at(0));
+    if (picks.size() == 1) {
+        Json out = execute(m_session, "inspect.measure", {{"a", a}});
+        out["a"]["point"] = a.at("point");
+        return out;
+    }
+    const Json b = pick(picks.at(1));
+    Json out;
+    if (a.at("pick") == "body" && b.at("pick") == "body" && a.at("part") != b.at("part")) {
+        // As in the desktop application: two whole parts also tell whether they overlap.
+        out = execute(m_session, "inspect.clearance", {{"a", a.at("part")}, {"b", b.at("part")}});
+        out["a"] = execute(m_session, "inspect.measure", {{"a", a}}).at("a");
+        out["b"] = execute(m_session, "inspect.measure", {{"a", b}}).at("a");
+        out["delta"] = vec(toVec(out.at("pointB")) - toVec(out.at("pointA")));
+    } else {
+        out = execute(m_session, "inspect.measure", {{"a", a}, {"b", b}});
+    }
+    out["a"]["point"] = a.at("point");
+    out["b"]["point"] = b.at("point");
+    return out;
+}
+
 Frame Worker::handle(const Frame& request)
 {
     Frame response;
@@ -197,6 +285,8 @@ Frame Worker::handle(const Frame& request)
             if (info != nullptr && isRefused(*info))
                 throw std::runtime_error("Command not available in the project worker: " + name);
             response.header["data"] = run(name, r.value("params", Json::object()));
+        } else if (op == "measure") {
+            response.header["data"] = measure(r.at("picks"));
         } else if (op == "prepareRun") {
             // Only writes the OpenFOAM case. The solver service decides when it runs.
             Json params = r.value("params", Json::object());

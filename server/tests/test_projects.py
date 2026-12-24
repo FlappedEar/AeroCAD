@@ -594,6 +594,44 @@ def test_part_actions_are_one_undo_step_each(start):
         assert error(refused) == (422, "invalid_request")
 
 
+def test_measuring_reads_the_original_geometry_and_changes_nothing(api):
+    before = api.with_scan()
+    id = before["id"]
+
+    def pick(x, y, **more):
+        return {"origin": [x, y, 500.0], "direction": [0.0, 0.0, -1.0], "tolerance": 0.5, **more}
+
+    def measure(*picks, revision=1):
+        return api.http.post(
+            f"/api/v1/projects/{id}/measure", json={"expectedRevision": revision, "picks": list(picks)}
+        )
+
+    one = api.ok(measure(pick(1.0, 2.0)))
+    assert one["a"]["partName"] == "dome_scan" and one["a"]["point"][:2] == pytest.approx([1, 2])
+    two = api.ok(measure(pick(0.0, 0.0), pick(20.0, 5.0)))
+    assert two["delta"][:2] == pytest.approx([20, 5])
+    assert two["distance"] == pytest.approx(sum(d * d for d in two["delta"]) ** 0.5)
+    whole = api.ok(measure(pick(0.0, 0.0, pick="body")))
+    assert whole["a"]["kind"] == "body" and whole["a"]["area"] > 0
+    assert api.get(id) == before
+
+    assert error(measure(pick(5000.0, 0.0))) == (422, "command_failed")
+    assert error(measure(pick(1.0, 2.0), revision=0)) == (409, "stale_revision")
+    for bad in (
+        [],
+        [pick(0.0, 0.0)] * 3,
+        [pick(1e300, 0.0)],
+        [pick(0.0, 0.0, pick="face")],
+        [pick(0.0, 0.0, part=1)],
+        [pick(0.0, 0.0) | {"direction": [0.0, 1.0]}],
+    ):
+        assert error(measure(*bad)) == (422, "invalid_request"), bad
+    assert error(measure(pick(0.0, 0.0) | {"direction": [0.0, 0.0, 0.0]})) == (422, "command_failed")
+
+    hidden = api.ok(api.command(id, 1, action="set_visible", part=before["parts"][0]["id"], visible=False))
+    assert error(measure(pick(1.0, 2.0), revision=hidden["revision"])) == (422, "command_failed")
+
+
 def test_events_tell_other_tabs(api):
     state = api.with_scan()
     id = state["id"]

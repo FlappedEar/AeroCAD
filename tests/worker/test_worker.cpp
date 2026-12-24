@@ -417,6 +417,64 @@ TEST_CASE("An isolated part stays isolated until it is ended, undone or shown by
     CHECK(on(worker).is_null());
 }
 
+TEST_CASE("A click is measured on the original geometry", "[worker]")
+{
+    Worker worker;
+    const auto measure = [&](Json picks) { return ask(worker, {{"id", 3}, {"op", "measure"}, {"picks", picks}}).header; };
+    const auto down = [](double x, double y, const char* pick = "auto") {
+        return Json{{"origin", {x, y, 500.0}}, {"direction", {0, 0, -3}}, {"pick", pick}, {"tolerance", 0.5}};
+    };
+    const std::string models = std::string(AEROCAD_TEST_DATA_DIR) + "/models/";
+    const auto scan = execute(worker, "document.import", {{"path", kScan}}).at("id");
+
+    const Json before = state(worker);
+    const Json one = measure({down(1, 2)});
+    INFO(one.dump());
+    REQUIRE(one.at("ok") == true);
+    const Json& a = one.at("data").at("a");
+    CHECK(a.at("part") == scan);
+    CHECK(a.at("kind") == "point");
+    CHECK(a.at("point").at(0).get<double>() == Catch::Approx(1));
+    CHECK(a.at("point").at(1).get<double>() == Catch::Approx(2));
+    CHECK_FALSE(one.at("data").contains("thickness")); // an open scan has none
+
+    // A preview for the browser does not change what a click hits.
+    ask(worker, {{"id", 4}, {"op", "mesh"}, {"part", scan}, {"maxTriangles", 500}});
+    CHECK(measure({down(1, 2)}).at("data") == one.at("data"));
+
+    const Json two = measure({down(-10, 0), down(20, 5)}).at("data");
+    const Json& p = two.at("a").at("point");
+    const Json& q = two.at("b").at("point");
+    double squares = 0;
+    for (std::size_t i = 0; i < 3; ++i) {
+        const double d = q.at(i).get<double>() - p.at(i).get<double>();
+        CHECK(two.at("delta").at(i).get<double>() == Catch::Approx(d));
+        squares += d * d;
+    }
+    CHECK(two.at("distance").get<double>() == Catch::Approx(std::sqrt(squares)));
+
+    CHECK(measure({down(5000, 0)}).at("error") == "There is no surface at this point");
+    CHECK(measure({Json{{"origin", {0, 0, 0}}, {"direction", {0, 0, 0}}}}).at("ok") == false);
+    CHECK(state(worker) == before);
+
+    // An exact part above the scan is hit first, unless it is hidden; two whole parts are a clearance.
+    const auto dome = execute(worker, "document.import", {{"path", models + "dome.step"}}).at("id");
+    execute(worker, "part.transform", {{"id", dome}, {"translate", {0, 0, 200}}});
+    const Json face = measure({down(1, 2)}).at("data");
+    CHECK(face.at("a").at("part") == dome);
+    CHECK(face.at("a").at("kind") == "face");
+    CHECK(face.at("thickness").at("value").get<double>() > 0);
+    CHECK(measure({down(1, 2, "point")}).at("data").at("a").at("kind") == "point");
+    const Json up{{"origin", {1, 2, -500}}, {"direction", {0, 0, 1}}, {"pick", "body"}};
+    const Json clearance = measure({down(1, 2, "body"), up}).at("data");
+    CHECK(clearance.at("a").at("part") == dome);
+    CHECK(clearance.at("b").at("part") == scan);
+    CHECK(clearance.contains("interference"));
+    CHECK(clearance.at("distance").get<double>() > 100);
+    execute(worker, "part.set_visible", {{"id", dome}, {"visible", false}});
+    CHECK(measure({down(1, 2)}).at("data").at("a").at("part") == scan);
+}
+
 TEST_CASE("The geometry digest follows the geometry, not the name", "[worker]")
 {
     TempDir dir;

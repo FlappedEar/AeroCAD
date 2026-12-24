@@ -39,6 +39,11 @@ test("the ViewCube looks from every side and orbits", async ({ app }) => {
   await looks(app, [0, 0, -1]);
   await press("Home view");
   await looks(app, [-Math.SQRT1_2, Math.SQRT1_2, -Math.tan(Math.PI / 6)]);
+  // A click in the view on the way there selects, and the camera still arrives.
+  const middle = (await app.getByTestId("viewport").boundingBox())!;
+  await press("Front");
+  await app.mouse.click(middle.x + middle.width / 2, middle.y + middle.height / 2);
+  await looks(app, [0, 1, 0]);
   await press("Front Right Top");
   await looks(app, [-1, 1, -1]);
   await press("Front Top");

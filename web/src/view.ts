@@ -5,7 +5,7 @@
 
 import * as THREE from "three";
 import { toCreasedNormals } from "three/addons/utils/BufferGeometryUtils.js";
-import type { Bounds, Mesh, Vec3 } from "./api";
+import type { Bounds, Mesh, Ray, Vec3 } from "./api";
 
 const ORBIT_PER_PIXEL = THREE.MathUtils.degToRad(0.3);
 const ANIMATION_MS = 250;
@@ -13,6 +13,8 @@ const FOV = 40;
 const UP = new THREE.Vector3(0, 0, 1);
 /** From the model to the camera in the home view: from the front right, above. */
 const HOME: Vec3 = [Math.SQRT1_2, -Math.SQRT1_2, Math.tan(Math.PI / 6)];
+/** How near to an edge or corner a click counts as on it. */
+const SNAP_PIXELS = 8;
 /** How much of the selection colour the part under the pointer takes. */
 const HOVER_TINT = 0.35;
 /** Bigger meshes are scans: smooth shading, because their facets are only noise. */
@@ -26,10 +28,14 @@ type Shown = {
   triangles: number;
   color: string;
 };
+/** Drawn over the model: points, and a line with its text. */
+export type Marks = { points: Vec3[]; line?: { from: Vec3; to: Vec3; text: string } };
 type Colors = Record<"body" | "mesh" | "selected" | "edge" | "gridMinor" | "gridMajor", THREE.Color>;
 
 export class View {
   onPick: (part: number | null) => void = () => {};
+  /** While a tool wants points, clicks go to it instead of selecting parts. */
+  onPoint: ((ray: Ray) => void) | null = null;
   /** A right click without a drag; the position is in the window. */
   onMenu: (part: number, x: number, y: number) => void = () => {};
   /** Called after every frame with the camera's rotation, for the axis triad. */
@@ -51,11 +57,14 @@ export class View {
   private animation = 0;
   private colors!: Colors;
   private readonly stop = new AbortController();
+  private readonly marks = document.createElementNS(SVG, "svg");
+  private marked: Marks = { points: [] };
 
   constructor(private readonly host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-    host.prepend(this.renderer.domElement); // under the overlays
+    this.marks.classList.add("marks");
+    host.prepend(this.renderer.domElement, this.marks); // under the overlays
 
     // Headlight: the lighting follows the view, so every side is readable.
     const light = new THREE.DirectionalLight(0xffffff, 2.4);
@@ -81,6 +90,7 @@ export class View {
     for (const id of [...this.parts.keys()]) this.removePart(id);
     this.renderer.dispose();
     this.renderer.domElement.remove();
+    this.marks.remove();
   }
 
   // --- contents -----------------------------------------------------------------------
@@ -168,6 +178,12 @@ export class View {
   setBounds(bounds: Bounds | null) {
     this.bounds = sphere(bounds) ?? new THREE.Sphere(new THREE.Vector3(), 100);
     this.buildGrid();
+    this.requestFrame();
+  }
+
+  /** Replaces what is drawn over the model. */
+  mark(marks: Marks) {
+    this.marked = marks;
     this.requestFrame();
   }
 
@@ -309,13 +325,14 @@ export class View {
 
   private pan(dx: number, dy: number, pivot: THREE.Vector3) {
     const depth = pivot.clone().sub(this.camera.position).dot(forward(this.camera.quaternion));
-    const perPixel = (2 * depth * Math.tan(THREE.MathUtils.degToRad(FOV) / 2)) / this.host.clientHeight;
+    const perPixel = this.perPixel(depth);
     const move = new THREE.Vector3(-dx * perPixel, dy * perPixel, 0).applyQuaternion(this.camera.quaternion);
     this.camera.position.add(move);
     this.requestFrame();
   }
 
   private zoom(delta: number, pivot: THREE.Vector3) {
+    cancelAnimationFrame(this.animation);
     this.camera.position.sub(pivot).multiplyScalar(1.0015 ** delta).add(pivot);
     this.focus = Math.max(pivot.distanceTo(this.camera.position), 0.01);
     this.requestFrame();
@@ -350,6 +367,18 @@ export class View {
     return { part: part || null, point: ray.multiplyScalar(along).add(this.camera.position) };
   }
 
+  private ray(x: number, y: number): Ray {
+    const { point } = this.pick(x, y);
+    const toPoint = point.sub(this.camera.position);
+    const tolerance = Math.max(SNAP_PIXELS * this.perPixel(toPoint.dot(forward(this.camera.quaternion))), 1e-6);
+    return { origin: this.camera.position.toArray(), direction: toPoint.normalize().toArray(), tolerance };
+  }
+
+  /** Millimetres that one pixel covers at a depth. */
+  private perPixel(depth: number) {
+    return (2 * depth * Math.tan(THREE.MathUtils.degToRad(FOV) / 2)) / this.host.clientHeight;
+  }
+
   /** Follows the pointer without ever waiting for the graphics card: one pick at a time, and the
       newest position next. */
   private readonly track = (() => {
@@ -381,7 +410,7 @@ export class View {
   private listen() {
     const element = this.renderer.domElement;
     const options = { signal: this.stop.signal };
-    let drag: { button: number; x: number; y: number; moved: boolean; pivot: THREE.Vector3 } | null = null;
+    let drag: { button: number; x: number; y: number; pivot: THREE.Vector3 | null } | null = null;
     let wheel: { x: number; y: number; time: number; pivot: THREE.Vector3 } | null = null;
     const at = (e: MouseEvent): [number, number] => {
       const box = element.getBoundingClientRect();
@@ -393,11 +422,9 @@ export class View {
       "pointerdown",
       (e) => {
         if (drag) return;
-        cancelAnimationFrame(this.animation);
         element.setPointerCapture(e.pointerId);
         this.track(null);
-        const pivot = e.button === 0 ? new THREE.Vector3() : this.pick(...at(e)).point;
-        drag = { button: e.button, x: e.clientX, y: e.clientY, moved: false, pivot };
+        drag = { button: e.button, x: e.clientX, y: e.clientY, pivot: null };
         if (e.button === 1) e.preventDefault(); // no autoscroll
       },
       options,
@@ -408,8 +435,13 @@ export class View {
         if (!drag) return e.pointerType === "touch" ? undefined : this.track(at(e));
         const dx = e.clientX - drag.x;
         const dy = e.clientY - drag.y;
-        if (!drag.moved && Math.hypot(dx, dy) < 4) return;
-        drag.moved = true;
+        if (!drag.pivot) {
+          if (Math.hypot(dx, dy) < 4) return;
+          // Only now: a click must not stop the camera half way to a view.
+          if (drag.button !== 0) cancelAnimationFrame(this.animation);
+          const [x, y] = at(e);
+          drag.pivot = this.pick(x - dx, y - dy).point;
+        }
         drag.x = e.clientX;
         drag.y = e.clientY;
         if (drag.button === 0) return;
@@ -423,9 +455,10 @@ export class View {
       "pointerup",
       (e) => {
         if (drag?.button !== e.button) return;
-        const { moved } = drag;
+        const { pivot } = drag;
         drag = null;
-        if (moved || e.button === 1) return;
+        if (pivot || e.button === 1) return;
+        if (e.button === 0 && this.onPoint) return this.onPoint(this.ray(...at(e)));
         const { part } = this.pick(...at(e));
         if (e.button === 0) this.onPick(part);
         else if (part !== null) this.onMenu(part, e.clientX, e.clientY);
@@ -448,7 +481,7 @@ export class View {
       },
       { ...options, passive: false },
     );
-    element.addEventListener("dblclick", (e) => this.fitPicked(this.pick(...at(e)).part), options);
+    element.addEventListener("dblclick", (e) => this.onPoint || this.fitPicked(this.pick(...at(e)).part), options);
     element.addEventListener("auxclick", (e) => e.button === 1 && e.detail === 2 && this.fit(), options);
     matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => this.readColors(), options);
   }
@@ -486,10 +519,40 @@ export class View {
     this.frame = requestAnimationFrame(() => this.draw());
   }
 
+  /** In front of the model and always the same size, so a measurement inside a part stays readable. */
+  private drawMarks() {
+    const { points, line } = this.marked;
+    if (!points.length && !line && !this.marks.childElementCount) return;
+    const { clientWidth: width, clientHeight: height } = this.host;
+    const seen = (p: Vec3) => new THREE.Vector3(...p).applyMatrix4(this.camera.matrixWorldInverse);
+    const pixel = (p: THREE.Vector3) => {
+      const { x, y } = p.clone().applyMatrix4(this.camera.projectionMatrix);
+      return [((x + 1) / 2) * width, ((1 - y) / 2) * height] as const;
+    };
+    const limit = -this.camera.near;
+    const shapes: SVGElement[] = [];
+    if (line) {
+      const ends = [seen(line.from), seen(line.to)] as const;
+      const [a, b] = ends;
+      if (a.z <= limit || b.z <= limit) {
+        // The end behind the eye moves along the line to where the view begins.
+        for (const [end, other] of [[a, b], [b, a]] as const)
+          if (end.z > limit) end.lerp(other, (end.z - limit) / (end.z - other.z));
+        const [[x1, y1], [x2, y2]] = [pixel(a), pixel(b)];
+        shapes.push(shape("line", { x1, y1, x2, y2 }));
+        shapes.push(shape("text", { x: (x1 + x2) / 2, y: (y1 + y2) / 2 - 8 }, line.text));
+      }
+    }
+    for (const p of points.map(seen))
+      if (p.z <= limit) shapes.push(shape("circle", { cx: pixel(p)[0], cy: pixel(p)[1], r: 4 }));
+    this.marks.replaceChildren(...shapes);
+  }
+
   private draw() {
     this.clip();
     this.renderer.render(this.scene, this.camera);
     this.onFrame(this.camera.quaternion);
+    this.drawMarks();
     // For browser tests, which have no other way to see what the camera and the scene are.
     let triangles = 0;
     for (const p of this.parts.values()) if (p.mesh.visible) triangles += p.triangles;
@@ -498,6 +561,15 @@ export class View {
       .map((v) => v.toFixed(4))
       .join(" ");
   }
+}
+
+const SVG = "http://www.w3.org/2000/svg";
+
+function shape(name: string, attributes: Record<string, number>, text = "") {
+  const element = document.createElementNS(SVG, name);
+  for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value.toFixed(1));
+  element.textContent = text;
+  return element;
 }
 
 /** The rotation of a camera that looks at the model from a direction, upright. */

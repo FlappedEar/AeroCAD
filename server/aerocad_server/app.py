@@ -62,6 +62,24 @@ class Save(_Body):
     expectedRevision: Annotated[int, Field(ge=0)]
 
 
+Coordinate = Annotated[float, Field(ge=-1e9, le=1e9, allow_inf_nan=False)]
+Vector = Annotated[list[Coordinate], Field(min_length=3, max_length=3)]
+
+
+class Pick(_Body):
+    """A click: the ray from the eye through the pixel. The engine finds what it hits."""
+
+    origin: Vector
+    direction: Vector
+    pick: Literal["auto", "point", "body"] = "auto"
+    tolerance: Annotated[float, Field(gt=0, le=1e6)]
+
+
+class Measure(_Body):
+    expectedRevision: Annotated[int, Field(ge=0)]
+    picks: Annotated[list[Pick], Field(min_length=1, max_length=2)]
+
+
 class Recover(_Body):
     action: Literal["restore", "discard"]
     copy_: Annotated[int, Field(ge=0, alias="copy")]
@@ -296,6 +314,11 @@ def create_app(settings: Settings) -> FastAPI:
             media_type="application/octet-stream",
             headers=headers,
         )
+
+    @app.post("/api/v1/projects/{project}/measure")
+    async def measure(project: str, body: Measure):
+        picks = [p.model_dump() for p in body.picks]
+        return await finish(sessions.measure(project, picks, body.expectedRevision))
 
     # --- simulations -----------------------------------------------------------------------
 
