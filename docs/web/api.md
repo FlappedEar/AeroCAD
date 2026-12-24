@@ -12,7 +12,8 @@ explains the rules that a schema cannot express.
 | `GET /api/ready` | Data disk writable, catalogue readable, free space, a worker starts. Without login only `ready` or `unavailable` (503); with login also versions, commit, open and unsaved projects. |
 | `POST /api/v1/login`, `/logout` | Password to cookie and back. |
 | `GET`, `POST /api/v1/projects` | List, create. |
-| `GET /api/v1/projects/{id}` | Parts, bounds, timeline, units, history, revision, save state. |
+| `GET /api/v1/projects/{id}` | Parts, bounds, timeline, variants, units, history, revision, save state. |
+| `POST /api/v1/projects/{id}/variants/compare` | Read [design differences](#design-variants) at a known revision. |
 | `POST /api/v1/projects/{id}/assets?name=` | Upload a file as the raw request body. |
 | `POST /api/v1/projects/{id}/commands` | One action: `import`, `rename`, `set_visible`, `set_color`, `isolate`, `unisolate`, `duplicate`, `remove`, `undo`, `redo`, the [scan tools](#scan-tools), [selecting](#selecting-an-area) and [features](#features-and-the-timeline). |
 | `POST /api/v1/projects/{id}/save` | Durable save. |
@@ -114,6 +115,24 @@ mesh with one more block, a float32 in mm for every vertex (`valueBytes`), which
 layout also has `stats` (`min`, `max`, `mean`, `rms`, `minAt`, `maxAt`), `noValue` and, for a deviation,
 `withinTolerance` in percent. All of this is computed on the original geometry; only the drawn mesh is reduced. It changes
 nothing. For a scan of 3.6 million triangles it took 2.4 s the first time and 0.4 s after that on an Apple M-series Mac.
+
+## Design variants
+
+The project field `variants` includes `active`, `previous` (0 if none) and `items` with integer
+IDs and names. Imported parts are shared. Commands use the usual request ID and expected revision.
+
+| Action | Fields | Result |
+|---|---|---|
+| `duplicate_variant` | Optional `name` | Copy and activate the current design |
+| `rename_variant` | `variant`, `name` | Rename a design |
+| `activate_variant` | `variant` | Open that design |
+| `toggle_variant` | None | Return to the previous design |
+
+Finish a rolled-back sketch edit and leave isolation before changing variants. Compare with
+`{ "expectedRevision": 4, "a": 1, "b": 2 }`. The response contains `parameters` (named expression
+pairs) and `features` (only in A, only in B, or modified). Numeric and boolean patch values
+are included when available. The comparison does not change the revision. A stale revision
+returns 409. Variant IDs are scoped to this project.
 
 ## Features and the timeline
 

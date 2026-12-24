@@ -492,7 +492,14 @@ Json Worker::state()
     Json isolated = nullptr;
     if (const Isolation* on = isolation())
         isolated = {{"id", on->id}, {"hidden", on->hidden}};
+    // A compact switcher for the browser. Listing variants must not copy every design on each edit.
+    const auto& variants = m_session.project().variants;
+    Json choices = Json::array();
+    for (const auto& variant : variants.variants())
+        choices.push_back({{"id", variant.id}, {"name", variant.name}});
     return {{"project", info},
+            {"variants",
+             {{"items", std::move(choices)}, {"active", variants.active()}, {"previous", variants.previous()}}},
             {"isolation", std::move(isolated)},
             {"parts", std::move(parts)},
             {"dimensions", dimensions()},
@@ -1351,6 +1358,8 @@ Frame Worker::handle(const Frame& request)
             response = mesh(r);
         } else if (op == "execute") {
             response.header["data"] = runTogether(r);
+        } else if (op == "compareVariants") {
+            response.header["data"] = execute(m_session, "variant.compare", {{"a", r.at("a")}, {"b", r.at("b")}});
         } else if (op == "measure") {
             const Json cut = r.value("section", Json());
             response.header["data"] =

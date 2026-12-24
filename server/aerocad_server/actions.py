@@ -604,6 +604,26 @@ class SetMarker(_Action):
 ParameterName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,99}$")]
 
 
+class DuplicateVariant(_Action):
+    action: Literal["duplicate_variant"]
+    name: Name | None = None
+
+
+class RenameVariant(_Action):
+    action: Literal["rename_variant"]
+    variant: PartId
+    name: Name
+
+
+class ActivateVariant(_Action):
+    action: Literal["activate_variant"]
+    variant: PartId
+
+
+class ToggleVariant(_Action):
+    action: Literal["toggle_variant"]
+
+
 class SetParameter(_Action):
     """Adds a user parameter, or changes the one of this name."""
 
@@ -710,6 +730,10 @@ Action = Annotated[
     | DeleteFeature
     | MoveFeature
     | SetMarker
+    | DuplicateVariant
+    | RenameVariant
+    | ActivateVariant
+    | ToggleVariant
     | SetParameter
     | RemoveParameter
     | Undo
@@ -719,7 +743,20 @@ Action = Annotated[
 
 
 def to_command(action: _Action, project: str, store: Store, state: dict) -> tuple[str, dict]:
+    if isinstance(action, (DuplicateVariant, RenameVariant, ActivateVariant, ToggleVariant)):
+        if state["timeline"]["editing"] is not None:
+            raise ApiError(409, "editing_sketch", "Finish editing the sketch first")
+        if state["isolation"]:
+            raise ApiError(409, "isolated_part", "Exit isolation before changing variants")
     match action:
+        case DuplicateVariant():
+            return "variant.create", {"name": action.name} if action.name else {}
+        case RenameVariant():
+            return "variant.rename", {"variant": action.variant, "name": action.name}
+        case ActivateVariant():
+            return "variant.activate", {"variant": action.variant}
+        case ToggleVariant():
+            return "variant.toggle", {}
         case Import():
             path = store.asset_path(project, action.asset)
             return "document.import", {"path": str(path), "units": action.units}

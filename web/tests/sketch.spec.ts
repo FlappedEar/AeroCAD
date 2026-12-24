@@ -820,3 +820,83 @@ for (const fin of [false, true]) {
     await app.screenshot({ path: test.info().outputPath(fin ? "fin.png" : "lip.png") });
   });
 }
+
+test("duplicate the dome, add a lip only in B and keep the view across switches", async ({ app, server }) => {
+  await createWithScan(app, "Design variants");
+  const variants = app.getByRole("region", { name: "Design variants" });
+  const active = variants.getByLabel("Active variant");
+  const toggle = variants.getByRole("button", { name: "Toggle A/B" });
+  await expect(active).toHaveValue("1");
+  await variants.getByRole("button", { name: "Duplicate variant" }).click();
+  await expect(active).toHaveValue("2");
+  await variants.getByRole("button", { name: "Rename variant" }).click();
+  await variants.getByLabel("Variant name").fill("Lip");
+  await variants.getByRole("button", { name: "Apply name" }).click();
+  await expect(active.locator("option:checked")).toHaveText("Lip");
+
+  await open(app, "Create", "Sketch");
+  const box = (await view(app).boundingBox())!;
+  await app.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(curves(app)).toHaveText("0");
+  await still(app);
+  await tool(app, "Rectangle").click();
+  await click(app, [-15, -10], [15, 10]);
+  await expect(profiles(app)).toHaveText("1");
+  await panel(app, "Sketch").getByRole("button", { name: "Finish sketch" }).click();
+  await open(app, "Create", "Part on surface");
+  const lip = panel(app, "Part on surface");
+  await lip.getByLabel("Thickness", { exact: true }).fill("2");
+  await lip.getByRole("button", { name: "OK" }).click();
+  await expect(lip).toBeHidden({ timeout: 20_000 });
+  await expect(chip(app, "PartOnSurface1")).toBeVisible();
+  await variants.getByRole("button", { name: "Compare variants" }).click();
+  await expect(variants).toContainText("PartOnSurface1 · Added");
+  await still(app);
+  const camera = (await view(app).getAttribute("data-camera"))!;
+  await toggle.click();
+  await expect(active).toHaveValue("1");
+  await expect(part(app)).toHaveText("dome_scan");
+  await expect(chip(app, "PartOnSurface1")).toHaveCount(0);
+  await expect(view(app)).toHaveAttribute("data-camera", camera);
+  await open(app, "Create", "Box");
+  await panel(app, "Box").getByRole("button", { name: "OK" }).click();
+  await expect(chip(app, "Box1")).toBeVisible();
+  await active.selectOption("2");
+  await expect(chip(app, "PartOnSurface1")).toBeVisible();
+  await expect(chip(app, "Box1")).toHaveCount(0);
+  await save(app);
+  await server.restart();
+  await app.reload();
+  await expect(active.locator("option:checked")).toHaveText("Lip");
+  await expect(chip(app, "PartOnSurface1")).toBeVisible();
+  await active.selectOption("1");
+  await expect(chip(app, "Box1")).toBeVisible();
+  await expect(chip(app, "PartOnSurface1")).toHaveCount(0);
+});
+
+test("a delayed A preview cannot cover B or leave its editor open", async ({ app }) => {
+  await createWithScan(app, "Delayed preview");
+  const variants = app.getByRole("region", { name: "Design variants" });
+  let ready!: () => void, release!: () => void;
+  const pending = new Promise<void>((resolve) => (ready = resolve));
+  const resume = new Promise<void>((resolve) => (release = resolve));
+  await app.route("**/preview", async (route) => {
+    const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    ready();
+    await resume;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  await open(app, "Create", "Box");
+  await pending;
+  await variants.getByRole("button", { name: "Duplicate variant" }).click();
+  await expect(variants.getByLabel("Active variant")).toHaveValue("2");
+  await expect(panel(app, "Box")).toBeHidden();
+  const answered = app.waitForResponse("**/preview");
+  release();
+  await (await answered).finished();
+  await save(app);
+  await expect(view(app)).not.toHaveAttribute("data-preview", /.+/);
+  await expect(part(app)).toHaveText("dome_scan");
+  await expect(chip(app, "Box1")).toHaveCount(0);
+});

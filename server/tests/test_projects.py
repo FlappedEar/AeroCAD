@@ -2100,3 +2100,78 @@ def test_a_surface_feature_previews_without_hiding_its_source_and_regenerates(st
         assert {k: new[k] for k in stable} == {k: old[k] for k in stable}
         for key in ("min", "max", "size"):
             assert new["bounds"][key] == pytest.approx(old["bounds"][key], rel=0, abs=1e-8)
+
+
+def test_variants_keep_separate_parameters_and_preserve_the_scan_on_restart(start):
+    api = start()
+    first = api.with_scan()
+    id = first["id"]
+    a = first["variants"]["active"]
+    api.ok(api.command(id, 1, action="set_parameter", name="width", expression="30"))
+    base = api.ok(add(api, id, 2, "box", size=["width", 10, 5]))["project"]
+    copy = api.ok(api.command(id, 3, "copy-variant-1", action="duplicate_variant"))
+    b = copy["project"]["variants"]["active"]
+    assert a != b and copy["project"]["variants"]["previous"] == a
+    assert api.ok(api.command(id, 3, "copy-variant-1", action="duplicate_variant")) == copy
+    assert len(api.get(id)["variants"]["items"]) == 2
+
+    api.ok(api.command(id, 4, action="rename_variant", variant=b, name="Track"))
+    api.ok(api.command(id, 5, action="set_parameter", name="width", expression="42"))
+    right = api.get(id)
+    assert right["parts"][0]["geometry"] == base["parts"][0]["geometry"]
+    assert right["parts"][1]["bounds"]["size"] == [42, 10, 5]
+    params = {"expectedRevision": 6, "a": a, "b": b}
+    compare = f"/api/v1/projects/{id}/variants/compare"
+    report = api.ok(api.http.post(compare, json=params))
+    assert report["parameters"] == [{"name": "width", "a": "30", "b": "42"}]
+    assert api.get(id) == right
+
+    left = api.ok(api.command(id, 6, action="toggle_variant"))["project"]
+    assert left["variants"]["active"] == a and left["parts"][1]["bounds"]["size"] == [30, 10, 5]
+    assert error(api.http.post(compare, json=params)) == (409, "stale_revision")
+    stale = api.command(id, 6, action="set_parameter", name="width", expression="999")
+    assert error(stale) == (409, "stale_revision")
+    api.ok(api.command(id, 7, action="set_parameter", name="width", expression="23"))
+    api.ok(api.command(id, 8, action="activate_variant", variant=b))
+    api.ok(api.save(id, 9))
+    start.stop(api)
+    api = start()
+    again = api.get(id)
+    assert again["variants"]["active"] == b
+    assert {"id": b, "name": "Track"} in again["variants"]["items"]
+    assert again["parts"][1]["bounds"]["size"] == [42, 10, 5]
+    restored = api.ok(api.command(id, 9, action="activate_variant", variant=a))["project"]
+    assert restored["parts"][1]["bounds"]["size"] == [23, 10, 5]
+
+
+def test_variant_commands_are_scoped_and_undoable(api):
+    id = api.create()["id"]
+    first = api.ok(api.command(id, 0, action="duplicate_variant", name="Road"))["project"]
+    assert len(first["variants"]["items"]) == 2
+    assert len(api.ok(api.command(id, 1, action="undo"))["project"]["variants"]["items"]) == 1
+    assert api.ok(api.command(id, 2, action="redo"))["project"]["variants"] == first["variants"]
+    for change in (
+        {"action": "rename_variant", "variant": 1, "name": "  "},
+        {"action": "duplicate_variant", "from": "a different project"},
+        {"action": "activate_variant", "variant": True},
+        {"action": "toggle_variant", "path": "/tmp"},
+    ):
+        assert error(api.command(id, 3, **change)) == (422, "invalid_request")
+    assert error(api.command(id, 3, action="activate_variant", variant=9999)) == (422, "command_failed")
+    url = f"/api/v1/projects/{id}/variants/compare"
+    assert error(api.http.post(url, json={"expectedRevision": 3, "a": 1, "b": 1})) == (422, "same_variant")
+    api.ok(add(api, id, 3, "box", size=[5, 6, 7]))
+    report = api.ok(api.http.post(url, json={"expectedRevision": 4, "a": 1, "b": 2}))
+    assert report["features"][0]["change"] == "only_in_b"
+    assert api.get(id)["revision"] == 4
+
+    # The second and third designs have one common feature. The comparison must retain its changed size.
+    api.ok(api.command(id, 4, action="duplicate_variant"))
+    feature = {"type": "box", "params": {"size": [5, 6, 9]}}
+    number = api.get(id)["timeline"]["features"][0]["id"]
+    api.ok(api.command(id, 5, action="edit_feature", id=number, feature=feature))
+    changed = api.ok(api.http.post(url, json={"expectedRevision": 6, "a": 2, "b": 3}))
+    (modified,) = changed["features"]
+    assert modified["change"] == "modified" and modified["id"] == number
+    assert {"path": "/size/2", "op": "replace", "value": 9} in modified["fields"]
+    assert "patch" not in modified

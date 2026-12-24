@@ -38,6 +38,7 @@ export function Viewport(props: {
   const loaded = useRef(new Map<number, Loaded>());
   /** The project had parts when it was last shown. */
   const filled = useRef(false);
+  const design = useRef(project.variants.active);
   /** The selected areas that are drawn or on their way: which part, and which selection of it. */
   const areas = useRef(new Map<number, { key: string; abort: AbortController }>());
   const current = useRef(props);
@@ -81,7 +82,8 @@ export function Viewport(props: {
     if (!scene) return;
     scene.setBounds(project.bounds);
     // Not whether meshes are loaded: a change that comes quickly after another one drops them for a moment.
-    if (!filled.current && project.parts.length) scene.look();
+    if (design.current === project.variants.active && !filled.current && project.parts.length) scene.look();
+    design.current = project.variants.active;
     filled.current = project.parts.length > 0;
 
     for (const [id, entry] of loaded.current) {

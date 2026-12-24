@@ -84,6 +84,8 @@ def _identity(state: dict, modelled: bool = True) -> list:
         [[f[k] for k in FEATURE[:4]] for f in timeline["features"]],
         [[p[k] for k in ("name", "expression", "comment")] for p in timeline["parameters"]],
         timeline["savedMarker"],
+        state["variants"]["active"],
+        state["variants"]["items"],
     ]
 
 
@@ -379,6 +381,7 @@ class Sessions:
                 for d in s.state["dimensions"]
             ],
             "timeline": self._public_timeline(s.state["timeline"]),
+            "variants": s.state["variants"],
             "isolated": s.state["isolation"] and s.state["isolation"]["id"],
             "history": history,
             "viewers": len(s.listeners),
@@ -453,7 +456,8 @@ class Sessions:
         message = self.public(str(failed))
         # state["project"] is left out: a refused import marks the document as modified.
         if failed and all(
-            state[k] == before[k] for k in ("parts", "history", "bounds", "dimensions", "timeline")
+            state[k] == before[k]
+            for k in ("parts", "history", "bounds", "dimensions", "timeline", "variants")
         ):
             raise ApiError(422, "command_failed", message)
         # A command can fail after changing the document (the timeline could not follow a
@@ -664,6 +668,26 @@ class Sessions:
     async def selection(self, project: str, part: int, revision: int) -> tuple[dict, bytes]:
         """The selected triangles of the original mesh as a mesh to draw over the part."""
         return await self._look(project, revision, "selection", part=part, maxTriangles=LEVELS[2])
+
+    async def compare_variants(self, project: str, a: int, b: int, expected: int) -> dict:
+        if a == b:
+            raise ApiError(422, "same_variant", "Choose two different variants")
+        report, _ = await self._look(project, expected, "compareVariants", a=a, b=b)
+        # Native patches can include internal model data. Only return the changed field
+        # names and numeric values. Named parameters have their own expression table.
+        features = []
+        for feature in report["features"]:
+            fields = []
+            for item in feature.get("patch", []):
+                field = {"path": item["path"], "op": item["op"]}
+                if isinstance(item.get("value"), (int, float)):
+                    field["value"] = item["value"]
+                fields.append(field)
+            features.append(
+                {k: feature[k] for k in ("id", "name", "change", "suppressed") if k in feature}
+                | {"fields": fields}
+            )
+        return {"parameters": report["parameters"], "features": features}
 
     async def measure(self, project: str, picks: list[dict], section: dict | None, expected: int) -> dict:
         return (await self._look(project, expected, "measure", picks=picks, section=section))[0]

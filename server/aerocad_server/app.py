@@ -84,6 +84,12 @@ class Save(_Body):
     expectedRevision: Annotated[int, Field(ge=0)]
 
 
+class CompareVariants(_Body):
+    expectedRevision: Annotated[int, Field(ge=0)]
+    a: PartId
+    b: PartId
+
+
 class Section(Plane):
     expectedRevision: Annotated[int, Field(ge=0)]
 
@@ -409,6 +415,10 @@ def create_app(settings: Settings) -> FastAPI:
     async def selection(project: str, part: int, revision: int):
         layout, payload = await finish(sessions.selection(project, part, revision))
         return mesh_answer(layout, payload)
+
+    @app.post("/api/v1/projects/{project}/variants/compare")
+    async def compare_variants(project: str, body: CompareVariants):
+        return await finish(sessions.compare_variants(project, body.a, body.b, body.expectedRevision))
 
     @app.post("/api/v1/projects/{project}/measure")
     async def measure(project: str, body: Measure):

@@ -84,6 +84,20 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
   last save opens and a message offers the copy: *Restore* continues with it as an unsaved change, *Discard* deletes
   it. Until then it is kept, also when the work goes on or is saved.
 
+## Design variants (CAD-377)
+
+In the Parts sidebar, **Duplicate** copies the current design and activates the copy. Give it a
+name with **Rename**. The selector opens any variant. **A/B** returns to the previous one.
+The camera stays in place. Finish drawing, applying a move or editing parameters and exit
+isolation before switching. An open feature preview is discarded when switching. A switch
+in another tab also clears the current tool and selection.
+
+Try duplicating a dome scan and making a lip on the copy. **Compare** shows differences
+from the chosen reference to the current design, including new or removed features, changes
+to feature settings and named parameter expressions. Imports are shared. Changes to a shared
+scan affect every variant. This comparison does not compute geometric deviation, changes to
+individual sketch curves or aerodynamic forces. Save the project to keep all its variants.
+
 ## Features
 
 | Menu | Features |

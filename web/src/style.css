@@ -279,3 +279,13 @@ dialog { color: inherit; background: var(--surface); border: 1px solid var(--bor
 dialog h2 { padding: 0; font-size: 15px; color: inherit; overflow-wrap: anywhere; }
 dialog::backdrop { background: rgb(0 0 0 / 30%); }
 .files { max-height: 160px; margin: 0; padding: 0; overflow: auto; list-style: none; overflow-wrap: anywhere; }
+
+/* Keep the viewport mounted at the same width when comparing designs. */
+.variants { padding: 10px 12px; border-bottom: 1px solid var(--border); display: grid; gap: 6px; overflow-wrap: anywhere; }
+.variant-line { display: flex; align-items: center; gap: 4px; }
+.variants select, .variants input { width: 100%; }
+.variants button { padding: 0 7px; flex: 1; }
+.variants form, .variant-diff { display: grid; gap: 6px; }
+.variant-diff { max-height: 34vh; overflow-y: auto; }
+.variant-diff > * { padding: 6px; background: var(--hover); border-radius: 4px; }
+.variants .muted { font-size: 12px; }

@@ -125,7 +125,26 @@ export type SessionStatus = {
   task: Task | null;
 };
 
+export type Variant = { id: number; name: string };
+export type VariantCommand =
+  | { action: "duplicate_variant"; name?: string }
+  | { action: "rename_variant"; variant: number; name: string }
+  | { action: "activate_variant"; variant: number }
+  | { action: "toggle_variant" };
+
+export type Differences = {
+  parameters: { name: string; a: string | null; b: string | null }[];
+  features: {
+    id: number;
+    name: string;
+    change: "only_in_a" | "only_in_b" | "modified";
+    suppressed?: { a: boolean; b: boolean };
+    fields: { path: string; op: string; value?: number | boolean }[];
+  }[];
+};
+
 export type Project = SessionStatus & {
+  variants: { active: number; previous: number; items: Variant[] };
   id: string;
   name: string;
   bounds: Bounds | null;
@@ -170,6 +189,7 @@ export type OnScreen = [number, number];
 export type SelectionMode = "replace" | "add" | "subtract";
 
 export type Command =
+  | VariantCommand
   | { action: "rename"; part: number; name: string }
   | { action: "set_visible"; part: number; visible: boolean }
   | { action: "remove" | "duplicate" | "isolate"; part: number }
@@ -416,6 +436,11 @@ export const logout = () => json("POST", "/logout");
 export const listProjects = (): Promise<{ projects: ProjectEntry[]; login: boolean }> => json("GET", "/projects");
 export const createProject = (name: string): Promise<Project> => json("POST", "/projects", { name });
 export const getProject = (id: string): Promise<Project> => json("GET", `/projects/${id}`);
+export const compareVariants = async (
+  id: string, expectedRevision: number, a: number, b: number, signal: AbortSignal,
+): Promise<Differences> =>
+  (await call("POST", `/projects/${id}/variants/compare`, { expectedRevision, a, b }, signal)).json();
+
 export const saveProject = (id: string, expectedRevision: number): Promise<Project> =>
   json("POST", `/projects/${id}/save`, { expectedRevision });
 

@@ -22,6 +22,7 @@ import {
   type TaskOrder,
 } from "./api";
 import { number } from "./App";
+import { Variants } from "./Variants";
 import { AreaTools } from "./AreaTools";
 import { FeatureDialog, type Tool } from "./FeatureDialog";
 import { featureIcon, KINDS, kindOf, type Menu } from "./features";
@@ -140,9 +141,34 @@ export function Editor({ id, leave, onLoggedOut }: {
   const section = useSection(project, cut, view);
   const heated = useHeat(project, heat, view);
 
+  const drawn = useRef<number | null>(null);
+  // Commands awaiting a pick or a network answer must never be replayed against a
+  // different design. A -> B -> A is still a new editing context.
+  const context = useRef(0);
+  const generation = context.current;
   const show = useCallback((next: Project) => {
     // Answers can overtake each other; an older state never replaces a newer one.
     if (latest.current && next.revision < latest.current.revision) return;
+    if (latest.current && next.variants.active !== latest.current.variants.active) {
+      context.current++;
+      unapplied.current?.cancel();
+      view.current?.acceptPreview(false);
+      view.current?.showPreview(null);
+      setSelected(null);
+      setRenaming(null);
+      setMenu(null);
+      setKinds(null);
+      setPanel(null);
+      setDrawing(null);
+      setHeat(null);
+      setCut(null);
+      setFiles([]);
+      setNotice(null);
+      undecided.current = null;
+      edits.current.clear();
+      setEditingParameter(false);
+      drawn.current = null;
+    }
     latest.current = next;
     setProject(next);
   }, []);
@@ -161,9 +187,11 @@ export function Editor({ id, leave, onLoggedOut }: {
   const change = useCallback(
     (action: (current: Project) => Promise<Project>) => {
       const next = queue.current.then(async () => {
-        if (!latest.current) return false;
+        if (!latest.current || generation !== context.current) return false;
         try {
-          show(await action(latest.current));
+          const answer = await action(latest.current);
+          if (generation !== context.current) return false;
+          show(answer);
           return true;
         } catch (e) {
           fail(e);
@@ -174,7 +202,7 @@ export function Editor({ id, leave, onLoggedOut }: {
       queue.current = next;
       return next;
     },
-    [show, fail, reload],
+    [show, fail, reload, generation],
   );
 
   const close = useCallback(() => setPanel(null), []);
@@ -191,9 +219,10 @@ export function Editor({ id, leave, onLoggedOut }: {
         report = result;
         return project;
       });
+      if (context.current !== generation) return null;
       return report as CommandResult | null;
     },
-    [id, change, clearNotice],
+    [id, change, clearNotice, generation],
   );
 
   /** Runs a task to its end. Null when the server was restarted and has forgotten it. */
@@ -363,7 +392,6 @@ export function Editor({ id, leave, onLoggedOut }: {
   );
 
   // However the sketch is left, what was made from it comes back.
-  const drawn = useRef<number | null>(null);
   const [leaving, setLeaving] = useState<number | null>(null);
   const finishSketch = useCallback(
     async (sketch: number) => {
@@ -569,6 +597,13 @@ export function Editor({ id, leave, onLoggedOut }: {
       </header>
 
       <aside className="tree" aria-label="Parts">
+        <Variants key={generation} project={project}
+          disabled={busy || pending || project.saving || renaming !== null || !!undecided.current
+            || panel === "sketch" || editing !== null || project.isolated !== null}
+          onChange={(command) => change(async (current) => {
+            if (current.revision !== project.revision) throw new Error("The project changed. Choose the variant again.");
+            return (await runCommand(id, project.revision, command)).project;
+          })} />
         <h2>Parts</h2>
         {project.isolated !== null && (
           <p className="isolated" role="status">
@@ -578,7 +613,7 @@ export function Editor({ id, leave, onLoggedOut }: {
         <ul>
           {project.parts.map((p) => (
             <PartRow
-              key={p.id}
+              key={`${generation}-${p.id}`}
               part={p}
               selected={p.id === selected}
               renaming={p.id === renaming}
@@ -664,7 +699,7 @@ export function Editor({ id, leave, onLoggedOut }: {
           }} />
       )}
 
-      <Timeline project={project} editing={panel === "feature" ? tool.edit : panel === "sketch" ? (drawing ?? undefined) : undefined} onRun={run} onEdit={edit} />
+      <Timeline key={generation} project={project} editing={panel === "feature" ? tool.edit : panel === "sketch" ? (drawing ?? undefined) : undefined} onRun={run} onEdit={edit} />
 
       <div className="notices">
         {!connected && <p className="notice warning" role="status">Connection lost. Reconnecting…</p>}
