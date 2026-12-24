@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What can be done with one part: a right click on it in the view or in the list.
 import type { Command, Part, Project } from "./api";
+import { movable } from "./Move";
 import { Item, Popup } from "./Popup";
 
 /** The colours of the desktop application (AppearancePopup.qml). */
@@ -39,7 +40,7 @@ export function PartMenu(props: {
       {item("fit-selection", "Zoom to part", props.onFit)}
       {item("rename", "Rename", props.onRename, "F2")}
       {item("duplicate", "Duplicate", () => props.onRun({ action: "duplicate", part: id }))}
-      {part.kind === "imported" && item("move", "Move, turn, scale", props.onMove, "M")}
+      {movable(part) && item("move", "Move, turn, scale", props.onMove, "M")}
       {part.kind === "imported" && item("mesh-to-body", "Convert to body", () => props.onRun({ action: "convert_to_body", part: id }))}
       {part.exact && item("surface", "Offset or thicken", props.onSurface)}
       {item("delete", "Delete", () => props.onRun({ action: "remove", part: id }), "Del")}

@@ -880,6 +880,18 @@ def test_every_kind_of_feature_is_made_and_edited(api):
         ("circular_pattern", {"body": rod, "axis": "Y", "count": 3, "operation": "new_body"}),
         ("path_pattern", {"body": rod, "path": {"sketch": path}, "count": 2, "operation": "new_body"}),
         ("move", {"body": lid, "translate": [0, 0, 5], "axis": "Z", "angle": 90, "copy": True}),
+        # As the handles in the browser send it.
+        (
+            "move",
+            {
+                "body": lid,
+                "center": [20.0, 10.0, 55.0],
+                "translate": [0.0, 1.5, 0.0],
+                "axis": [0.6, 0.0, 0.8],
+                "angle": -33.5,
+                "scale": 0.5,
+            },
+        ),
         (
             "align",
             {"body": lid, "face": {"point": [1.0, 10.0, 50.0]}, "to": {"body": box, **top}, "offset": 1},

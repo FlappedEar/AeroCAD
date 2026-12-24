@@ -13,6 +13,13 @@ async function handle(page: Page, name: string, shape: string) {
   return [box.x + box.width / 2, box.y + box.height / 2] as const;
 }
 
+/** The bounds of the only part, as the gateway has them. */
+const where = (page: Page): Promise<{ min: [number, number, number]; max: [number, number, number] }> =>
+  page.evaluate(async () => {
+    const id = location.hash.split("/").pop();
+    return (await (await fetch(`/api/v1/projects/${id}`)).json()).parts[0].bounds;
+  });
+
 /** A box of 10 × 4 × 2 mm, seen from the front or another side, with the tool open. */
 async function start(page: Page, name: string, side = "Front") {
   await page.getByLabel("Name of the new project").fill(name);
@@ -193,4 +200,82 @@ test("clicking empty space commits the pending move about the original centre", 
   await expect(size(app)).toHaveText("10 × 2 × 4 mm");
   await undo(app).click();
   await expect(size(app)).toHaveText("10 × 4 × 2 mm");
+});
+
+test("a body of the timeline is moved with the same handles, and the step can be edited", async ({ app }) => {
+  await app.getByLabel("Name of the new project").fill("Body");
+  await app.keyboard.press("Enter");
+  await app.getByRole("button", { name: "Create", exact: true }).click();
+  await app.getByRole("menuitem", { name: "Box" }).click();
+  const box = app.getByRole("complementary", { name: "Box" });
+  await box.getByLabel("Size X").fill("40");
+  await box.getByRole("button", { name: "OK" }).click();
+  await expect(size(app)).toHaveText("40 × 20 × 20 mm");
+  await app.getByRole("button", { name: "Front", exact: true }).first().dispatchEvent("click");
+  await app.waitForTimeout(500);
+  await part(app).click({ button: "right" });
+  await app.getByRole("menuitem", { name: /^Move, turn, scale/ }).click();
+  await expect(panel(app)).toContainText("Body1");
+
+  const [x, y] = await handle(app, "move-x", "polygon");
+  await app.mouse.move(x, y);
+  await app.mouse.down();
+  await app.mouse.move(x + 40, y, { steps: 4 });
+  await app.mouse.up();
+  const moved = Number(await field(app, "X (mm)").inputValue());
+  expect(moved).toBeGreaterThan(1);
+  await field(app, "Turn Z (°)").fill("-90");
+  await panel(app).getByRole("button", { name: "Done" }).click();
+  await expect(size(app)).toHaveText("20 × 40 × 20 mm");
+  const step = app.getByRole("button", { name: "Move1", exact: true });
+  await expect(step).toBeVisible();
+  await expect(part(app)).toHaveCount(1);
+
+  // What is not applied yet goes with Esc.
+  await field(app, "Turn X (°)").fill("90");
+  await app.keyboard.press("Enter");
+  await app.keyboard.press("Escape");
+  await expect(field(app, "Turn X (°)")).toHaveValue("0");
+  await app.keyboard.press("Escape");
+  await expect(panel(app)).toBeHidden();
+
+  await step.dblclick();
+  const dialog = app.getByRole("complementary", { name: "Move body" });
+  await expect(dialog.getByLabel("Angle (°)")).toHaveValue("-90");
+  await expect(dialog.getByLabel("Turn about", { exact: true }).locator("option:checked")).toHaveText("Z");
+  await dialog.getByLabel("Angle (°)").fill("0");
+  await dialog.getByRole("button", { name: "OK" }).click();
+  await expect(size(app)).toHaveText("40 × 20 × 20 mm");
+  await undo(app).click();
+  await undo(app).click();
+  await expect(step).toHaveCount(0);
+
+  // On a clicked face, then about an axis that has no name: the dialog keeps it, and the middle it turned about.
+  await part(app).click();
+  await app.keyboard.press("m");
+  await panel(app).getByRole("button", { name: "Lay on face" }).click();
+  const view = (await app.getByTestId("viewport").boundingBox())!;
+  await app.mouse.click(view.x + view.width / 2, view.y + view.height / 2);
+  await expect(field(app, "Turn X (°)")).toHaveValue(/^-?90$/);
+  await field(app, "Turn X (°)").fill("30");
+  await app.keyboard.press("Enter");
+  await field(app, "Turn Y (°)").fill("0");
+  await field(app, "Turn Z (°)").fill("40");
+  await app.keyboard.press("Enter");
+  await field(app, "Scale (%)").fill("50");
+  await app.keyboard.press("Enter");
+  await panel(app).getByRole("button", { name: "Done" }).click();
+  await expect(step).toBeVisible();
+  await expect(size(app)).not.toHaveText("40 × 20 × 20 mm");
+  const [after, bounds] = [await size(app).textContent(), await where(app)];
+  await app.keyboard.press("Escape");
+  await step.dblclick();
+  await dialog.getByLabel("Move by X").fill("3");
+  await dialog.getByRole("button", { name: "OK" }).click();
+  await expect(dialog).toBeHidden();
+  await expect.poll(async () => (await where(app)).min[0]).not.toBeCloseTo(bounds.min[0], 3);
+  expect(await size(app).textContent()).toBe(after);
+  const now = await where(app);
+  expect(now.min[1]).toBeCloseTo(bounds.min[1], 6);
+  expect(now.max[2]).toBeCloseTo(bounds.max[2], 6);
 });

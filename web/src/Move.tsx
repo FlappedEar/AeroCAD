@@ -4,13 +4,16 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { turnByFace, type Command, type CommandResult, type FaceTarget, type Part, type Plane, type Project, type Vec3 } from "./api";
 import { Icon } from "./icons";
-import { fromDegrees, fromTurn, isStill, STILL, toDegrees, toTurn, unplaced, type Placement } from "./placement";
+import { fromDegrees, fromTurn, isStill, STILL, toDegrees, toFeature, toTurn, unplaced, type Placement } from "./placement";
 import type { View } from "./view";
 
 /** What the editor asks before it saves or is left. */
 export type Unapplied = { waiting: () => boolean; apply: () => void };
 
 const AXES = ["X", "Y", "Z"];
+/** Imported parts and bodies of the timeline; not sketches and construction geometry. */
+export const movable = (part: Part) => part.kind === "imported" || part.body !== null;
+
 const FACES: Record<FaceTarget, { name: string; hint: string }> = {
   down: { name: "Lay on face", hint: "Click a face of the part: it is laid on the ground with that face" },
   front: { name: "Face front", hint: "Click a face of the part: it turns to the front, where the air of the wind tunnel comes from" },
@@ -29,7 +32,7 @@ export function Move({ project, part, section, view, unapplied, onRun, onClose }
   const [picking, setPicking] = useState<FaceTarget | null>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const target = part?.kind === "imported" && part.visible && part.bounds ? part : undefined;
+  const target = part && movable(part) && part.visible && part.bounds ? part : undefined;
   const id = target?.id;
   const geometry = target?.geometry;
   const center = target && (target.bounds!.min.map((v, i) => (v + target.bounds!.max[i]!) / 2) as Vec3);
@@ -48,11 +51,13 @@ export function Move({ project, part, section, view, unapplied, onRun, onClose }
       const { placement, project } = now.current;
       if (isStill(placement)) return;
       place(STILL);
-      if (project.parts.find((p) => p.id === part)?.geometry !== geometry) return;
+      const old = project.parts.find((p) => p.id === part);
+      if (old?.geometry !== geometry) return;
       const scene = view.current;
       scene?.settle(part, placement, pivot);
       setBusy(true);
-      const done = await onRun({ action: "move", part, ...toTurn(placement) });
+      const done = await onRun(old.body === null ? { action: "move", part, ...toTurn(placement) }
+        : { action: "add_feature", feature: toFeature(old.body, placement, pivot) });
       setBusy(false);
       if (!done) scene?.unsettle(part);
       else if (placement.scale !== 1) scene?.fit();
@@ -145,8 +150,8 @@ export function Move({ project, part, section, view, unapplied, onRun, onClose }
       </header>
       <p className="muted">
         {target ? `${target.name}. Drag the arrows, the rings or the square in the middle, with Shift in whole steps, or type values.`
-          : !part ? "Select an imported part in the list or in the view."
-          : part.kind !== "imported" ? `${part.name} is made by the timeline and cannot be moved here.`
+          : !part ? "Select a part in the list or in the view."
+          : !movable(part) ? `${part.name} cannot be moved. Edit it in the timeline instead.`
           : `${part.name} is hidden.`}
       </p>
       {target && (
@@ -182,7 +187,7 @@ export function Move({ project, part, section, view, unapplied, onRun, onClose }
       )}
       <p className="muted note">
         Turned about the middle of the part: X first, then Y, then Z. Done makes it one step that Undo takes back. Selecting
-        another part, saving or closing this panel applies it as well.
+        another part, saving or closing this panel applies it as well. A body of the timeline gets a feature, which can be edited.
       </p>
     </aside>
   );

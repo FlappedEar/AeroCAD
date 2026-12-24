@@ -59,8 +59,8 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
 - Move (M): arrows move the selected part along X, Y and Z, rings turn it, the square in the middle scales it. With Shift
   the steps are whole millimetres, 15° and 5 %. The same values can be typed. *Lay on face* puts a clicked face on the
   ground, *Face front* turns it to the front. The part is shown there at once, and *Done* makes it one undo step; saving,
-  selecting another part or closing the panel does the same, *Cancel* and Esc put it back. Parts made by the timeline
-  cannot be moved yet.
+  selecting another part or closing the panel does the same, *Cancel* and Esc put it back. For a body of
+  the timeline the step is a *Move body* feature, which can be edited there.
 - Select area: *Region* takes the smooth surface around a click up to sharp edges, *Lasso* what is drawn around, *Brush*
   what is painted. Each makes a new selection, adds to it or removes from it; *Grow*, *Shrink*, *Invert* and *Clear*
   change it. The original triangles are selected, also while a preview is shown. The area is orange, is saved with the

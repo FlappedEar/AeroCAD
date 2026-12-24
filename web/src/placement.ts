@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Where the Move tool has put a part that is not applied yet: scaled and turned about its middle, then moved.
 import * as THREE from "three";
-import type { Plane, Ray, Turn, Vec3 } from "./api";
+import type { FeatureOrder, Plane, Ray, Turn, Vec3 } from "./api";
 
 export type Placement = { translate: Vec3; rotation: THREE.Quaternion; scale: number };
 
@@ -26,6 +26,21 @@ export function toTurn({ translate, rotation, scale }: Placement): Turn {
     translate, scale,
     axis: none ? [0, 0, 1] : axis.normalize().toArray(),
     angle: none ? 0 : THREE.MathUtils.radToDeg(angleOf(rotation)),
+  };
+}
+
+/** The same for a body of the timeline: a feature that turns it about the middle it has now. The axis is always
+ * there and by its name when it has one, so that the dialog of the step shows this turn, as in the desktop application. */
+export function toFeature(body: number, placement: Placement, center: Vec3): FeatureOrder {
+  const { translate, axis, angle, scale } = toTurn(placement);
+  const named = axis.findIndex((v) => Math.abs(Math.abs(v) - 1) < 1e-9);
+  return {
+    type: "move",
+    params: {
+      body, center, translate, scale,
+      axis: named < 0 ? axis : "XYZ"[named],
+      angle: named >= 0 && axis[named]! < 0 ? -angle : angle,
+    },
   };
 }
 
