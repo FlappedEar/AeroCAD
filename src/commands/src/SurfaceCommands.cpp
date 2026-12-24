@@ -690,10 +690,11 @@ cad::FeatureEvaluator::Output finOnSurface(const model::Document& doc, const cad
     if (rootFillet < 0.0)
         throw CommandError("rootFillet must not be negative");
     const double tolerance = params.value("tolerance", geometry::SurfaceFitOptions{}.tolerance);
-    const int count = params.contains("count") ? static_cast<int>(std::lround(d.evaluate(params.at("count")))) : 1;
+    const double copies = params.contains("count") ? d.evaluate(params.at("count")) : 1.0;
     const double spacing = params.contains("spacing") ? d.evaluate(params.at("spacing")) : 40.0;
-    if (count < 1 || count > 20)
-        throw CommandError("count must be 1 to 20");
+    if (!(copies >= 1 && copies <= 20) || std::floor(copies) != copies)
+        throw CommandError("count must be an integer from 1 to 20");
+    const int count = static_cast<int>(copies);
 
     // The scan the fins stand on (a fitted surface remembers its scan), to set each
     // fin's root on the skin.
@@ -1583,7 +1584,8 @@ void registerSurfaceCommands(CommandRegistry& r)
            "used unless `id` is given.",
            objectSchema({{"sketch", {{"type", "integer"}, {"minimum", 1}, {"description", "Sketch feature id."}}},
                          {"id", idParam()},
-                         {"thickness", {{"type", "number"}, {"exclusiveMinimum", 0}, {"description", "mm."}}},
+                         {"thickness", {{"type", Json::array({"number", "string"})}, {"exclusiveMinimum", 0},
+                                        {"description", "Positive thickness in mm or an expression."}}},
                          {"side",
                           {{"type", "string"},
                            {"enum", {"inside", "outside", "both"}},
@@ -1617,7 +1619,8 @@ void registerSurfaceCommands(CommandRegistry& r)
            "rootFillet flares the root with a concave fillet of that radius.",
            objectSchema({{"sketch", {{"type", "integer"}, {"minimum", 1}, {"description", "Sketch feature id."}}},
                          {"id", idParam()},
-                         {"thickness", {{"type", "number"}, {"exclusiveMinimum", 0}, {"description", "mm."}}},
+                         {"thickness", {{"type", Json::array({"number", "string"})}, {"exclusiveMinimum", 0},
+                                        {"description", "Positive thickness in mm or an expression."}}},
                          {"profiles",
                           {{"type", "array"},
                            {"items", {{"type", "integer"}, {"minimum", 0}}},
@@ -1626,18 +1629,18 @@ void registerSurfaceCommands(CommandRegistry& r)
                           {{"type", "number"}, {"exclusiveMinimum", 0}, {"description", "Fit tolerance (scan), mm. Default 0.25. On a noisy scan the fit also counts as within it "
                                            "when what is left is the scan's own noise (fit.scanNoise, fit.withinScanNoise)."}}},
                          {"rootFillet",
-                          {{"type", "number"},
+                          {{"type", Json::array({"number", "string"})},
                            {"minimum", 0},
                            {"description", "Radius of the fillet where the fin meets the surface, mm; 0 (default) for none. At most twice the thickness; when it does not fit, a smaller one is used and a warning says so."}}},
                          {"count",
-                          {{"type", "integer"},
+                          {{"type", Json::array({"integer", "string"})},
                            {"minimum", 1},
                            {"maximum", 20},
                            {"description", "Number of fins, e.g. 2 for a stacked pair of canards (default 1). The copies "
                                            "are spaced along the sketch normal, each with its root set on the surface "
                                            "where it lands."}}},
                          {"spacing",
-                          {{"type", "number"},
+                          {{"type", Json::array({"number", "string"})},
                            {"description", "Distance between the fins along the sketch normal, mm (default 40; negative "
                                            "for the other side)."}}},
                          {"mirror",

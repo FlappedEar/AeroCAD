@@ -2019,7 +2019,9 @@ def test_a_surface_feature_previews_without_hiding_its_source_and_regenerates(st
         assert error(api.command(id, revision, action="add_feature", feature=bad)) == (422, "invalid_request")
     command = {"action": "add_feature", "feature": {"type": kind, "params": params}}
     body = {"expectedRevision": revision, "command": command}
-    layout, mesh = read_mesh(api.http.post(f"/api/v1/projects/{id}/preview", json=body))
+    preview = api.http.post(f"/api/v1/projects/{id}/preview", json=body)
+    assert preview.is_success, preview.text
+    layout, mesh = read_mesh(preview)
     assert mesh and len(layout["parts"]) == (2 if fin else 1)
     assert api.get(id) == before
     made = run(**command)
