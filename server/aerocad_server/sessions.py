@@ -412,6 +412,8 @@ class Sessions:
         async with self.locked(project) as s:
             worker = await self.ready(s)
             if (answer := self.store.answered(project, request, payload)) is not None:
+                if "error" in answer:
+                    raise ApiError(answer["status"], **answer["error"])
                 return answer
             self.require_current(s, expected)
             command, params = to_command(action, project, self.store, s.state)
@@ -421,7 +423,11 @@ class Sessions:
             result = {k: data[k] for k in action.reports if k in data}
             if isinstance(action, Import):
                 result["warnings"] = [self.public(w) for w in data.get("warnings", [])]
-            answer = {"revision": s.revision, "result": result, "project": self.view(s)}
+            # A command can change the document and still fail. A lost response must replay that error.
+            if failure:
+                answer = {"status": failure.status, **failure.body}
+            else:
+                answer = {"revision": s.revision, "result": result, "project": self.view(s)}
             try:
                 self.store.record_answer(project, request, payload, s.revision, answer)
             except sqlite3.Error as e:
@@ -569,12 +575,8 @@ class Sessions:
                 last = self.store.revision(project, row["saved"]) if row["saved"] is not None else None
                 self.store.require_space(2 * last["bytes"] if last else 0, self.settings.min_free)
                 await worker.execute("project.save", {"path": str(path)})
-                await self._verify(path, s.state)
+                summary = await self._verify(path, s.state)
                 digest = await asyncio.to_thread(file_digest, path)
-                summary = {
-                    "parts": len(s.state["parts"]),
-                    "triangles": sum(p["triangles"] for p in s.state["parts"]),
-                }
                 saved_at = self.store.commit_save(
                     project, s.revision, path, digest, summary, self.settings.keep_revisions
                 )
@@ -599,7 +601,7 @@ class Sessions:
                 s.notify()
             return self.view(s)
 
-    async def _verify(self, path: Path, state: dict) -> None:
+    async def _verify(self, path: Path, state: dict) -> dict[str, int]:
         """Opens the new file in a fresh worker before it replaces the previous save."""
         try:
             checker = await self._start_worker(f"verify-{path.stem}")
@@ -617,6 +619,9 @@ class Sessions:
         same_parts = timeline["marker"] == timeline["savedMarker"]
         if _identity(reopened, same_parts) != _identity(state, same_parts):
             raise ApiError(500, "save_failed", "Not saved: the new file does not match the project")
+        # The catalogue describes the persisted timeline, even while the live sketch hides later bodies.
+        parts = reopened["parts"]
+        return {"parts": len(parts), "triangles": sum(p["triangles"] for p in parts)}
 
     async def mesh(
         self, project: str, part: int, revision: int, level: int, known: str
