@@ -55,3 +55,21 @@ test("cancel ends an upload and the reading of a file, and drops the rest", asyn
   await expect(saveState(app)).toHaveText("Unsaved changes"); // of the first import; it still works
   await shown(app, 9375);
 });
+
+test("the upload is no longer shown, with a Cancel that does nothing, while the server reads the file", async ({ app }) => {
+  await createWithScan(app, "One bar");
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  await app.route("**/tasks", async (route) => {
+    await held;
+    await route.continue();
+  });
+  const asked = app.waitForRequest("**/tasks");
+  await importFile(app, file("again.stl"));
+  await asked; // the upload is done
+  await expect(running(app)).toHaveCount(0);
+  await expect(app.getByRole("button", { name: "Import" })).toBeDisabled(); // the import is not
+  release();
+  await expect(part(app)).toHaveText(["dome_scan", "again"]);
+  await expect(app.getByRole("button", { name: "Import" })).toBeEnabled();
+});

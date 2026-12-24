@@ -33,6 +33,8 @@ export function useImport(id: string, work: (order: TaskOrder) => Promise<Task |
       show(0);
       try {
         const asset = await uploadFile(id, file, show, stop);
+        setUpload(null); // from here on the task has the progress and the Cancel
+        if (stop.aborted) break;
         const task = await work({ kind: "import", asset: asset.id, units });
         if (task?.state === "cancelled") break;
         if (task?.state !== "finished") problems.push(`${file.name}: ${task?.message ?? "The server was restarted"}`);
