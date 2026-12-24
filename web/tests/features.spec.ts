@@ -219,12 +219,24 @@ test("a cylinder made with a radius and no explicit centre can be edited", async
   await create(app, "Cylinder defaults");
   await open(app, "Create", "Cylinder");
   const dialog = panel(app, "Cylinder");
-  await app.route("**/commands", (route) => {
-    const body = route.request().postDataJSON();
-    body.command.feature.params = { radius: 5, height: 20 };
-    return route.continue({ postData: JSON.stringify(body) });
-  }, { times: 1 });
+  await dialog.getByLabel("Diameter", { exact: true }).fill("10");
   await dialog.getByRole("button", { name: "OK" }).click();
+  await expect(chip(app, "Cylinder1")).toBeVisible();
+
+  await save(app);
+  // The gateway creates cylinders by diameter. Simulate reopening the equivalent
+  // timeline written by the engine's feature.cylinder command with a radius.
+  let delivered = false;
+  await app.route("**/projects/*", async (route) => {
+    const response = await route.fetch();
+    const project = await response.json();
+    project.timeline.features[0].params = { radius: 5, height: 20 };
+    delivered = true;
+    await route.fulfill({ response, json: project });
+  }, { times: 1 });
+  await app.reload();
+  await expect(chip(app, "Cylinder1")).toBeVisible();
+  expect(delivered).toBe(true);
   await chip(app, "Cylinder1").dblclick();
   await expect(dialog.getByLabel("Diameter", { exact: true })).toHaveValue("10");
   await expect(dialog.getByLabel("Base centre X")).toHaveValue("0");
