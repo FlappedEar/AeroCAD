@@ -380,7 +380,7 @@ TEST_CASE("Press Pull moves flat faces in and out", "[geometry][modeling]")
 TEST_CASE("Press Pull of a face that a fillet ends at", "[geometry][modeling]")
 {
     // What is added continues the fillet with a cylinder of the opposite axis. Open CASCADE 7.6 never came
-    // back from joining the two, and 7.9 left them apart. See Unify.cpp.
+    // back from joining the two. Keep their common edge but still merge the planar neighbours.
     const auto box = makeBox(40, 40, 10);
     const auto sides = [](const Shape& s) {
         std::vector<std::size_t> found;
