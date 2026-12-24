@@ -344,3 +344,24 @@ test("Save waits for a focused parameter and refuses a circular definition", asy
   await open(app, "Modify", "Parameters");
   await expect(width).toHaveValue("37");
 });
+
+test("a renamed sketch is still selected by its part, even with a newer sketch", async ({ app }) => {
+  await create(app, "Names");
+  // Fix both profiles independently of camera fit and snapping.
+  await run(app,
+    { action: "create_sketch", on: "XY" },
+    { action: "add_curves", sketch: 1, curves: [{ type: "circle", center: [0, 0], diameter: 30 }] },
+    { action: "create_sketch", on: "XZ" },
+    { action: "add_curves", sketch: 2, curves: [{ type: "circle", center: [0, 0], diameter: 10 }] },
+  );
+  await expect(chip(app, "Sketch2")).toBeVisible();
+  await chip(app, "Sketch1").focus();
+  await app.keyboard.press("F2");
+  await app.keyboard.type("Rib outline");
+  await app.keyboard.press("Enter");
+  await expect(chip(app, "Rib outline")).toBeVisible();
+  await part(app).filter({ hasText: "Sketch1" }).click();
+  await open(app, "Create", "Extrude");
+  await expect(panel(app, "Extrude").getByLabel("Sketch", { exact: true })).toHaveValue("1");
+  await expect.poll(async () => Number(await previewed(app))).toBeGreaterThan(0);
+});
