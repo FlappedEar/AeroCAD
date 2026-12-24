@@ -80,9 +80,10 @@ test("brush, lasso and region select, add and remove", async ({ app }) => {
   const grown = await selected(app, half);
   expect(grown).toBeGreaterThan(half);
   await press("Shrink");
-  expect(await selected(app, grown)).toBeLessThan(grown);
+  const shrunk = await selected(app, grown);
+  expect(shrunk).toBeLessThan(grown);
   await app.keyboard.press("ControlOrMeta+z");
-  expect(await selected(app)).toBe(grown);
+  expect(await selected(app, shrunk)).toBe(grown);
   await press("Invert");
   expect(await selected(app, grown)).toBe(9375 - grown);
 
