@@ -23,7 +23,7 @@ from aerocad_server.actions import Action, to_command
 from aerocad_server.errors import ApiError
 from aerocad_server.sessions import Sessions
 from aerocad_server.store import Store
-from aerocad_server.worker import PROTOCOL
+from aerocad_server.worker import PROTOCOL, WorkerFailed
 
 
 def read_mesh(response):
@@ -123,6 +123,49 @@ def test_repeated_request_is_applied_once(api):
     assert api.get(id)["revision"] == 2
     other = api.command(id, 1, "request-0001", action="rename", part=part, name="Twice")
     assert error(other) == (422, "request_reused")
+
+
+@pytest.mark.parametrize("saved", [True, False])
+def test_repeated_request_preserves_an_error_after_a_change(start, monkeypatch, saved):
+    api = start()
+    state = api.with_scan()
+    id, part = state["id"], state["parts"][0]["id"]
+    api.ok(api.save(id, 1))
+    worker = api.http.app.state.sessions.open[id].worker
+    request = worker.request
+
+    async def fail_after_change(op, **fields):
+        result = await request(op, **fields)
+        if op == "execute":
+            raise WorkerFailed("Dependent feature failed")
+        return result
+
+    def rename(name="Changed"):
+        return api.command(id, 1, "request-partial", action="rename", part=part, name=name)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(worker, "request", fail_after_change)
+        first = rename()
+    assert error(first) == (422, "command_failed")
+    assert first.json()["error"]["revision"] == 2
+    repeated = rename()
+    assert repeated.status_code == first.status_code and repeated.json() == first.json()
+    assert error(rename("Other")) == (422, "request_reused")
+    assert api.get(id)["revision"] == 2
+    assert names(api.get(id)) == ["Changed"]
+
+    if saved:
+        api.ok(api.save(id, 2))
+    start.stop(api)
+    api = start()
+    repeated = rename()
+    if saved:
+        assert repeated.status_code == first.status_code and repeated.json() == first.json()
+        assert api.get(id)["revision"] == 2
+    else:
+        # Recovery drops receipts for unsaved changes. The previous request is now stale.
+        assert error(repeated) == (409, "stale_revision")
+        assert names(api.get(id)) == names(state)
 
 
 def test_projects_are_isolated(api):

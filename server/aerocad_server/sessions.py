@@ -412,6 +412,8 @@ class Sessions:
         async with self.locked(project) as s:
             worker = await self.ready(s)
             if (answer := self.store.answered(project, request, payload)) is not None:
+                if "error" in answer:
+                    raise ApiError(answer["status"], **answer["error"])
                 return answer
             self.require_current(s, expected)
             command, params = to_command(action, project, self.store, s.state)
@@ -421,7 +423,11 @@ class Sessions:
             result = {k: data[k] for k in action.reports if k in data}
             if isinstance(action, Import):
                 result["warnings"] = [self.public(w) for w in data.get("warnings", [])]
-            answer = {"revision": s.revision, "result": result, "project": self.view(s)}
+            # A command can change the document and still fail. A lost response must replay that error.
+            if failure:
+                answer = {"status": failure.status, **failure.body}
+            else:
+                answer = {"revision": s.revision, "result": result, "project": self.view(s)}
             try:
                 self.store.record_answer(project, request, payload, s.revision, answer)
             except sqlite3.Error as e:
