@@ -322,6 +322,9 @@ Json Worker::runTogether(const Json& request)
             throw std::runtime_error("Command not available in the project worker: " + info->name);
     }
     auto& history = m_session.undoStack();
+    // Only a group needs a snapshot to roll back earlier steps if a later command fails.
+    if (commands.size() == 1)
+        return run(commands.front().at("name").get<std::string>(), commands.front().at("params"));
     const auto before = history.snapshot();
     std::vector<std::uint64_t> steps;
     std::string label;
@@ -742,17 +745,6 @@ Json Worker::reference(const Json& request)
         throw std::runtime_error("The direction must not be zero");
     const Json section = request.value("section", Json());
     const auto cut = section.is_null() ? std::nullopt : std::optional(toPlane(section));
-    const auto hit = cast(toVec(request.at("origin")), direction, cut, 0, true);
-    if (!hit)
-        throw std::runtime_error("There is no surface at this point");
-    const model::Part& part = *hit->part;
-    const std::string kind = request.at("kind").get<std::string>();
-    const bool body = part.kind == model::PartKind::Body;
-    Json out{{"part", part.id}, {"body", body ? Json(part.featureId) : Json(nullptr)}, {"point", vec(hit->point)}};
-    if (!body || kind == "body")
-        return out;
-    if (hit->onCut)
-        throw std::runtime_error("This is the inside of the body. Click on its surface");
     // A feature is edited on the body as it was before it.
     const cad::Design& now = m_session.design();
     std::optional<cad::Design> earlier;
@@ -766,6 +758,39 @@ Json Worker::reference(const Json& request)
         }
     }
     const auto& bodies = (earlier ? *earlier : now).bodies();
+    // Intersect those same bodies. Through a shell opening the live mesh would hit the
+    // opposite wall. Keep the current part IDs and visibility without changing the document.
+    std::vector<model::Part> scene;
+    if (earlier) {
+        for (const auto& live : m_session.document().parts()) {
+            if (!live.visible)
+                continue;
+            model::Part part;
+            part.id = live.id;
+            part.kind = live.kind;
+            part.featureId = live.featureId;
+            if (live.kind == model::PartKind::Body) {
+                const auto body = bodies.find(live.featureId);
+                if (body == bodies.end())
+                    continue;
+                part.mesh = std::make_shared<const core::TriangleMesh>(geometry::tessellate(body->second.shape));
+            } else {
+                part.mesh = live.mesh;
+            }
+            scene.push_back(std::move(part));
+        }
+    }
+    const auto hit = cast(toVec(request.at("origin")), direction, cut, 0, true, earlier ? &scene : nullptr);
+    if (!hit)
+        throw std::runtime_error("There is no surface at this point");
+    const model::Part& part = *hit->part;
+    const std::string kind = request.at("kind").get<std::string>();
+    const bool body = part.kind == model::PartKind::Body;
+    Json out{{"part", part.id}, {"body", body ? Json(part.featureId) : Json(nullptr)}, {"point", vec(hit->point)}};
+    if (!body || kind == "body")
+        return out;
+    if (hit->onCut)
+        throw std::runtime_error("This is the inside of the body. Click on its surface");
     const auto found = bodies.find(part.featureId);
     if (found == bodies.end())
         throw std::runtime_error("This body is made later in the timeline");
@@ -861,8 +886,10 @@ Frame Worker::section(const core::CutPlane& plane)
 /// mesh, so it cannot say this itself. With a section, what is cut away does not count. With `only`,
 /// neither do the other parts; with `solid`, neither do sketches and construction geometry.
 std::optional<Worker::Hit> Worker::cast(core::Vec3 origin, const core::Vec3& direction,
-                                        const std::optional<core::CutPlane>& cut, model::PartId only, bool solid)
+                                        const std::optional<core::CutPlane>& cut, model::PartId only, bool solid,
+                                        const std::vector<model::Part>* scene)
 {
+    const auto& parts = scene ? *scene : m_session.document().parts();
     double reach = std::numeric_limits<double>::infinity();
     bool fromCut = false; // the ray enters the kept half through the plane
     if (cut) {
@@ -886,7 +913,7 @@ std::optional<Worker::Hit> Worker::cast(core::Vec3 origin, const core::Vec3& dir
     // The filled cut is what the browser draws, also in a mesh that is open somewhere else. The ray
     // meets it where it enters the kept half, or where it leaves that.
     const auto throughCut = [&](const core::Vec3& at) {
-        for (const model::Part& part : m_session.document().parts()) {
+        for (const model::Part& part : parts) {
             if (!counts(part) || part.kind == model::PartKind::Sketch || !covers(cutOf(part, *cut).surface, *cut, at))
                 continue;
             hitPart = &part;
@@ -897,10 +924,13 @@ std::optional<Worker::Hit> Worker::cast(core::Vec3 origin, const core::Vec3& dir
     };
     bool onCut = fromCut && throughCut(origin);
     double nearest = reach;
-    for (const model::Part& part : m_session.document().parts()) {
+    for (const model::Part& part : parts) {
         if (onCut || !counts(part))
             continue;
-        const auto found = m_session.inspect().bvh(part.mesh)->raycast(origin, direction, nearest, fromCut);
+        // The meshes made for one click must not push the tree of a big scan out of the cache.
+        const auto tree = scene && part.kind == model::PartKind::Body ? std::make_shared<const core::MeshBvh>(part.mesh)
+                                                                      : m_session.inspect().bvh(part.mesh);
+        const auto found = tree->raycast(origin, direction, nearest, fromCut);
         if (found && (hitPart == nullptr || found->t < nearest)) {
             nearest = found->t;
             hitPart = &part;
@@ -930,6 +960,19 @@ Json Worker::pick(const Json& ray, const std::optional<core::CutPlane>& cut)
     Json selection{{"part", hit->part->id}, {"point", vec(hit->point)}, {"pick", pick}};
     if (ray.contains("tolerance"))
         selection["tolerance"] = ray.at("tolerance");
+    // Resolve the visible sub-shape here, before inspect.measure searches the uncut body.
+    // Keep its exact index for a dimension as well as for a one-off measurement.
+    if (cut && pick == "auto" && hit->part->shape) {
+        const auto& shape = *hit->part->shape;
+        const double tolerance = ray.contains("tolerance") ? ray.at("tolerance").get<double>()
+                                                           : std::max(shape.bounds().diagonal() * 0.01, 1e-6);
+        const auto sub = geometry::pickSubShape(shape, hit->point, tolerance, cut);
+        if (!sub || sub->kind == geometry::SubShape::Kind::Whole)
+            return {{"point", vec(hit->point)}};
+        const auto kind = geometry::subShapeKindName(sub->kind);
+        selection["pick"] = kind;
+        selection[kind] = sub->index;
+    }
     return selection;
 }
 

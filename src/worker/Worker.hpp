@@ -155,7 +155,7 @@ private:
     [[nodiscard]] nlohmann::json onSurface(const std::string& name, nlohmann::json params);
     [[nodiscard]] std::optional<Hit> cast(core::Vec3 origin, const core::Vec3& direction,
                                           const std::optional<core::CutPlane>& cut, model::PartId only = 0,
-                                          bool solid = false);
+                                          bool solid = false, const std::vector<model::Part>* scene = nullptr);
     [[nodiscard]] nlohmann::json face(const nlohmann::json& request);
     [[nodiscard]] nlohmann::json pick(const nlohmann::json& ray, const std::optional<core::CutPlane>& cut);
     [[nodiscard]] nlohmann::json measure(const nlohmann::json& picks, const std::optional<core::CutPlane>& cut);

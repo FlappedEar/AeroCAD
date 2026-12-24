@@ -35,8 +35,9 @@ struct VertexInfo {
 
 /// Sub-shape under a picked surface point: the vertex or edge when the point is within
 /// `tolerance` (mm) of one (vertices first), otherwise the face. std::nullopt for null
-/// shapes.
-[[nodiscard]] std::optional<SubShape> pickSubShape(const Shape& shape, const core::Vec3& point, double tolerance);
+/// shapes. With a section, a snap point must lie in the retained half-space.
+[[nodiscard]] std::optional<SubShape> pickSubShape(const Shape& shape, const core::Vec3& point, double tolerance,
+                                                   const std::optional<core::CutPlane>& cut = std::nullopt);
 
 /// Exact minimum distance between two sub-shapes.
 struct ShapeDistance {

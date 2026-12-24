@@ -145,7 +145,8 @@ std::vector<VertexInfo> vertices(const Shape& shape)
     return out;
 }
 
-std::optional<SubShape> pickSubShape(const Shape& shape, const core::Vec3& point, double tolerance)
+std::optional<SubShape> pickSubShape(const Shape& shape, const core::Vec3& point, double tolerance,
+                                     const std::optional<core::CutPlane>& cut)
 {
     if (shape.isNull())
         return std::nullopt;
@@ -157,7 +158,10 @@ std::optional<SubShape> pickSubShape(const Shape& shape, const core::Vec3& point
         std::optional<SubShape> best;
         double bestDist = tolerance;
         for (int i = 1; i <= verts.Extent(); ++i) {
-            const double d = BRep_Tool::Pnt(TopoDS::Vertex(verts(i))).Distance(p);
+            const auto vertex = BRep_Tool::Pnt(TopoDS::Vertex(verts(i)));
+            if (cut && cut->distance(toVec(vertex)) > 1e-9)
+                continue;
+            const double d = vertex.Distance(p);
             if (d <= bestDist) {
                 bestDist = d;
                 best = SubShape{SubShape::Kind::Vertex, static_cast<std::size_t>(i - 1)};
@@ -176,8 +180,15 @@ std::optional<SubShape> pickSubShape(const Shape& shape, const core::Vec3& point
                 BRepExtrema_DistShapeShape dist(v, map(i));
                 if (!dist.IsDone())
                     continue;
-                if (dist.Value() <= limit && (!found || dist.Value() < found->second - 1e-12))
-                    found = std::make_pair(static_cast<std::size_t>(i - 1), dist.Value());
+                if (dist.Value() > limit || (found && dist.Value() >= found->second - 1e-12))
+                    continue;
+                // Several points can be equally close on a curved edge.
+                for (int n = 1; n <= dist.NbSolution(); ++n) {
+                    if (!cut || cut->distance(toVec(dist.PointOnShape2(n))) <= 1e-9) {
+                        found = std::make_pair(static_cast<std::size_t>(i - 1), dist.Value());
+                        break;
+                    }
+                }
             }
             return found;
         };

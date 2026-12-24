@@ -129,8 +129,11 @@ export function startValues(type: string, feature: Feature | undefined, chosen: 
   const { radius, profiles, ...params } = feature.params!; // profiles by number become points (FeatureDialog.tsx)
   if (type === "revolve") params.axis ??= "Z";
   // A cylinder can be made with a radius by a command.
-  if (type === "cylinder" && radius !== undefined) return { ...params, diameter: typeof radius === "number" ? 2 * radius : `2 * (${radius})` };
-  const saved = radius === undefined ? params : { ...params, radius };
+  const saved: Values = { ...params };
+  if (radius !== undefined) {
+    if (type === "cylinder") saved.diameter = typeof radius === "number" ? 2 * radius : `2 * (${radius})`;
+    else saved.radius = radius;
+  }
   for (const { key, init } of KINDS[type]!.fields) if (saved[key] === undefined && init !== undefined) values[key] = init;
   return { ...values, ...saved };
 }

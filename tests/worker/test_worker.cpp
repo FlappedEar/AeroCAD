@@ -185,6 +185,14 @@ TEST_CASE("Commands that belong together are one step, or none", "[worker]")
     const Json hide{{"name", "part.set_visible"}, {"params", {{"id", id}, {"visible", false}}}};
     const Json before = state(worker);
 
+    // No follow-ups take the direct path, with the same result and undo semantics.
+    const Json single = together(Json::array());
+    REQUIRE(single.at("ok") == true);
+    CHECK(single.at("data").at("name") == "Renamed");
+    CHECK(state(worker).at("parts").at(0).at("visible") == true);
+    execute(worker, "edit.undo");
+    CHECK(state(worker).at("parts") == before.at("parts"));
+
     const Json done = together(Json::array({hide}));
     REQUIRE(done.at("ok") == true);
     CHECK(done.at("data").at("name") == "Renamed"); // what the first one reports
@@ -461,8 +469,9 @@ TEST_CASE("An isolated part stays isolated until it is ended, undone or shown by
 TEST_CASE("A click is measured on the original geometry", "[worker]")
 {
     Worker worker;
-    const auto measure = [&](Json picks) {
-        return ask(worker, {{"id", 3}, {"op", "measure"}, {"picks", picks}}).header;
+    // A single ray is still a list. Some Clang versions copy the object in measure({ray}).
+    const auto measure = [&](Json::initializer_list_t picks) {
+        return ask(worker, {{"id", 3}, {"op", "measure"}, {"picks", Json::array(picks)}}).header;
     };
     const auto down = [](double x, double y, const char* pick = "auto") {
         return Json{{"origin", {x, y, 500.0}}, {"direction", {0, 0, -3}}, {"pick", pick}, {"tolerance", 0.5}};
@@ -671,8 +680,8 @@ TEST_CASE("A section is cut from the original geometry", "[worker]")
     const auto cut = [&](Json origin, Json normal) {
         return ask(worker, {{"id", 3}, {"op", "section"}, {"origin", origin}, {"normal", normal}});
     };
-    const auto measure = [&](Json picks, Json section) {
-        return ask(worker, {{"id", 4}, {"op", "measure"}, {"picks", picks}, {"section", section}}).header;
+    const auto measure = [&](Json::initializer_list_t picks, Json section) {
+        return ask(worker, {{"id", 4}, {"op", "measure"}, {"picks", Json::array(picks)}, {"section", section}}).header;
     };
     const std::string models = std::string(AEROCAD_TEST_DATA_DIR) + "/models/";
     const auto dome = execute(worker, "document.import", {{"path", models + "dome.step"}}).at("id");
@@ -705,6 +714,8 @@ TEST_CASE("A section is cut from the original geometry", "[worker]")
     const Json section{{"origin", {0, 0, 0}}, {"normal", {0, -1, 0}}};
     const double z = [&] { // inside the wall of the dome, over its middle
         const Json top = measure({Json{{"origin", {0, 0, 500}}, {"direction", {0, 0, -1}}}}, nullptr);
+        INFO(top.dump());
+        REQUIRE(top.at("ok") == true);
         return top.at("data").at("a").at("point").at(2).get<double>() - 0.5;
     }();
     const Json front{{"origin", {0, -500, z}}, {"direction", {0, 1, 0}}, {"pick", "point"}, {"tolerance", 0.1}};
@@ -984,7 +995,7 @@ TEST_CASE("The filled cut of an open mesh is measured where it is drawn", "[work
     const auto click = [&](double x, double z, const char* pick = "point") {
         const Json ray{
             {"origin", {x, 0, z}}, {"direction", {0, 0, z > 0 ? -1 : 1}}, {"pick", pick}, {"tolerance", 0.5}};
-        return ask(worker, {{"id", 4}, {"op", "measure"}, {"picks", {ray}}, {"section", half}}).header;
+        return ask(worker, {{"id", 4}, {"op", "measure"}, {"picks", Json::array({ray})}, {"section", half}}).header;
     };
     const auto height = [&](const Json& answer) {
         INFO(answer.dump());
@@ -1137,7 +1148,7 @@ TEST_CASE("a preview shows what a command would do and leaves nothing behind")
     const Json two = state(worker);
     shown = preview("feature.combine", {{"target", box}, {"tools", {second}}, {"operation", "cut"}});
     CHECK(shown.header.at("data").at("parts").size() == 1);
-    CHECK(shown.header.at("data").at("gone") == Json{two.at("parts")[1].at("id")});
+    CHECK(shown.header.at("data").at("gone") == Json::array({two.at("parts")[1].at("id")}));
     CHECK(state(worker) == two);
 
     // An edit that a later feature cannot follow.
@@ -1281,4 +1292,76 @@ TEST_CASE("a modelling click goes through sketches")
     REQUIRE(found.header.at("ok") == true);
     CHECK(found.header.at("data").at("body") == box);
     CHECK(found.header.at("data").at("point") == Json{4.0, 3.0, 5.0});
+}
+
+TEST_CASE("Editing a shell picks the opening on the original body", "[worker]")
+{
+    Worker worker;
+    const auto box = execute(worker, "feature.box", {{"size", {20, 10, 5}}}).at("id");
+    const Json top{{"point", {10, 5, 5}}};
+    const auto shell =
+        execute(worker, "feature.shell", {{"body", box}, {"faces", Json::array({top})}, {"thickness", 1}}).at("id");
+    const auto before = state(worker);
+    Json ray{{"id", 1},
+             {"op", "pick"},
+             {"origin", {10, 5, 50}},
+             {"direction", {0, 0, -1}},
+             {"kind", "face"},
+             {"among", Json::array({top})}};
+    const auto inside = ask(worker, ray).header.at("data");
+    CHECK(inside.at("point").at(2).get<double>() == Catch::Approx(1.0));
+    ray["before"] = shell;
+    const auto edited = ask(worker, ray).header.at("data");
+    CHECK(edited.at("body") == box);
+    CHECK(edited.at("point") == top.at("point"));
+    CHECK(edited.at("same") == Json::array({0}));
+    // The historical mesh cannot replace the live one.
+    ray.erase("before");
+    CHECK(ask(worker, ray).header.at("data") == inside);
+    CHECK(state(worker) == before);
+}
+
+TEST_CASE("Automatic section picks skip hidden vertices and edges but keep visible snaps", "[worker]")
+{
+    Worker worker;
+    execute(worker, "feature.box", {{"size", {10, 4, 2}}});
+    const Json section{{"origin", {0, 0, 1.9}}, {"normal", {0, 0, 1}}};
+    const auto kind = [&](double x, double z, const Json& cut) {
+        const Json ray{{"origin", {x, -10, z}}, {"direction", {0, 1, 0}}, {"tolerance", 0.4}};
+        const auto answer =
+            ask(worker, {{"id", 1}, {"op", "measure"}, {"picks", Json::array({ray})}, {"section", cut}}).header;
+        return answer.at("data").at("a").at("kind").get<std::string>();
+    };
+    CHECK(kind(0.1, 1.8, nullptr) == "vertex");
+    CHECK(kind(0.1, 1.8, section) == "edge"); // the upright edge is still under the cursor
+    CHECK(kind(5, 1.8, nullptr) == "edge");
+    CHECK(kind(5, 1.8, section) == "face");
+    CHECK(kind(0.1, 0.1, section) == "vertex");
+    CHECK(kind(5, 0.1, section) == "edge");
+    // Measuring to the visible bottom edge must use the near upright edge, not the hidden corner.
+    const Json near{{"origin", {0.1, -10, 1.8}}, {"direction", {0, 1, 0}}, {"tolerance", 0.4}};
+    const Json low{{"origin", {5, -10, 0.1}}, {"direction", {0, 1, 0}}, {"tolerance", 0.4}};
+    execute(worker, "inspect.add_dimension",
+            {{"picks", Json::array({near, low})}, {"section", section}, {"show", "distance"}});
+    const auto kept = state(worker).at("dimensions").at(0);
+    CHECK(kept.at("value").get<double>() == Catch::Approx(0.0).margin(1e-8));
+}
+
+TEST_CASE("A section face thickness and its saved dimension start under the cursor", "[worker]")
+{
+    Worker worker;
+    execute(worker, "feature.box", {{"size", {10, 4, 2}}});
+    const Json section{{"origin", {0, 0, 1.9}}, {"normal", {0, 0, 1}}};
+    const Json ray{{"origin", {3, -10, 1.5}}, {"direction", {0, 1, 0}}, {"tolerance", 0.1}};
+    const Json picks = Json::array({ray});
+    const auto hit =
+        ask(worker, {{"id", 1}, {"op", "measure"}, {"picks", picks}, {"section", section}}).header.at("data");
+    REQUIRE(hit.at("a").at("kind") == "face");
+    const auto checkEndpoints = [](const Json& result) {
+        CHECK(result.at("pointA") == Json::array({3, 0, 1.5}));
+        CHECK(result.at("pointB") == Json::array({3, 4, 1.5}));
+    };
+    checkEndpoints(hit.at("thickness"));
+    execute(worker, "inspect.add_dimension", {{"picks", picks}, {"section", section}, {"show", "thickness"}});
+    checkEndpoints(state(worker).at("dimensions").at(0));
 }

@@ -105,3 +105,19 @@ test("the toolbar fits a small window", async ({ app }) => {
     await expect(app.getByRole("button", { name: "Heat map" })).toBeVisible();
   }
 });
+
+test("Compute retries a failed request without changing any settings", async ({ app }) => {
+  await createWithScan(app, "Retry map");
+  await importFile(app, BOX);
+  await app.getByRole("button", { name: "Heat map" }).click();
+  const panel = app.getByRole("complementary", { name: "Heat map" });
+  await panel.getByRole("button", { name: "Thickness" }).click();
+  await panel.getByRole("combobox", { name: "Part", exact: true }).selectOption("box");
+  await app.route("**/thickness", (route) => route.abort(), { times: 1 });
+  const compute = panel.getByRole("button", { name: "Compute" });
+  await compute.click();
+  await expect(panel.getByRole("status")).toHaveClass("error");
+  await compute.click();
+  await expect(panel.getByLabel("Result")).toContainText("2.000 mm");
+  await expect(panel.getByRole("status")).not.toHaveClass("error");
+});

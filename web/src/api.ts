@@ -380,12 +380,12 @@ export const recover = (id: string, action: "restore" | "discard", copy: number,
   json("POST", `/projects/${id}/recovery`, { action, copy, expectedRevision });
 
 // crypto.randomUUID exists only on HTTPS and localhost.
-const newRequestId = () =>
+export const newRequestId = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
 
 /** Repeats the request when the connection drops: the request ID makes sure it applies once. */
-async function once(path: string, request: object) {
-  const body = { ...request, requestId: newRequestId() };
+async function once(path: string, request: object, requestId = newRequestId()) {
+  const body = { ...request, requestId };
   for (let attempt = 0; ; ++attempt) {
     try {
       return await json("POST", path, body);
@@ -404,8 +404,8 @@ export const runCommand = (
   once(`/projects/${id}/commands`, { expectedRevision, command });
 
 /** Answers when the task has started. Its progress and end come as events of the project. */
-export const startTask = (id: string, expectedRevision: number, task: TaskOrder): Promise<Task> =>
-  once(`/projects/${id}/tasks`, { expectedRevision, task });
+export const startTask = (id: string, expectedRevision: number, task: TaskOrder, requestId: string): Promise<Task> =>
+  once(`/projects/${id}/tasks`, { expectedRevision, task }, requestId);
 export const cancelTask = (id: string): Promise<Task> => json("POST", `/projects/${id}/tasks/cancel`);
 
 export const checkMesh = async (id: string, part: number, revision: number, signal: AbortSignal): Promise<MeshCheck> =>

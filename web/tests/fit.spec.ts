@@ -120,3 +120,26 @@ test("a long fit leaves the project usable, goes on without the browser and can 
   await expect(other.getByRole("button", { name: "Save" })).toBeDisabled(); // nothing was changed
   await other.context().close();
 });
+
+test("fitting within tolerance still reports omitted geometry", async ({ app }) => {
+  let send!: (event: object) => void;
+  await app.routeWebSocket(/events/, (socket) => {
+    send = (event) => socket.send(JSON.stringify({ type: "project", ...event }));
+  });
+  const created = app.waitForResponse((r) => r.url().endsWith("/projects") && r.request().method() === "POST");
+  await app.getByLabel("Name of the new project").fill("Fit warnings");
+  await app.keyboard.press("Enter");
+  const { revision } = await (await created).json();
+  await expect(app.getByText("Empty project", { exact: true })).toBeVisible();
+  await expect.poll(() => typeof send).toBe("function");
+  const task = { id: "another-fit", kind: "smooth", triangles: 500, done: 0, total: 1 };
+  send({ revision, task: { ...task, state: "running" } });
+  await expect(running(app)).toContainText("Fitting");
+  const warning = "Disconnected triangles were omitted.";
+  const result = { name: "Roof", maxDeviation: 0.1, tolerance: 0.5, withinTolerance: true, warnings: [warning] };
+  send({ revision, task: { ...task, state: "finished", result } });
+  const alert = app.getByRole("alert");
+  await expect(alert).toContainText("within the tolerance");
+  await expect(alert).toContainText(warning);
+  await expect(alert).toHaveClass(/warning/);
+});
