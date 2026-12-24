@@ -69,8 +69,9 @@ export function ScanTools({ project, part, section, view, onRun, onClose }: {
   const [busy, setBusy] = useState("");
   /** Answers to clicks of an earlier round are not points of this one. */
   const round = useRef(0);
-  /** The part becomes another size or goes to another place: the view follows. */
-  const follow = useRef(false);
+  /** The geometry that is about to get another size or place. The view follows when the new one is there,
+   *  which can be after the answer to the command. */
+  const follow = useRef<string | null>(null);
 
   const id = part?.id;
   const geometry = part?.geometry;
@@ -88,7 +89,9 @@ export function ScanTools({ project, part, section, view, onRun, onClose }: {
   useEffect(() => pick(null), [id, geometry, pick]);
   useEffect(() => setMessage(""), [id]);
   useEffect(() => {
-    if (follow.current) view.current?.fit();
+    const moved = follow.current !== null && follow.current !== geometry;
+    follow.current = null;
+    if (moved) view.current?.fit();
   }, [geometry, view]);
 
   const checked = !!check && check.geometry === geometry;
@@ -150,9 +153,9 @@ export function ScanTools({ project, part, section, view, onRun, onClose }: {
   const run = async (doing: string, command: Command, done: (result: CommandResult) => string, moves = false) => {
     setBusy(doing);
     setMessage("");
-    follow.current = moves;
+    follow.current = moves && geometry ? geometry : null;
     const result = await onRun(command);
-    follow.current = false;
+    if (!result) follow.current = null;
     setBusy("");
     if (result) setMessage(done(result));
   };
