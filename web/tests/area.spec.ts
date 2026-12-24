@@ -178,3 +178,39 @@ test("an area whose request was overtaken by another change is asked for again",
   await expect.poll(() => statuses).toEqual([409, 200]);
   await expect(viewport(app)).toHaveAttribute("data-area", (await count.textContent())!.replace(/ of .*|,/g, ""));
 });
+
+for (const [tool, key] of [["Brush", "3"], ["Lasso", "2"]] as const)
+  test(`a stroke that begins while the camera moves stops it: ${tool}`, async ({ app }) => {
+    await open(app, `Moving ${tool}`);
+    const front = app.getByRole("button", { name: "Front", exact: true }).first();
+    const camera = () => viewport(app).getAttribute("data-camera");
+    await app.keyboard.press(key);
+    await expect(panel(app).getByRole("button", { name: tool })).toHaveAttribute("aria-pressed", "true");
+    const above = await camera();
+
+    // The clock stands still, so the view is caught in the middle of its 250 ms.
+    await app.clock.install();
+    await app.clock.pauseAt(Date.now() + 60_000);
+    await front.dispatchEvent("click"); // edge-on from here
+    await app.clock.runFor(100);
+    await drag(app, [[-60, -40]]);
+    await app.clock.runFor(20); // the frame that is drawn next
+    const between = await camera();
+    expect(between).not.toBe(above);
+    const [x, y] = await middle(app);
+    await app.mouse.move(x + 60, y - 40, { steps: 4 });
+    await app.clock.runFor(400);
+    await app.mouse.wheel(0, -300); // neither does the wheel move it now
+    await app.mouse.move(x + 60, y + 40, { steps: 4 });
+    await app.mouse.move(x - 60, y + 40, { steps: 4 });
+    await app.clock.runFor(400);
+    expect(await camera()).toBe(between);
+    await app.mouse.up();
+    await app.clock.resume();
+    expect(await selected(app, 0)).toBeGreaterThan(20);
+    expect(await camera()).toBe(between);
+
+    // Afterwards the view moves again.
+    await front.dispatchEvent("click"); // edge-on from here
+    await expect.poll(camera).not.toBe(between);
+  });
