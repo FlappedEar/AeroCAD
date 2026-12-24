@@ -34,7 +34,8 @@ Every request may carry an `id`, which the response repeats. Responses have `ok`
 | `heat` | `name` (`inspect.deviation` or `inspect.thickness`), `params`, `maxTriangles` | the part as a mesh buffer with a value per vertex, and the statistics of that command |
 | `preview` | `name` (`feature.*`), `params` | what that command would show: `parts` that change or appear, each with the layout of a mesh buffer, `gone`, `broken` (later features that would fail) and `warnings`; the buffers follow each other in the payload |
 | `pick` | `origin`, `direction`, `section` or null, `kind` (`body`, `edge`, `face`), optional `before` and `among` | the part and `body` that the ray hits (null for one that is not of the timeline) and a `point` that names its nearest edge or face; `same`: which of the references `among` mean that one too |
-| `sketch` | `sketch` | `plane` (`origin`, `normal`, `xDir`, `yDir`), `curves` as `sketch.curves` lists them, `degreesOfFreedom`, number of `constraints`, `onFace`, and `profiles`, each with `area`, `centroid` and the layout of a mesh buffer; the buffers follow each other in the payload |
+| `sketch` | `sketch` | `plane` (`origin`, `normal`, `xDir`, `yDir`), `curves` and `constraints` as `sketch.curves` lists them, `degreesOfFreedom`, `onFace`, and `profiles`, each with `area`, `centroid` and the layout of a mesh buffer; the buffers follow each other in the payload |
+| `trySketch` | `name` (`sketch.*`), `params` with the `sketch` | `curves`, `constraints` and `degreesOfFreedom` as that command would leave them |
 | `section` | `origin`, `normal` | curves of the cut and their closed surface as a mesh buffer, `parts` with length, area and number of surface triangles, which follow each other in the order of `parts` |
 | `selection` | `part`, `maxTriangles` | the selected triangles of a part as a mesh buffer, reduced when there are more |
 | `begin` | `name` (`document.import`, `surface.fit_selection` or `surface.fit_regions`), `params` | starts to read the file or to compute the surface; `triangles` that it is fitted to |
@@ -55,7 +56,7 @@ triangles under them to the engine, so a stroke does not search a big scan again
 `inspect.add_dimension` takes `picks` and `section` like `measure` in place of `a` and `b`. The kept dimensions are measured
 again only when a part they belong to has changed.
 
-`preview` runs the command and takes it back within the one request (`Session::preview`, as the dialogs of the desktop
+`preview` and `trySketch` run the command and take it back within the one request (`Session::preview`, as the dialogs of the desktop
 application do). So there is no preview that another tab, a save or a copy could find, and nothing to clean up when a browser
 goes away. The history with what can be redone, hidden sketches and selected areas are as before.
 

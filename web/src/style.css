@@ -160,6 +160,13 @@ dd { text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-n
 .marks .on-board { fill: light-dark(#1d4ed8, #8fbcff); stroke: none; }
 .marks .on-board.new, .marks .on-board.grid { fill: var(--region); }
 .marks .on-board.snapped { fill: none; stroke: var(--region); stroke-width: 2; }
+.marks .curve.cut { stroke: #e5484d; stroke-width: 4; }
+.marks .curve.window { stroke: var(--region); stroke-width: 1; stroke-dasharray: 4 3; }
+.marks .label rect { fill: light-dark(#2f4a86, #9fc0ff); }
+.marks .label text { font-size: 11px; fill: light-dark(#fff, #10203f); stroke: none; }
+.marks .label.dimension rect { fill: var(--raised); stroke: var(--border-strong); stroke-width: 1; }
+.marks .label.dimension text { fill: var(--text); }
+.marks .label.lit rect { stroke: var(--region); stroke-width: 2.5; }
 .marks .size { color: var(--region); }
 .marks .size polygon { fill-opacity: 1; stroke: var(--raised); }
 .marks .size line { stroke-width: 3; }
@@ -249,6 +256,11 @@ dd { text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-n
 .panel .said { position: sticky; top: -8px; z-index: 1; background: var(--surface); border-bottom: 1px solid var(--border); }
 .panel section > p { padding-top: 6px; }
 .panel .tools { display: flex; flex-wrap: wrap; gap: 2px; padding-top: 8px; }
+.panel .tools + .tools { border-top: 1px solid var(--border); margin-top: 6px; padding-top: 6px; }
+.panel .constraints { max-height: 220px; margin: 0 0 8px; padding: 0; overflow: auto; list-style: none; }
+.panel .constraints li { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; padding: 2px 0; }
+.panel .constraints button.chosen { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; font-weight: 400; }
+.panel .constraints span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .panel .low { align-self: end; }
 .panel form > p { margin: 0; }
 .panel progress { width: 100%; accent-color: var(--accent); }

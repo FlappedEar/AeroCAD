@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The curves that a browser may draw. The fields have the engine's names (`sketch.add_curves`)."""
+"""The curves and constraints that a browser may add to a sketch. The fields have the engine's names
+(`sketch.add_curves`, `sketch.add_constraints`)."""
 
 from typing import Annotated, Literal
 
@@ -136,3 +137,49 @@ Curve = Annotated[
     | SketchPoint,
     Field(discriminator="type"),
 ]
+
+
+class CurvePoint(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    curve: CurveIndex
+    point: Literal["start", "end", "center", "axis", "apex", "fit"]
+    #: Of a fit point.
+    index: CurveIndex | None = None
+
+
+class Constraint(BaseModel):
+    """Which fields go with which type is in the description of `sketch.add_constraints`; the engine
+    checks it. A dimension has a value, in mm or degrees."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    type: Literal[
+        "coincident",
+        "point_on_curve",
+        "midpoint",
+        "horizontal",
+        "vertical",
+        "parallel",
+        "perpendicular",
+        "collinear",
+        "tangent",
+        "equal",
+        "concentric",
+        "symmetric",
+        "fix",
+        "distance",
+        "horizontal_distance",
+        "vertical_distance",
+        "length",
+        "radius",
+        "diameter",
+        "angle",
+        "major_radius",
+        "minor_radius",
+    ]
+    curve: CurveIndex | None = None
+    curves: Annotated[list[CurveIndex], Field(min_length=1, max_length=1000)] | None = None
+    point: Literal["origin"] | CurvePoint | None = None
+    points: Annotated[list[Literal["origin"] | CurvePoint], Field(min_length=1, max_length=1000)] | None = (
+        None
+    )
+    value: Number | None = None

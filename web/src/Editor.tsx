@@ -634,7 +634,7 @@ export function Editor({ id, leave, onLoggedOut }: {
         <StartSketch project={project} section={section.plane} view={view} onRun={run} onStarted={draw} onClose={close} />
       )}
       {panel === "sketch" && drawing !== null && (
-        <DrawSketch key={drawing} project={project} id={drawing} view={view} onRun={run} onClose={close}
+        <DrawSketch key={drawing} project={project} id={drawing} section={section.plane} view={view} onRun={run} onClose={close}
           onExtrude={async () => {
             await finishSketch(drawing);
             model({ type: "extrude", sketch: drawing });

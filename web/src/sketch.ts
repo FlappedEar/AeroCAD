@@ -2,6 +2,7 @@
 // Drawing in the plane of a sketch, by the rules of the desktop application (SketchOverlay.qml): what the clicks
 // of a tool make, what it looks like until the engine has it, and what a click snaps to.
 import type { Curve, Mesh, MeshLayout, Value, Vec3 } from "./api";
+import type { Kept } from "./constrain";
 
 export type Vec2 = [number, number];
 export type SketchPlane = { origin: Vec3; normal: Vec3; xDir: Vec3; yDir: Vec3 };
@@ -13,15 +14,15 @@ export type Drawn = {
   construction: boolean;
   center?: Vec2;
   radius?: number;
+  majorRadius?: number;
+  minorRadius?: number;
   samples?: Vec2[];
   outlines?: Vec2[][];
 };
-export type Sketch = {
+export type Solved = { curves: Drawn[]; constraints: Kept[]; degreesOfFreedom: number };
+export type Sketch = Solved & {
   id: number;
   plane: SketchPlane;
-  curves: Drawn[];
-  degreesOfFreedom: number;
-  constraints: number;
   /** It lies on a face of a body. */
   onFace: boolean;
   /** Closed areas: the smallest ones that the curves bound. */
@@ -66,7 +67,7 @@ const rounded = ([x, y]: Vec2): Vec2 => [round(x), round(y)];
 export const distance = (a: Vec2, b: Vec2) => hypot(b[0] - a[0], b[1] - a[1]);
 export const same = (a: Vec2, b: Vec2) => distance(a, b) < 1e-6;
 /** How far `p` lies to the left of the line from `a` to `b`. */
-const leftOf = (a: Vec2, b: Vec2, p: Vec2) =>
+export const leftOf = (a: Vec2, b: Vec2, p: Vec2) =>
   ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) / (distance(a, b) || 1);
 
 function arcPath(center: Vec2, radius: number, from = 0, sweep = 2 * PI): Vec2[] {
@@ -152,7 +153,7 @@ function splinePath(points: Vec2[], closed: boolean): Vec2[] {
 }
 
 /** The lines that show a curve. */
-export function pathsOf({ kind, points, center, radius, samples, outlines }: Drawn): Vec2[][] {
+export function pathsOf({ kind, points, center, radius, samples, outlines }: Pick<Drawn, "kind" | "points" | "center" | "radius" | "samples" | "outlines">): Vec2[][] {
   if (outlines?.length) return outlines;
   if (samples?.length) return [samples];
   if (kind === "circle") return [arcPath(center ?? points[0]!, radius!)];

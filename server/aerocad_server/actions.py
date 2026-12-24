@@ -11,8 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from .config import Settings
 from .errors import ApiError
-from .features import Feature, FeatureId, Number, params, patch
-from .sketches import Curve, CurveIndex
+from .features import Body, Feature, FeatureId, Number, References, params, patch
+from .sketches import Constraint, Curve, CurveIndex, CurvePoint, Point
 from .store import Store
 
 IMPORT_TYPES = {".stl", ".obj", ".ply", ".3mf", ".step", ".stp", ".iges", ".igs", ".brep"}
@@ -345,16 +345,213 @@ class FinishSketch(_Action):
     action: Literal["finish_sketch"]
 
 
-class AddCurves(_Action):
-    action: Literal["add_curves"]
+Curves = Annotated[list[CurveIndex], Field(min_length=1, max_length=10_000)]
+#: Two lines that meet.
+Corner = Annotated[list[CurveIndex], Field(min_length=2, max_length=2)]
+
+
+class _ChangeSketch(_Action):
+    """The other fields have the engine's names. Curves are told by their place in the list of the sketch."""
+
+    command: ClassVar[str]
     sketch: FeatureId
+
+
+class _ChangeCurves(_ChangeSketch):
+    curves: Curves
+
+
+class AddCurves(_ChangeSketch):
+    action: Literal["add_curves"]
+    command = "sketch.add_curves"
     curves: Annotated[list[Curve], Field(min_length=1, max_length=1000)]
 
 
-class DeleteCurves(_Action):
+class DeleteCurves(_ChangeCurves):
     action: Literal["delete_curves"]
-    sketch: FeatureId
-    curves: Annotated[list[CurveIndex], Field(min_length=1, max_length=10_000)]
+    command = "sketch.delete_curves"
+
+
+class SetConstruction(_ChangeCurves):
+    """Construction curves bound no profile."""
+
+    action: Literal["set_construction"]
+    command = "sketch.set_construction"
+    construction: bool
+
+
+class AddConstraints(_ChangeSketch):
+    action: Literal["add_constraints"]
+    command = "sketch.add_constraints"
+    constraints: Annotated[list[Constraint], Field(min_length=1, max_length=100)]
+
+
+class EditConstraint(_ChangeSketch):
+    """The value of a dimension. `index` is its place in the constraints of the sketch."""
+
+    action: Literal["edit_constraint"]
+    command = "sketch.edit_constraint"
+    index: CurveIndex
+    value: Number
+
+
+class RemoveConstraint(_ChangeSketch):
+    action: Literal["remove_constraint"]
+    command = "sketch.edit_constraint"
+    index: CurveIndex
+
+
+class MovePoint(_ChangeSketch):
+    """The solver moves what the constraints leave free."""
+
+    action: Literal["move_point"]
+    command = "sketch.move_point"
+    point: CurvePoint
+    to: Point
+
+
+class MoveCurves(_ChangeCurves):
+    """Turned counter-clockwise (degrees) about the pivot, or else about their middle."""
+
+    action: Literal["move_curves"]
+    command = "sketch.move_curves"
+    dx: Coordinate = 0.0
+    dy: Coordinate = 0.0
+    angle: Coordinate = 0.0
+    pivot: Point | None = None
+    copy_: Annotated[bool, Field(alias="copy")] = False
+
+
+class ScaleCurves(_ChangeCurves):
+    """About a point, or else about their middle."""
+
+    action: Literal["scale_curves"]
+    command = "sketch.scale_curves"
+    factor: Annotated[float, Field(gt=0, le=1e6, allow_inf_nan=False)]
+    point: Point | None = None
+
+
+class StretchSketch(_ChangeSketch):
+    """Moves the points between two opposite corners."""
+
+    action: Literal["stretch_sketch"]
+    command = "sketch.stretch"
+    window: Annotated[list[Point], Field(min_length=2, max_length=2)]
+    dx: Coordinate = 0.0
+    dy: Coordinate = 0.0
+
+
+class CircularPattern(_ChangeCurves):
+    action: Literal["circular_pattern"]
+    command = "sketch.circular_pattern"
+    center: Point
+    count: Annotated[int, Field(ge=2, le=360)]
+    angle: Annotated[float, Field(ge=-360, le=360, allow_inf_nan=False)] = 360.0
+
+
+class RectangularPattern(_ChangeCurves):
+    action: Literal["rectangular_pattern"]
+    command = "sketch.rectangular_pattern"
+    count_x: Annotated[int, Field(ge=1, le=1000)]
+    spacing_x: Coordinate = 0.0
+    count_y: Annotated[int, Field(ge=1, le=1000)] = 1
+    spacing_y: Coordinate = 0.0
+    angle: Coordinate = 0.0
+
+
+class MirrorCurves(_ChangeCurves):
+    action: Literal["mirror_curves"]
+    command = "sketch.mirror"
+    line: CurveIndex
+
+
+class OffsetCurves(_ChangeCurves):
+    """Outwards from a closed chain, to the left of an open one; a negative distance goes the other way."""
+
+    action: Literal["offset_curves"]
+    command = "sketch.offset"
+    distance: Coordinate
+
+
+class FilletCorner(_ChangeSketch):
+    """Of two lines."""
+
+    action: Literal["fillet_corner"]
+    command = "sketch.fillet"
+    curves: Corner
+    radius: Annotated[float, Field(gt=0, le=1e6, allow_inf_nan=False)]
+
+
+class ChamferCorner(_ChangeSketch):
+    action: Literal["chamfer_corner"]
+    command = "sketch.chamfer"
+    curves: Corner
+    distance: Annotated[float, Field(gt=0, le=1e6, allow_inf_nan=False)]
+
+
+class _AtCurve(_ChangeSketch):
+    """The piece or the end of the curve that is nearest to a point."""
+
+    curve: CurveIndex
+    at: Point
+
+
+class TrimCurve(_AtCurve):
+    action: Literal["trim_curve"]
+    command = "sketch.trim"
+
+
+class BreakCurve(_AtCurve):
+    action: Literal["break_curve"]
+    command = "sketch.break"
+
+
+class ExtendCurve(_AtCurve):
+    action: Literal["extend_curve"]
+    command = "sketch.extend"
+
+
+class ProjectEdges(_ChangeSketch):
+    """Onto the plane of the sketch. The curves do not follow the body later."""
+
+    action: Literal["project_edges"]
+    command = "sketch.project"
+    body: Body
+    edges: Annotated[References, Field(min_length=1, max_length=1000)]
+
+
+class IntersectBody(_ChangeSketch):
+    """Where the plane of the sketch cuts the body."""
+
+    action: Literal["intersect_body"]
+    command = "sketch.intersect"
+    body: Body
+
+
+#: What a browser may change in a sketch, and try without changing it.
+SketchChange = (
+    AddCurves
+    | DeleteCurves
+    | SetConstruction
+    | AddConstraints
+    | EditConstraint
+    | RemoveConstraint
+    | MovePoint
+    | MoveCurves
+    | ScaleCurves
+    | StretchSketch
+    | CircularPattern
+    | RectangularPattern
+    | MirrorCurves
+    | OffsetCurves
+    | FilletCorner
+    | ChamferCorner
+    | TrimCurve
+    | BreakCurve
+    | ExtendCurve
+    | ProjectEdges
+    | IntersectBody
+)
 
 
 class RenameFeature(_Action):
@@ -475,8 +672,7 @@ Action = Annotated[
     | CreateSketch
     | EditSketch
     | FinishSketch
-    | AddCurves
-    | DeleteCurves
+    | SketchChange
     | RenameFeature
     | SuppressFeature
     | DeleteFeature
@@ -571,11 +767,9 @@ def to_command(action: _Action, project: str, store: Store, state: dict) -> tupl
             return "sketch.begin_edit", {"id": action.sketch}
         case FinishSketch():
             return "sketch.end_edit", {}
-        case AddCurves():
-            curves = [c.model_dump(by_alias=True, exclude_none=True) for c in action.curves]
-            return "sketch.add_curves", {"sketch": action.sketch, "curves": curves}
-        case DeleteCurves():
-            return "sketch.delete_curves", {"sketch": action.sketch, "curves": action.curves}
+        case _ChangeSketch():
+            fields = action.model_dump(by_alias=True, exclude_none=True, exclude={"action"})
+            return action.command, fields | ({"remove": True} if isinstance(action, RemoveConstraint) else {})
         case RenameFeature():
             return "feature.rename", {"id": action.id, "name": action.name}
         case SuppressFeature():

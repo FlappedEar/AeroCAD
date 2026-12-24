@@ -26,6 +26,7 @@ explains the rules that a schema cannot express.
 | `POST /api/v1/projects/{id}/preview` | What a feature would show, see [below](#features-and-the-timeline). |
 | `POST /api/v1/projects/{id}/pick` | The body, edge or face that a click means, see [below](#features-and-the-timeline). |
 | `GET /api/v1/projects/{id}/sketches/{sketch}?revision=` | Plane, curves and closed profiles of a sketch, see [below](#sketches). |
+| `POST /api/v1/projects/{id}/sketches/try`, `…/sketches/{sketch}/piece` | What a change of a sketch would leave, and what a click on a curve means, see [below](#changing-a-sketch). |
 | `POST /api/v1/projects/{id}/evaluate` | `{expectedRevision, expression}` gives the `value` in mm or degrees. |
 | `GET`, `POST /api/v1/projects/{id}/simulations` | State of the solver and all runs; start one (`202`). |
 | `GET /api/v1/projects/{id}/simulations/{run}` | One run with its results. |
@@ -163,11 +164,40 @@ Curves have a `type` and the fields of the engine's `sketch.add_curves` (`sketch
 `point`. Places are two numbers in the plane of the sketch, in mm; sizes can be expressions. A rectangle becomes four lines.
 
 `GET …/sketches/{sketch}` answers with one layout: `plane` (`origin`, `normal`, `xDir`, `yDir`), `curves` as the engine has solved
-them (`index`, `kind`, `points`, and `center`, `radius` or `samples` to draw them), `degreesOfFreedom`, `constraints`, `onFace` and
-`profiles`, each with `area`, `centroid` and the layout of a [mesh](#meshes); the buffers follow in that order.
+them (`index`, `kind`, `points`, and `center`, `radius` or `samples` to draw them), `constraints` (each as it was added, with its `index`
+and the `resolved` value of a dimension), `degreesOfFreedom`, `onFace` and `profiles`, each with `area`, `centroid` and the layout of a [mesh](#meshes); the buffers follow in that order.
 
 A save, a copy or a restart while a sketch is edited stores the timeline rolled forward. A page that is reloaded meanwhile finds
 `editing` set and offers to go on or to finish.
+
+### Changing a sketch
+
+Every action names its `sketch`, and `curves` or `curve` by their `index`. Each is one step of the history. Places are `[u, v]` and
+moves are in mm, angles in degrees, counter-clockwise.
+
+| Action | Fields |
+|---|---|
+| `add_constraints` | `constraints`: `type` and the fields of the engine's `sketch.add_constraints`: `curve`, `curves`, `point`, `points`, and the `value` of a dimension, which can be an expression. A point is `"origin"` or `{curve, point}` with `start`, `end`, `center`, `axis`, `apex` or `fit` (and its `index`) |
+| `edit_constraint`, `remove_constraint` | `index`, and the new `value` |
+| `move_point` | `point`, `to`: the solver moves what the constraints leave free |
+| `set_construction` | `curves`, `construction` |
+| `move_curves` | `curves`, `dx`, `dy`, `angle` about `pivot` or their middle, `copy` |
+| `scale_curves` | `curves`, `factor` about `point` or their middle |
+| `stretch_sketch` | `window` (two corners), `dx`, `dy` |
+| `circular_pattern` | `curves`, `center`, `count` with the original, `angle` |
+| `rectangular_pattern` | `curves`, `count_x`, `spacing_x`, `count_y`, `spacing_y`, `angle` of the rows |
+| `mirror_curves` | `curves`, `line` |
+| `offset_curves` | `curves`, `distance`: outwards, or to the left of an open chain; negative the other way |
+| `fillet_corner`, `chamfer_corner` | `curves` (two lines that meet), `radius` or `distance` |
+| `trim_curve`, `break_curve`, `extend_curve` | `curve`, `at`: the piece or the end that is nearest |
+| `project_edges`, `intersect_body` | `body`, and `edges` by a point on them. The new curves do not follow the body |
+
+What the constraints do not allow is refused as `command_failed` with the reason, and changes nothing.
+
+`POST …/sketches/try` takes `{expectedRevision, command}` with one of these actions, or `add_curves` or `delete_curves`, and answers with
+the `curves`, `constraints` and `degreesOfFreedom` that it would leave. `POST …/sketches/{sketch}/piece` takes `{expectedRevision, tool,
+curve, at}`: with `break`, which is also what a trim takes away, the piece (`breakable`, `kind`, `points`, `samples`), and with `extend` the
+longer curve (`extendable`); or else a `reason`. Neither makes a new revision.
 
 ## Scan tools
 

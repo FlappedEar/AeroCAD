@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The gateway's API (docs/web/api.md).
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
-import type { Sketch, Vec2 } from "./sketch";
+import type { Constraint, CurvePoint } from "./constrain";
+import type { Drawn, Sketch, Solved, Vec2 } from "./sketch";
 
 export type Vec3 = [number, number, number];
 export type Bounds = { min: Vec3; max: Vec3; size: Vec3 };
@@ -184,8 +185,7 @@ export type Command =
   | { action: "create_sketch"; on: SketchOn; offset?: Value }
   | { action: "edit_sketch"; sketch: number }
   | { action: "finish_sketch" }
-  | { action: "add_curves"; sketch: number; curves: Curve[] }
-  | { action: "delete_curves"; sketch: number; curves: number[] }
+  | SketchChange
   | { action: "rename_feature"; id: number; name: string }
   | { action: "suppress_feature"; id: number; suppressed: boolean }
   | { action: "delete_feature"; id: number }
@@ -193,6 +193,29 @@ export type Command =
   | { action: "set_marker"; position: number }
   | { action: "undo" }
   | { action: "redo" };
+
+/** Curves are told by their index. */
+export type SketchChange = { sketch: number } & (
+  | { action: "add_curves"; curves: Curve[] }
+  | { action: "delete_curves"; curves: number[] }
+  | { action: "set_construction"; curves: number[]; construction: boolean }
+  | { action: "add_constraints"; constraints: Constraint[] }
+  | { action: "edit_constraint"; index: number; value: Value }
+  | { action: "remove_constraint"; index: number }
+  | { action: "move_point"; point: CurvePoint; to: Vec2 }
+  | { action: "move_curves"; curves: number[]; dx: number; dy: number; angle: number; copy: boolean }
+  | { action: "scale_curves"; curves: number[]; factor: number; point?: Vec2 }
+  | { action: "stretch_sketch"; window: [Vec2, Vec2]; dx: number; dy: number }
+  | { action: "circular_pattern"; curves: number[]; center: Vec2; count: number; angle: number }
+  | { action: "rectangular_pattern"; curves: number[]; count_x: number; spacing_x: number; count_y: number; spacing_y: number; angle: number }
+  | { action: "mirror_curves"; curves: number[]; line: number }
+  | { action: "offset_curves"; curves: number[]; distance: number }
+  | { action: "fillet_corner"; curves: number[]; radius: number }
+  | { action: "chamfer_corner"; curves: number[]; distance: number }
+  | { action: "trim_curve" | "break_curve" | "extend_curve"; curve: number; at: Vec2 }
+  | { action: "project_edges"; body: number; edges: Reference[] }
+  | { action: "intersect_body"; body: number }
+);
 
 export type FeatureCommand =
   | { action: "add_feature"; feature: FeatureOrder }
@@ -523,6 +546,17 @@ export async function fetchSketch(id: string, sketch: number, revision: number, 
   type Head = Omit<Sketch, "profiles"> & { profiles: Sketch["profiles"][0]["layout"][] };
   return decode(new Uint8Array(await response.arrayBuffer()), (layout: Head, mesh) =>
     ({ ...layout, profiles: layout.profiles.map((profile) => mesh(profile)) }));
+}
+
+/** The curves and the constraints that a change would leave. */
+export const trySketch = (id: string, expectedRevision: number, command: SketchChange): Promise<Solved> =>
+  json("POST", `/projects/${id}/sketches/try`, { expectedRevision, command });
+
+/** What a click would take off, split off or lengthen; null with the reason when it cannot. */
+export async function sketchPiece(id: string, expectedRevision: number, sketch: number, tool: "break" | "extend", curve: number, at: Vec2) {
+  const { breakable, extendable, reason, kind, points, samples } =
+    await json("POST", `/projects/${id}/sketches/${sketch}/piece`, { expectedRevision, tool, curve, at });
+  return { piece: breakable || extendable ? { kind, points, samples } as Omit<Drawn, "index" | "construction"> : null, reason: (reason ?? "") as string };
 }
 
 /** The value of an expression in mm or degrees. */
