@@ -7,17 +7,17 @@ permissions:
   contents: read
 jobs:
   macos:
-    name: macOS 26 Apple Silicon (M4 2cc57c8)
+    name: macOS 26 Apple Silicon (M4 5a43831)
     runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: 2cc57c8fa9fafc442fa51c7fe14c80dcafe02ff8
+          ref: 5a438315fa0b1c14bbecb40cb351961092c4bd79
       - name: Confirm the tested revision
         run: |
           git rev-parse HEAD
-          test "$(git rev-parse HEAD)" = "2cc57c8fa9fafc442fa51c7fe14c80dcafe02ff8"
+          test "$(git rev-parse HEAD)" = "5a438315fa0b1c14bbecb40cb351961092c4bd79"
           sw_vers
           uname -m
       - name: Install dependencies
@@ -41,54 +41,63 @@ jobs:
         if: always()
         run: ccache --show-stats
 
-  desktop:
-    name: Four Linux GUI reproductions
+  projects:
+    name: CAD-379 delayed access check before and after the change
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: 2cc57c8fa9fafc442fa51c7fe14c80dcafe02ff8
-      - run: git rev-parse HEAD
-      - name: Install dependencies
-        run: |
-          # A stalled mirror used to hang this step for the whole 20 minute job limit: time out
-          # each connection after 30 s and retry, so a bad mirror fails over or fails fast.
-          echo 'Acquire::Retries "5"; Acquire::http::Timeout "30"; Acquire::https::Timeout "30";' | sudo tee /etc/apt/apt.conf.d/80-ci-retries
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build ccache \
-            qt6-base-dev qt6-declarative-dev qt6-quick3d-dev qt6-shadertools-dev libxkbcommon-dev \
-            qml6-module-qtquick qml6-module-quick3d qml6-module-qtquick-controls \
-            qml6-module-qtquick-layouts qml6-module-qtquick-window qml6-module-qtquick-dialogs \
-            qml6-module-qtquick-templates qml6-module-qtqml-workerscript qml6-module-qtcore \
-            libocct-data-exchange-dev libocct-modeling-algorithms-dev libocct-foundation-dev \
-            libocct-modeling-data-dev libocct-ocaf-dev libocct-visualization-dev libtbb-dev fonts-dejavu-core \
-            nlohmann-json3-dev libpugixml-dev catch2 libgl1-mesa-dri
-      - uses: ./.github/actions/ccache
+          ref: 5a438315fa0b1c14bbecb40cb351961092c4bd79
+      - uses: actions/setup-node@v6
         with:
-          key: linux
-      - name: Configure
-        run: cmake --preset release -DAEROCAD_WARNINGS_AS_ERRORS=ON -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache
-      - name: Build
-        run: cmake --build --preset release --target aerocad --parallel
-      - name: Desktop workflow tests
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          LP_NUM_THREADS: "2"
-        run: |
-          sudo apt-get install -y --no-install-recommends xvfb xauth xkb-data libxcb-cursor0 libglx-mesa0 \
-            libqt6svg6 qml6-module-qt-labs-folderlistmodel qml6-module-qt-labs-settings qml6-module-qtqml qml6-module-qtqml-models
-          mkdir -p build/release/src/app/build
-          xvfb-run -a -s "-screen 0 1600x1000x24 -dpi 96" \
-            ctest --test-dir build/release -V --no-tests=error -L gui -R '^app_(sketch_polygon_slot_types|sketch_circle_tangent|browser_rename|isolate)_test$' --parallel 1
-      - name: Keep GUI logs and screenshots
+          node-version: 22
+      - run: |
+          git fetch --no-tags --depth=1 origin 2cc57c8fa9fafc442fa51c7fe14c80dcafe02ff8
+          git worktree add --detach "$RUNNER_TEMP/old" 2cc57c8fa9fafc442fa51c7fe14c80dcafe02ff8
+          cd "$RUNNER_TEMP/old/web"
+          npm ci && npm run build
+          cd "$GITHUB_WORKSPACE/web"
+          npm ci && npm run build
+          npx playwright install --with-deps chromium --only-shell
+          python3 -m http.server --bind 127.0.0.1 --directory "$RUNNER_TEMP/old/web/dist" 8900 &
+          python3 -m http.server --bind 127.0.0.1 --directory dist 8901 &
+          node --input-type=module <<'JS'
+          import { chromium, expect } from '@playwright/test';
+          const browser = await chromium.launch();
+          for (const [sha,port] of [["2cc57c8",8900],["5a43831",8901]]) {
+            const page = await browser.newPage();
+            let reply;
+            const held = new Promise(resolve => {reply = resolve});
+            const request = page.waitForRequest('**/api/v1/projects');
+            await page.route('**/api/v1/projects',async route=>{
+              await held;
+              await route.fulfill({status:401, json:{error:{code:'login', message:'Login required'}}});
+            });
+            await page.goto('http://127.0.0.1:'+port);
+            await request;
+            const name = page.getByLabel("Name of the new project");
+            if (port===8900) {
+              await name.fill("Modify");
+              await expect(name).toHaveValue("Modify");
+            } else {
+              await expect(name).toHaveCount(0);
+              await expect(page.getByRole("status")).toHaveText("Loading projects…");
+            }
+            console.log(sha,'can type before the response',await name.isVisible());
+            await page.screenshot({path:sha+'-before.png'});
+            reply();
+            await expect(page.getByLabel("Password")).toBeVisible();
+            await expect(name).toHaveCount(0);
+            console.log(sha,'login visible, no project name after the response');
+            await page.screenshot({path:sha+'-after.png'});
+            await page.close();
+          }
+          await browser.close();
+          JS
+      - uses: actions/upload-artifact@v4
         if: always()
-        uses: actions/upload-artifact@v4
         with:
-          name: desktop-gui
+          name: project-check
+          path: web/*-*.png
           retention-days: 7
-          path: |
-            build/*.png
-            build/release/src/app/*.png
-            build/release/src/app/build/*.png
-            build/release/Testing/Temporary/LastTest.log
