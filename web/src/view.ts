@@ -461,6 +461,7 @@ export class View {
 
   /** Swings the camera about the model instead of taking the straight way through it. */
   private moveTo(rotation: THREE.Quaternion, target: THREE.Vector3, distance: number) {
+    if (this.path) return; // a stroke belongs to the view it began in
     this.halt();
     const { position, quaternion } = this.camera;
     const start = this.aim();
@@ -673,6 +674,7 @@ export class View {
         this.track(null);
         drag = { button: e.button, x: e.clientX, y: e.clientY, pivot: null, move: touch ? "orbit" : null };
         if (e.button === 0 && this.stroke && this.stroke.kind !== "click") {
+          this.halt(); // the whole path is seen from one place
           const start = at(e);
           this.path = [start];
           if (this.stroke.kind === "brush") {
@@ -763,6 +765,7 @@ export class View {
       "wheel",
       (e) => {
         e.preventDefault();
+        if (this.path) return;
         const [x, y] = at(e);
         // One pick per gesture: the point under the pointer stays where it is while zooming.
         const same = wheel && Math.hypot(wheel.x - x, wheel.y - y) < 4 && e.timeStamp - wheel.time < 400;
