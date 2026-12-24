@@ -93,6 +93,10 @@ test("a click on the filled cut selects the part that was cut, not one behind it
   }
   // Without the outer part the same click hits the inner one, so it was behind the cut.
   await rows.nth(1).getByRole("button", { name: /^Hide/ }).click();
+  // Hide is a server command. The new revision must remove the outer mesh and its cap
+  // before the control click can prove that the inner part is reachable.
+  await shown(app, 12);
+  await expect(view).toHaveAttribute("data-cut", "0 0");
   await rows.nth(1).locator(".name").click();
   await app.mouse.click(...(await at(50, 20)));
   await expect(rows.nth(0)).toHaveClass(/selected/);
