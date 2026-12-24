@@ -30,7 +30,7 @@ work. Submit a fresh job after inspecting the logs.
 |---|---|
 | `quick` | Native release, compiled frontend, worker self-test, bundle, Linux gateway pytest including release, integration and solver-script tests |
 | `test` | Quick plus headless CTest, worker, tool tests and Playwright in Chromium |
-| `build` | All of the above plus a real OpenFOAM box test, install, upgrade, Chromium with the real solver, application restart, restic backup and restore, rollback and return |
+| `build` | All of the above plus real OpenFOAM box and Ahmed body tests, install, upgrade, Chromium with the real solver, application restart, restic backup and restore, rollback and return |
 
 The default compiler limit is five jobs. Pass `--jobs 3` after the SHA for a smaller build.
 The standard workflow uses the same Ubuntu OCCT binaries as the repository Dockerfile.
@@ -53,8 +53,8 @@ a marker file. It has no Docker socket. An example from the public fixture on CA
 
 ![Chromium after reconnecting to a completed OpenFOAM run on the lab server](../images/web-gmk-lab.png)
 
-Keep the Linux and macOS desktop CI jobs. Interactive desktop checks, long physical
-validation studies and the Mac browser performance benchmark remain separate acceptance work.
+Keep the Linux and macOS desktop CI jobs. Interactive desktop checks, fine-mesh validation
+studies and the Mac browser performance benchmark remain separate acceptance work.
 A software-rendered Chromium result on Linux cannot establish the Mac's frame rate.
 
 ## Release gate

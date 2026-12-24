@@ -60,16 +60,22 @@ def suites(job, src):
                 UNITS.replace("JOBS", str(job.state["jobs"]))
                 + f"""
 FROM {solver} AS wind
-COPY --from=units /src/build/bin/test_cfd /usr/bin/test_cfd
+USER root
+RUN apt-get -o Dir::Etc::sourcelist=sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update \\
+ && apt-get install -y --no-install-recommends libocct-modeling-algorithms-7.6t64 libocct-visualization-7.6t64
+COPY --from=units /src/build/bin/test_cfd /src/build/bin/test_cfd_validation /usr/bin/
 ENV HOME=/tmp
 USER 10001:10001
 WORKDIR /tmp
-ENTRYPOINT ["/usr/bin/test_cfd", "[openfoam]"]
+ENTRYPOINT []
+CMD ["/usr/bin/test_cfd", "[openfoam]"]
 """
             )
             image = job.project + ":wind"
             job.build(src, "wind", image, extra)
             run(*job.container(image))
+        with job.step("openfoam-ahmed"):
+            run(*job.container(image, "/usr/bin/test_cfd_validation", "[validation]"))
     with job.step("chromium"):
         image = job.project + ":browser"
         job.build(src, "browser", image, BROWSER)

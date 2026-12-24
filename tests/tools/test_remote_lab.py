@@ -188,3 +188,12 @@ class Lab(unittest.TestCase):
         ):
             promotion.ship("example", "lab ship JOB SHA", SHA, True)
         call.assert_not_called()
+
+    def test_solver_skip_cannot_be_promoted(self):
+        with (
+            contextlib.redirect_stdout(io.StringIO()),
+            self.assertRaises(RuntimeError),
+            self.job.step("openfoam-ahmed"),
+        ):
+            self.job.log.write_text("test cases: 1 | 1 skipped\n")
+        self.assertEqual(self.job.state["tests"]["openfoam-ahmed"], "failed")

@@ -168,10 +168,14 @@ class Job:
                 stream.seek(offset)
                 output = stream.read().decode(errors="replace")
             results = re.findall(
-                r"(?m)^(?:All tests passed.*|100% tests passed.*| *[0-9]+ (?:passed|skipped).*)$", output
+                r"(?m)^(?:All tests passed.*|Ahmed 25 deg,.*|100% tests passed.*| *[0-9]+ (?:passed|skipped).*)$",
+                output,
             )
             if results:
                 self.state.setdefault("results", {})[name] = [line.strip() for line in results]
+            if name in {"openfoam-box", "openfoam-ahmed"} and "All tests passed" not in output:
+                self.state["tests"][name] = "failed"
+                raise RuntimeError(f"No successful solver assertions in {name}")
             self.state["tests"][name] = "passed"
         finally:
             elapsed = round(time.monotonic() - start, 2)
@@ -528,7 +532,7 @@ def cli():
     logs.add_argument("-n", "--lines", type=int, default=80)
     sub.add_parser("screenshot").add_argument("job")
     logs.add_argument("-f", "--follow", action="store_true")
-    ship = sub.add_parser("ship")
+    ship = sub.add_parser("ship", allow_abbrev=False)
     ship.add_argument("job")
     ship.add_argument("commit")
     ship.add_argument("--apply", action="store_true")

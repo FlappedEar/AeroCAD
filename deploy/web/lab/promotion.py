@@ -14,6 +14,7 @@ REQUIRED = {
     "gateway",
     "cpp-worker-integration",
     "openfoam-box",
+    "openfoam-ahmed",
     "chromium",
     "install",
     "upgrade",
