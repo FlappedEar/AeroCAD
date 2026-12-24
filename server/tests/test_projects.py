@@ -831,6 +831,7 @@ def test_every_kind_of_feature_is_made_and_edited(api):
     assert plane["params"]["offset"] == 20
 
     kinds = [
+        ("plane", {"base": plane["name"], "offset": 3}),
         ("plane", {"base": {"body": box, **side}, "base2": "YZ"}),
         ("plane", {"base": "XZ", "angle": 30, "about": {"feature": axis["id"]}}),
         ("plane", {"tangent": {"body": rod, **round_face}, "offset": 1}),
@@ -1016,6 +1017,7 @@ def test_a_sketch_is_drawn_edited_and_made_solid(start):
     made = api.ok(api.command(id, 0, action="create_sketch", on="XY"))
     number = made["result"]["id"]
     assert made["project"]["timeline"]["features"][0]["type"] == "sketch"
+    assert made["project"]["parts"][0]["sketch"] == number
     layout, data = read_mesh(sketch(number, 1))
     assert (layout["curves"], layout["profiles"], data) == ([], [], b"")
 

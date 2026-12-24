@@ -919,19 +919,38 @@ Json Worker::surfaceUnder(cad::FeatureId id)
             line = Json::array();
         };
         core::Vec3 last;
-        const std::size_t count = curve.points.size() + (curve.closed ? 1 : 0);
-        for (std::size_t i = 0; i < count; ++i) {
-            const core::Vec3& point = curve.points[i % curve.points.size()];
-            if ((point - plane.origin).length() > reach) {
-                end();
-                continue;
-            }
-            // The triangles of a scan are far smaller than a pixel.
-            if (!line.empty() && i + 1 < count && (point - last).length() < reach / 2000)
-                continue;
+        const auto append = [&](const core::Vec3& point) {
             const geometry::Vec2 at = sketch.plane.toLocal(point);
             line.push_back(Json::array({at.x, at.y}));
             last = point;
+        };
+        const std::size_t count = curve.points.size() + (curve.closed ? 1 : 0);
+        for (std::size_t i = 1; i < count; ++i) {
+            const core::Vec3& a = curve.points[i - 1];
+            const core::Vec3& b = curve.points[i % curve.points.size()];
+            const core::Vec3 delta = b - a;
+            const double length2 = delta.dot(delta);
+            if (length2 == 0.0)
+                continue;
+            // A long section segment can cross the guide even when both ends are outside it.
+            const core::Vec3 from = a - plane.origin;
+            const double middle = -from.dot(delta) / length2;
+            const core::Vec3 nearest = from + delta * middle;
+            const double half = std::sqrt(std::max(0.0, reach * reach - nearest.dot(nearest)) / length2);
+            const double enter = std::max(0.0, middle - half);
+            const double leave = std::min(1.0, middle + half);
+            if (enter >= leave) {
+                end();
+                continue;
+            }
+            if (line.empty())
+                append(a + delta * enter);
+            const core::Vec3 point = a + delta * leave;
+            // Thin dense scans but keep the ends of every visible span.
+            if (leave < 1.0 || i + 1 == count || (point - last).length() >= reach / 2000)
+                append(point);
+            if (leave < 1.0)
+                end();
         }
         end();
     }

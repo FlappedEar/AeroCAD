@@ -75,7 +75,9 @@ class FreeAxis(_Reference):
     direction: Place
 
 
-PlaneRef = Literal["XY", "XZ", "YZ"] | ConstructionPlane | OnBody | ByIndex | FreePlane
+#: World plane, construction plane or reference frame by name, as accepted by resolvePlane.
+PlaneName = Annotated[str, StringConstraints(pattern=r"^[^\x00-\x1f\x7f]{1,200}$")]
+PlaneRef = PlaneName | ConstructionPlane | OnBody | ByIndex | FreePlane
 World = Literal["X", "Y", "Z"]
 Axis = World | ConstructionAxis | FreeAxis
 

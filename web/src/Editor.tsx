@@ -491,7 +491,7 @@ export function Editor({ id, leave, onLoggedOut }: {
   const hidden = project.parts.filter((p) => !p.visible);
   const isolated = project.parts.find((p) => p.id === project.isolated);
   /** The sketch that is selected, for a feature that starts from one. */
-  const chosenSketch = part?.kind === "sketch" ? project.timeline.features.find((f) => f.type === "sketch" && f.name === part.name)?.id : undefined;
+  const chosenSketch = part?.sketch ?? undefined;
   const { editing } = project.timeline;
   const abandoned = editing !== null && editing !== leaving && !(panel === "sketch" && drawing === editing);
   const menuPart = project.parts.find((p) => p.id === menu?.part);

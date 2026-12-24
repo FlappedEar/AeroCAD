@@ -498,13 +498,15 @@ function Input({ field, value, bodies, known, sketches, planes, axes, sketch, pa
       const feature = typeof plane === "object" && "plane" in plane ? planes.find((p) => p.id === plane.plane || p.name === plane.plane) : null;
       if (field.curved) return <Clicked label={label} text={on} title={field.hint} picking={picking} onPicking={onPicking} />;
       const free = typeof plane === "object" && !feature;
+      const named = typeof plane === "string" && !["XY", "XZ", "YZ"].includes(plane);
       return (
         <fieldset className="wide">
           <legend>{label}</legend>
           <div className="row">
-            <select aria-label={label} value={feature ? feature.id : free ? "free" : ((plane as string | undefined) ?? "")}
+            <select aria-label={label} value={feature ? feature.id : free ? "free" : named ? "named" : ((plane as string | undefined) ?? "")}
               onChange={({ target: { value } }) => onChange(["XY", "XZ", "YZ"].includes(value) ? value : { plane: Number(value) })}>
               {!plane && <option value="" disabled>None yet</option>}
+              {named && <option value="named" disabled>{plane}</option>}
               {free && <option value="free">{on ?? ("plane" in plane ? LOST : "Another plane")}</option>}
               {["XY", "XZ", "YZ"].map((p) => <option key={p} value={p}>{p}</option>)}
               {planes.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
