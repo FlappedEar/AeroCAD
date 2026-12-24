@@ -129,11 +129,7 @@ class Sessions:
         return await Worker.start(s.worker, self.scratch / name, s.worker_memory, s.command_timeout, runs)
 
     async def close(self) -> None:
-        async def copy(s: Session) -> None:
-            async with s.lock:
-                await self._copy(s)
-
-        copies = asyncio.gather(*(copy(s) for s in self.open.values()))
+        copies = asyncio.gather(*(self._copy_when_free(s) for s in self.open.values()))
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(copies, 15)  # the container is killed soon after
         await asyncio.gather(*(s.worker.stop() for s in self.open.values() if s.worker))
@@ -155,8 +151,13 @@ class Sessions:
             for s in list(self.open.values()):
                 due = s.uncopied and time.monotonic() - s.uncopied >= self.settings.autosave
                 if due and not s.lock.locked():
-                    async with s.lock:
-                        await self._copy(s)
+                    # Stopping the server cancels this loop. A request that is cut off ends the worker,
+                    # and with it the changes, so the copy goes on; close() waits for its lock.
+                    await asyncio.shield(asyncio.ensure_future(self._copy_when_free(s)))
+
+    async def _copy_when_free(self, s: Session) -> None:
+        async with s.lock:
+            await self._copy(s)
 
     async def _copy(self, s: Session) -> None:
         """Never fails: the copy before stays until there is a newer one. Holds s.lock."""
