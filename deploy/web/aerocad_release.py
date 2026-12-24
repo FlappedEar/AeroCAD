@@ -640,6 +640,7 @@ class Staging:
         return folder
 
     def configure_backup(self, repository: str, rclone: Path | None):
+        """Under the lock: a second key would shut out whoever makes the repository with the first."""
         file = self.config / "backup.json"
         settings = {"repository": repository, "rclone": str(rclone) if rclone else None, "id": None}
         if file.exists():
@@ -687,12 +688,15 @@ class Staging:
             )
             yield call
 
-    def backup(self):
-        with self.lock(), self.restic() as restic:
-            folder = self.snapshot()
-            restic("backup", "--host", PROJECT, "--tag", PROJECT, ".", cwd=folder)
-            restic("check", "--read-data-subset", "10%")
-            last = json.loads(restic("snapshots", "--json", "--latest", "1"))[-1]
+    def backup(self, repository: str | None = None, rclone: Path | None = None):
+        with self.lock():
+            if repository:
+                self.configure_backup(repository, rclone)
+            with self.restic() as restic:
+                folder = self.snapshot()
+                restic("backup", "--host", PROJECT, "--tag", PROJECT, ".", cwd=folder)
+                restic("check", "--read-data-subset", "10%")
+                last = json.loads(restic("snapshots", "--json", "--latest", "1"))[-1]
         say(f"Backup {last['short_id']} of {last['time'][:19]} stored and checked")
 
     def restore_check(self):
@@ -758,10 +762,10 @@ def main() -> int:
             staging.deploy(args.bundle.resolve(), args.watch)
             return 0
         need(staging.state["current"], "AeroCAD staging is not installed")
-        if args.command == "backup" and args.repository:
-            staging.configure_backup(args.repository, args.rclone_config)
         if args.command == "status":
             print(json.dumps(staging.status(), indent=1))
+        elif args.command == "backup":
+            staging.backup(args.repository, args.rclone_config)
         else:
             getattr(staging, args.command.replace("-", "_"))()
         return 0

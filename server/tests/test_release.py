@@ -323,3 +323,24 @@ def test_a_run_that_starts_during_the_download_keeps_its_solver(docker, deploy, 
             deploy(ONE, solver=False)
     deploy(ONE, solver=True, solver_script="two")
     assert starts() == 2
+
+
+def test_the_first_backup_makes_its_key_only_while_it_is_alone(docker, deploy, root, tmp_path, monkeypatch):
+    deploy(ONE)
+    restic = docker / "restic"
+    restic.write_text(
+        '#!/bin/sh\n[ "$1" = cat ] && echo \'{"id": "one"}\'; [ "$1" = snapshots ] && exit 1; exit 0\n'
+    )
+    restic.chmod(0o755)
+    monkeypatch.setattr(tool.os, "geteuid", lambda: 0)
+    arguments = ["tool", "--root", str(root), "backup", "--repository", str(tmp_path / "backups")]
+    monkeypatch.setattr(tool.sys, "argv", arguments)
+    key, settings = root / "config/restic.key", root / "config/backup.json"
+    with tool.Staging(root).lock():
+        assert tool.main() == 1
+        assert not key.exists() and not settings.exists()
+    assert tool.main() == 1, "this restic lists no backup"
+    made = key.read_text()
+    assert json.loads(settings.read_text())["id"] == "one" and len(made) > 30
+    tool.main()
+    assert key.read_text() == made

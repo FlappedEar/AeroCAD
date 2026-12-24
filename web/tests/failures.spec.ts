@@ -74,6 +74,16 @@ test("saving while a name is typed saves that name", async ({ app }) => {
   await expect(part(app)).toHaveText("Typed");
   await expect(saveState(app)).toHaveText(/^Saved /);
 
+  // The same with the button, although nothing but the draft is unsaved.
+  await part(app).dblclick();
+  await typed.pressSequentially("Clicked");
+  await app.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(part(app)).toHaveText("Clicked");
+  await expect(part(other)).toHaveText("Clicked");
+  await expect(saveState(app)).toHaveText(/^Saved /);
+  await app.reload();
+  await expect(part(app)).toHaveText("Clicked");
+
   // Escape drops the draft, and the save after it does not bring it back.
   await part(app).dblclick();
   await typed.pressSequentially("Dropped");
@@ -81,7 +91,7 @@ test("saving while a name is typed saves that name", async ({ app }) => {
   await app.keyboard.press("ControlOrMeta+s");
   await expect(saveState(app)).toHaveText(/^Saved /);
   await app.reload();
-  await expect(part(app)).toHaveText("Typed");
+  await expect(part(app)).toHaveText("Clicked");
 
   // Leaving with a draft asks first, although the project itself is saved.
   await part(app).dblclick();
