@@ -69,7 +69,19 @@ deploy/web/ship <server> --solver on      # or --solver off, which keeps the run
 An update leaves the solver alone unless its script, its settings or its image changed. If one of these changed while
 a run is going on, that run keeps the solver it started with, and the tool says so. Repeat the update afterwards.
 The tool downloads the image first and then takes `claim.lock`, so a run cannot start between its last look and the
-replacement: it waits in the queue for the new solver.
+replacement: it waits in the queue for the new solver. Without the lock the tool never replaces or removes a solver,
+also when the run that kept it busy ends in that moment (CAD-328).
+
+The solver of version `0aa162b` does not know this lock. To replace that one (`rollback` changes only the application, not the solver):
+
+1. Ask everybody to start no simulation until step 4.
+2. Wait until every run in the list has ended and none is waiting (the panel *Wind tunnel* of each project, or
+   `jobs/queue/` is empty and `status` shows no simulation).
+3. Run the update.
+4. Go on when the tool says "Solver is waiting for simulations" or "Solver unchanged".
+
+A simulation that is interrupted in spite of this is shown as interrupted, never as finished. The home server made this
+change on 2026-12-24 without a run going on.
 `--solver off` is refused during a run. `status` shows the solver and the current run.
 
 Runs are **not** part of snapshots and backups, because they can be computed again from the project. They are not
