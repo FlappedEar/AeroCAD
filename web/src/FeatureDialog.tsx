@@ -4,7 +4,8 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import {
   ApiError, fetchPreview, pickReference,
-  type Command, type CommandResult, type FeatureCommand, type Plane, type Project, type Ray, type Reference, type Vec3,
+  type Command, type CommandResult, type Feature, type FeatureCommand, type Plane, type Project, type Ray, type Reference, type Vec3,
+  type Preview, type Wanted,
 } from "./api";
 import { KINDS, missing, order, points, shownFields, startValues, typed, type Field, type Values } from "./features";
 import { Icon } from "./icons";
@@ -15,16 +16,21 @@ import type { View } from "./view";
 /** `sketch` is the one that a new feature starts with. */
 export type Tool = { type: string; edit?: number; sketch?: number };
 /** Fields that are filled by clicks. */
-const PICKED = ["edge", "face", "bodies", "body", "profiles", "axis", "object"];
-/** What an extrusion goes to, and the axis of a revolution. */
-type To = { body: number | string; faces?: Reference[] } | { part: number };
-type Axis = string | { line: number } | object;
+const PICKED = ["edge", "face", "bodies", "body", "profiles", "axis", "object", "plane", "spot"];
+type On = { body: number | string; point?: Vec3 };
+/** Bodies, and parts that are none. */
+type Tools = (number | string | { part: number })[];
+/** What an extrusion goes to. */
+type To = { body: number | string; faces?: Reference[] } | { part: number } | { plane: PlaneOf };
+type PlaneOf = string | { plane: number | string } | On | object;
+type Axis = string | { line: number } | { feature: number | string } | { edge: On } | { face: On } | object;
 const PREVIEW_MS = 200;
 
 /** Shows what `command` would make. One question at a time: while the engine works on one, only the
  *  newest of those that follow counts. */
 function usePreview(project: Project, command: FeatureCommand | null, view: RefObject<View | null>, held: RefObject<boolean>) {
   const [answer, setAnswer] = useState({ error: "", note: "", busy: false });
+  const [pulled, setPulled] = useState<Preview["pulled"]>(null);
   const wanted = useRef({ command, revision: project.revision });
   wanted.current = { command, revision: project.revision };
   const asking = useRef(false);
@@ -53,6 +59,7 @@ function usePreview(project: Project, command: FeatureCommand | null, view: RefO
     const now = wanted.current;
     if (JSON.stringify(now.command) !== about || now.revision !== revision) return void ask();
     view.current?.showPreview(shown);
+    if (shown) setPulled(shown.pulled); // a size that does not fit can be pulled back
     setAnswer(next);
   }, [project.id, view, held]);
 
@@ -73,8 +80,13 @@ function usePreview(project: Project, command: FeatureCommand | null, view: RefO
       view.current?.showPreview(null);
     };
   }, [view]);
-  return answer;
+  return { ...answer, pulled };
 }
+
+/** What the arrow of a feature changes, when it is a number. Only the distance of a pulled face has a sign. */
+const PULLED = (type: string, values: Values) =>
+  type === "fillet" && !values.full_round ? "radius" : type === "shell" ? "thickness" : type === "press_pull" ? "distance"
+    : type === "chamfer" && (values.type ?? "equal_distance") === "equal_distance" ? "distance" : null;
 
 export function FeatureDialog({ project, tool, chosen, section, view, onRun, onDone, onClose }: {
   project: Project;
@@ -93,10 +105,13 @@ export function FeatureDialog({ project, tool, chosen, section, view, onRun, onD
   const edited = project.timeline.features.find((f) => f.id === edit);
   const own = project.timeline.features.findIndex((f) => f.id === edit);
   const sketches = project.timeline.features.filter((f, i) => f.type === "sketch" && f.status === "ok" && (own < 0 || i < own));
+  const profiled = kind.fields.some((f) => f.type === "profiles");
   const [values, setValues] = useState((): Values => {
     const start = startValues(type, edited, chosen);
-    const drawn = kind.fields.some((f) => f.type === "sketch") && !edited;
-    return drawn ? { ...start, sketch: sketches.find((s) => s.id === tool.sketch)?.id ?? sketches.at(-1)?.id } : start;
+    if (edited) return start;
+    const sketch = sketches.find((s) => s.id === tool.sketch)?.id ?? sketches.at(-1)?.id;
+    if (kind.fields.some((f) => f.type === "sketch")) return { ...start, sketch };
+    return sketch !== undefined && kind.fields.some((f) => f.type === "path") ? { ...start, path: { sketch } } : start;
   });
   const [message, setMessage] = useState("");
   /** A part that a feature cannot change until it is a body. */
@@ -105,9 +120,10 @@ export function FeatureDialog({ project, tool, chosen, section, view, onRun, onD
   const held = useRef(false);
   const fields = shownFields(type, values);
   const [picking, setPicking] = useState(() => {
-    const picks = kind.fields.filter((f) => PICKED.includes(f.type));
+    const picks = fields.filter((f) => PICKED.includes(f.type));
     // The body comes with its first edge or face; two bodies are chosen one after the other.
-    return (picks.find((f) => f.type !== "body" || (type === "combine" && values[f.key] === undefined)) ?? picks[0])?.key;
+    const sole = !picks.some((f) => ["edge", "face", "spot"].includes(f.type));
+    return (picks.find((f) => values[f.key] === undefined && (f.type !== "body" || sole)) ?? picks.find((f) => f.type !== "body") ?? picks[0])?.key;
   });
   const target = fields.find((f) => f.type === "body")?.key;
 
@@ -115,7 +131,7 @@ export function FeatureDialog({ project, tool, chosen, section, view, onRun, onD
   const command: FeatureCommand | null = lacks ? null : edit === undefined
     ? { action: "add_feature", feature: order(type, values) }
     : { action: "edit_feature", id: edit, feature: order(type, values) };
-  const { error, note, busy: computing } = usePreview(project, command, view, held);
+  const { error, note, busy: computing, pulled: place } = usePreview(project, command, view, held);
 
   const set = useCallback((key: string, value: unknown) => {
     setMessage("");
@@ -134,7 +150,7 @@ export function FeatureDialog({ project, tool, chosen, section, view, onRun, onD
     setBusy(false);
   };
 
-  const sketch = useSketch(project, (values.sketch as number | undefined) ?? null, setMessage);
+  const sketch = useSketch(project, (profiled && (values.sketch as number | undefined)) || null, setMessage);
   const opened = useRef<number | null>(null);
   useEffect(() => {
     if (!sketch || opened.current === sketch.id) return;
@@ -163,11 +179,24 @@ export function FeatureDialog({ project, tool, chosen, section, view, onRun, onD
   // The arrow of an extrusion starts at the first profile and follows its distance.
   const base = sketch && (values.points as Vec2[] | undefined)?.[0];
   const { distance, start_offset: from = 0, flip } = values;
+  const size = PULLED(type, values);
+  const picks = (size && place && (type === "press_pull" || type === "shell" ? values.faces : values.edges)) as unknown[] | null | undefined;
+  const sized = size && picks?.length && typeof values[size] === "number" ? { ...place, value: values[size], size } : null;
   const pulled = type === "extrude" && base && fields.some((f) => f.key === "distance") && typeof distance === "number" && typeof from === "number";
-  const arrow = JSON.stringify(pulled ? { base, plane: sketch.plane, value: (flip ? -1 : 1) * distance, from: (flip ? -1 : 1) * from } : null);
+  const arrow = JSON.stringify(sized ?? (pulled ? { base, plane: sketch.plane, value: (flip ? -1 : 1) * distance, from: (flip ? -1 : 1) * from } : null));
   useEffect(() => {
     const scene = view.current;
-    const at = JSON.parse(arrow) as { base: Vec2; plane: SketchPlane; value: number; from: number } | null;
+    type Sized = { base: Vec3; way: Vec3; value: number; size: string };
+    const at = JSON.parse(arrow) as Sized | { base: Vec2; plane: SketchPlane; value: number; from: number } | null;
+    if (at && "size" in at)
+      return scene?.showArrow({
+        ...at,
+        drag: (value) => {
+          setMessage("");
+          const signed = at.size === "distance" && type === "press_pull";
+          setValues((v) => ({ ...v, [at.size]: signed ? (Math.abs(value) < 0.01 ? 0.01 : value) : Math.max(value, 0.01) }));
+        },
+      });
     scene?.showArrow(at && {
       base: toWorld(at.plane, at.base).map((v, i) => v + at.plane.normal[i]! * at.from) as Vec3,
       way: at.plane.normal,
@@ -177,7 +206,7 @@ export function FeatureDialog({ project, tool, chosen, section, view, onRun, onD
         setValues((v) => ({ ...v, distance: Math.max(Math.abs(value), 0.01), flip: value < 0 || undefined }));
       },
     });
-  }, [view, arrow]);
+  }, [view, arrow, type]);
   useEffect(() => {
     const scene = view.current;
     return () => scene?.showArrow(null);
@@ -186,6 +215,7 @@ export function FeatureDialog({ project, tool, chosen, section, view, onRun, onD
   const field = fields.find((f) => f.key === picking);
   const now = useRef({ project, values, section, sketch });
   now.current = { project, values, section, sketch };
+  const nameOf = (part: number) => project.parts.find((p) => p.id === part)?.name;
   /** Clicks count one after another: whether one adds or removes depends on the one before. */
   const clicks = useRef(Promise.resolve());
   useEffect(() => {
@@ -199,44 +229,69 @@ export function FeatureDialog({ project, tool, chosen, section, view, onRun, onD
         now.current.values = { ...values, [field.key]: value };
         setValues(now.current.values);
       };
-      if (field.type === "profiles" || field.type === "axis") {
+      /** Takes the only value of the field, and goes on to the next one that is still empty. */
+      const settle = (next: Values) => {
+        setMessage("");
+        setForeign(null);
+        now.current.values = { ...values, ...next };
+        setValues(now.current.values);
+        const after = shownFields(type, now.current.values).find((f) => PICKED.includes(f.type) && !f.optional && now.current.values[f.key] === undefined);
+        if (after) setPicking(after.key);
+      };
+      const ask = (what: Wanted, among: Reference[] = []) => pickReference(project.id, project.revision, ray, section, what, edit ?? null, among);
+      const refuse = (part: number) => {
+        setForeign(part);
+        setMessage(`“${nameOf(part)}” is not a body of the timeline yet.`);
+      };
+      if (field.type === "profiles") {
         if (!sketch) return;
         const at = onPlane(sketch.plane, ray.origin, ray.direction);
-        if (field.type === "axis") {
-          const lines = sketch.curves.filter((c) => c.kind === "line");
-          const line = at && curveAt(lines, at, ray.tolerance / 8);
-          return line === null ? setMessage("Click a line of the sketch.") : take({ line });
-        }
         const profile = at && profileAt(sketch, at);
         if (profile === null) return setMessage("There is no closed area of the sketch here.");
         const old = (values.points ?? []) as Vec2[];
         const others = old.filter((p) => profileAt(sketch, p) !== profile);
         return take(others.length < old.length ? others : [...old, at]);
       }
+      if (field.type === "axis") {
+        const at = sketch && onPlane(sketch.plane, ray.origin, ray.direction);
+        const line = at && curveAt(sketch.curves.filter((c) => c.kind === "line"), at, ray.tolerance / 8);
+        if (line !== null) return settle({ [field.key]: { line } });
+        const { part, axis, on } = await ask("axis");
+        if (!axis) return refuse(part);
+        if (field.fixed && !("feature" in axis)) return setMessage(`${field.hint}, or choose one.`);
+        return settle({ [field.key]: field.kept && on ? on : axis });
+      }
       if (field.type === "object") {
-        const { part, body, point } = await pickReference(project.id, project.revision, ray, section, "face", edit ?? null, []);
-        return take(body === null ? { part } : { body, faces: [{ point }] });
+        const { part, body, point, plane } = await ask(field.planes ? "target" : "face");
+        return settle({ [field.key]: plane !== undefined ? { plane: { plane } } : body === null ? { part } : { body, faces: [{ point }] } });
+      }
+      if (field.type === "plane") {
+        const { part, body, point, plane } = await ask(field.curved ? "face" : "plane");
+        if (plane === undefined && body === null) return refuse(part);
+        return settle({ [field.key]: plane !== undefined ? { plane } : { body, point } });
+      }
+      if (field.type === "spot") {
+        const { part, body, point } = await ask(field.of === "face" ? "plane" : "face");
+        if (body === null) return project.parts.some((p) => p.id === part && p.kind === "plane") ? setMessage(`${field.hint}.`) : refuse(part);
+        return settle({ [target!]: body, [field.key]: field.of === "face" ? { point } : point });
       }
       const single = field.type === "edge" || field.type === "face";
       const list = (values[field.key] ?? []) as Reference[];
       const what = field.type === "edge" || field.type === "face" ? field.type : "body";
-      const hit = await pickReference(project.id, project.revision, ray, section, what, edit ?? null, single ? list : []);
-      if (hit.body === null) {
-        setForeign(hit.part);
-        return setMessage(`“${project.parts.find((p) => p.id === hit.part)?.name}” is not a body of the timeline yet.`);
+      const hit = await ask(what, single ? list : []);
+      if (field.type === "bodies") {
+        if (hit.body === null && !field.parts) return refuse(hit.part);
+        if (hit.body !== null && target && hit.body === values[target]) return setMessage("This is the target. Click another body.");
+        const tools = (values[field.key] ?? []) as Tools;
+        const same = (t: Tools[0]) => typeof t === "object" ? t.part === hit.part && hit.body === null
+          : hit.body !== null && (t === hit.body || t === nameOf(hit.part));
+        return take(tools.some(same) ? tools.filter((t) => !same(t)) : [...tools, hit.body ?? { part: hit.part }]);
       }
+      if (hit.body === null) return refuse(hit.part);
       const { body } = hit;
+      if (field.type === "body") return settle({ [field.key]: body });
       let next: Values;
-      if (field.type === "body") {
-        next = { [field.key]: body };
-        const tools = kind.fields.find((f) => f.type === "bodies");
-        if (tools) setPicking(tools.key); // as in the desktop application
-      } else if (field.type === "bodies") {
-        if (body === values[target!]) return setMessage("This is the target. Click another body.");
-        const bodies = (values[field.key] ?? []) as (number | string)[];
-        const same = (b: number | string) => b === body || b === project.parts.find((p) => p.body === body)?.name;
-        next = { [field.key]: bodies.some(same) ? bodies.filter((b) => !same(b)) : [...bodies, body] };
-      } else {
+      {
         const owner = values[target!];
         const mine = owner === body || owner === project.parts.find((p) => p.body === body)?.name;
         const same = new Set(mine ? hit.same : []);
@@ -261,11 +316,10 @@ export function FeatureDialog({ project, tool, chosen, section, view, onRun, onD
     };
   }, [view, field?.key, field?.type, kind, target, edit]);
 
-  const marked = fields.flatMap((f) =>
-    f.type === "edge" || f.type === "face" ? points(values[f.key])
-      : f.type === "object" ? points((values[f.key] as { faces?: Reference[] } | undefined)?.faces) : []);
-  const line = type === "revolve" && sketch && sketch.curves.find((c) => c.index === (values.axis as { line?: number } | undefined)?.line);
-  const [start, end] = sketch && line ? line.points.map((p) => toWorld(sketch.plane, p)) : [];
+  const marked = fields.flatMap((f) => (f.type === "spot" && f.of === "point" && values[f.key] ? [values[f.key] as Vec3]
+    : ["edge", "face", "object", "plane", "spot", "axis"].includes(f.type) ? points(values[f.key]) : []))
+    .filter((p) => p.every((n) => typeof n === "number"));
+  const [start, end] = axisLine(fields.map((f) => (f.type === "axis" ? values[f.key] : null)).find((v) => typeof v === "object" && v !== null), sketch, project);
   const marks = JSON.stringify({ points: marked, ...(start && end && { line: { from: start, to: end, text: "Axis" } }) });
   useEffect(() => {
     const scene = view.current;
@@ -290,10 +344,11 @@ export function FeatureDialog({ project, tool, chosen, section, view, onRun, onD
   }, [onClose]);
 
   const hint = field && "hint" in field ? `${field.hint}.` : "";
-  const noSketch = !sketches.length && kind.fields.some((f) => f.type === "sketch");
-  const status = noSketch ? "Draw a sketch with a closed outline first (Create, Sketch)." : message || error || (lacks ? hint || `${lacks.label} is needed.` : note || (computing ? "Computing…" : hint));
+  const noSketch = !sketches.length && fields.some((f) => ["sketch", "path", "sections"].includes(f.type));
+  const status = noSketch ? `Draw a sketch${profiled || type === "loft" ? " with a closed outline" : ""} first (Create, Sketch).` : message || error || (lacks ? hint || `${lacks.label} is needed.` : note || (computing ? "Computing…" : hint));
   const bodies = project.parts.filter((p) => p.body !== null);
   const known = new Map<number | string, string>(bodies.flatMap((p) => [[p.body!, p.name], [p.name, p.name]]));
+  const made = (type: string) => project.timeline.features.filter((f, i) => f.type === type && f.status === "ok" && (own < 0 || i < own));
   return (
     <aside className="panel" aria-label={kind.title}>
       <header>
@@ -303,12 +358,12 @@ export function FeatureDialog({ project, tool, chosen, section, view, onRun, onD
       <form onSubmit={(e) => (e.preventDefault(), void apply())}>
         {fields.map((f) => (
           <Input key={f.key} field={f} value={values[f.key]} bodies={bodies.map((p) => [p.body!, p.name])} known={known}
-            sketches={sketches.map((s) => [s.id, s.name])} sketch={sketch} parts={project.parts}
+            sketches={sketches} planes={made("plane")} axes={made("axis")} sketch={sketch} parts={project.parts}
             picking={f.key === picking} onPicking={() => setPicking(f.key)}
             onChange={(value) => {
               set(f.key, value);
               // Points and lines belong to one sketch.
-              if (f.type === "sketch") setValues((v) => ({ ...v, points: undefined, axis: typeof v.axis === "string" ? v.axis : undefined }));
+              if (f.type === "sketch") setValues((v) => ({ ...v, points: undefined, sketch_points: undefined, ...(typeof v.axis === "object" && "line" in v.axis! && { axis: undefined }) }));
             }} />
         ))}
         <p className={`wide ${message || error ? "error" : note && !lacks ? "warning" : "muted"}`} role="status">{status}</p>
@@ -328,10 +383,28 @@ export function FeatureDialog({ project, tool, chosen, section, view, onRun, onD
   );
 }
 
-function Input({ field, value, bodies, known, sketches, sketch, parts, picking, onPicking, onChange }: {
+/** Where the chosen axis is drawn. */
+function axisLine(axis: unknown, sketch: Sketch | null, { bounds }: Project): Vec3[] {
+  if (!axis) return [];
+  const { line, origin, direction } = axis as { line?: number; origin?: Vec3; direction?: Vec3 };
+  if (line !== undefined) return sketch?.curves.find((c) => c.index === line)?.points.map((p) => toWorld(sketch.plane, p)) ?? [];
+  if (![origin, direction].every((v) => v?.every((n) => typeof n === "number"))) return [];
+  const middle = bounds ? bounds.min.map((v, i) => (v + bounds.max[i]!) / 2) : [0, 0, 0];
+  const half = bounds ? Math.hypot(...bounds.size) / 2 : 50;
+  const size = Math.hypot(...direction!);
+  // As far along as the model is, on both sides of what is nearest to its middle.
+  const along = direction!.reduce((sum, d, i) => sum + (d / size) * (middle[i]! - origin![i]!), 0);
+  return [along - half, along + half].map((t) => origin!.map((v, i) => v + (direction![i]! / size) * t) as Vec3);
+}
+
+const LOST = "It is not there any more";
+
+function Input({ field, value, bodies, known, sketches, planes, axes, sketch, parts, picking, onPicking, onChange }: {
   field: Field;
   value: unknown;
-  sketches: [number, string][];
+  sketches: Feature[];
+  planes: Feature[];
+  axes: Feature[];
   sketch: Sketch | null;
   parts: Project["parts"];
   bodies: [number, string][];
@@ -352,7 +425,8 @@ function Input({ field, value, bodies, known, sketches, sketch, parts, picking, 
       return (
         <label className="wide">
           {label}
-          <select value={value as string} onChange={(e) => onChange(e.target.value)}>
+          <select value={typeof value === "string" ? value : "other"} onChange={(e) => onChange(e.target.value)}>
+            {typeof value !== "string" && <option value="other">As it was made</option>}
             {Object.entries(field.options).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
           </select>
         </label>
@@ -384,27 +458,74 @@ function Input({ field, value, bodies, known, sketches, sketch, parts, picking, 
         </label>
       );
     }
-    case "sketch":
+    case "path":
+    case "sketch": {
+      const given = field.type === "path" ? (value as { sketch?: number } | undefined)?.sketch : (value as number | undefined);
       return (
         <label className="wide">
           {label}
-          <select value={(value as number | undefined) ?? ""} onChange={(e) => onChange(Number(e.target.value))}>
-            {!sketches.some(([id]) => id === value) && <option value="" disabled>{value === undefined ? "None yet" : "It is not there any more"}</option>}
-            {sketches.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          <select value={given ?? ""} onChange={(e) => onChange(field.type === "path" ? { sketch: Number(e.target.value) } : Number(e.target.value))}>
+            {!sketches.some(({ id }) => id === given) && <option value="" disabled>{given === undefined ? "None yet" : LOST}</option>}
+            {sketches.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
           </select>
         </label>
       );
-    case "axis": {
-      const axis = value as Axis | undefined;
-      const free = typeof axis === "object";
+    }
+    case "sections": {
+      const list = (value ?? []) as (number | { sketch?: number })[];
+      const at = (id: number) => list.findIndex((s) => s === id || (typeof s === "object" && s.sketch === id));
+      return (
+        <fieldset className="wide">
+          <legend>{label}</legend>
+          {sketches.map(({ id, name }) => (
+            <label key={id} className="check">
+              <input type="checkbox" checked={at(id) >= 0} onChange={(e) => onChange(e.target.checked ? [...list, id] : list.filter((_, i) => i !== at(id)))} />
+              {" "}{name}{at(id) >= 0 && ` (${at(id) + 1})`}
+            </label>
+          ))}
+        </fieldset>
+      );
+    }
+    case "plane": {
+      const plane = value as PlaneOf | undefined;
+      const on = typeof plane === "object" && "body" in plane ? `Face of ${known.get(plane.body) ?? "a body that is not there any more"}` : null;
+      const feature = typeof plane === "object" && "plane" in plane ? planes.find((p) => p.id === plane.plane || p.name === plane.plane) : null;
+      if (field.curved) return <Clicked label={label} text={on} title={field.hint} picking={picking} onPicking={onPicking} />;
+      const free = typeof plane === "object" && !feature;
       return (
         <fieldset className="wide">
           <legend>{label}</legend>
           <div className="row">
-            <select aria-label={label} value={free ? "free" : (axis ?? "")} onChange={(e) => onChange(e.target.value)}>
+            <select aria-label={label} value={feature ? feature.id : free ? "free" : ((plane as string | undefined) ?? "")}
+              onChange={({ target: { value } }) => onChange(["XY", "XZ", "YZ"].includes(value) ? value : { plane: Number(value) })}>
+              {!plane && <option value="" disabled>None yet</option>}
+              {free && <option value="free">{on ?? ("plane" in plane ? LOST : "Another plane")}</option>}
+              {["XY", "XZ", "YZ"].map((p) => <option key={p} value={p}>{p}</option>)}
+              {planes.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+            </select>
+            <button type="button" className="chosen" aria-label={`Click the ${label.toLowerCase()}`} aria-pressed={picking} title={field.hint} onClick={onPicking}>Click it</button>
+          </div>
+        </fieldset>
+      );
+    }
+    case "spot":
+      return <Clicked label={label} text={value ? "Chosen" : null} title={field.hint} picking={picking} onPicking={onPicking} />;
+    case "axis": {
+      const axis = value as Axis | undefined;
+      const feature = typeof axis === "object" && "feature" in axis ? axes.find((a) => a.id === axis.feature || a.name === axis.feature) : null;
+      const free = typeof axis === "object" && !feature;
+      const what = !free ? "" : "line" in axis ? "Line of the sketch" : "edge" in axis ? `Edge of ${known.get(axis.edge.body) ?? "a lost body"}`
+        : "face" in axis ? `Face of ${known.get(axis.face.body) ?? "a lost body"}` : "feature" in axis ? LOST : "Another axis";
+      return (
+        <fieldset className="wide">
+          <legend>{label}</legend>
+          <div className="row">
+            <select aria-label={label} value={feature ? feature.id : free ? "free" : ((axis as string | undefined) ?? "")}
+              onChange={({ target: { value } }) => onChange(["X", "Y", "Z"].includes(value) ? value : { feature: Number(value) })}>
               {!axis && <option value="" disabled>None</option>}
-              {free && <option value="free">{"line" in axis ? "Line of the sketch" : "Another axis"}</option>}
+              {free && <option value="free">{what}</option>}
               {["X", "Y", "Z"].map((a) => <option key={a} value={a}>{a}</option>)}
+              {axes.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
             </select>
             <button type="button" className="chosen" aria-pressed={picking} title={field.hint} onClick={onPicking}>Click a line</button>
           </div>
@@ -413,21 +534,17 @@ function Input({ field, value, bodies, known, sketches, sketch, parts, picking, 
     }
     case "object": {
       const to = value as To | undefined;
-      const name = !to ? "Click in the view"
-        : "part" in to ? (parts.find((p) => p.id === to.part)?.name ?? "It is not there any more")
-          : `${to.faces ? "A face of " : ""}${known.get(to.body) ?? "a body that is not there any more"}`;
-      return (
-        <fieldset className="wide">
-          <legend>{label}</legend>
-          <div className="row">
-            <button type="button" className="chosen" aria-pressed={picking} title={field.hint} onClick={onPicking}>{name}</button>
-          </div>
-        </fieldset>
-      );
+      const plane = to && "plane" in to ? to.plane : null;
+      const name = !to ? null
+        : plane ? (typeof plane === "string" ? plane : "plane" in plane ? (planes.find((p) => p.id === plane.plane || p.name === plane.plane)?.name ?? LOST) : "A plane")
+          : "part" in to ? (parts.find((p) => p.id === to.part)?.name ?? LOST)
+            : `${"faces" in to ? "A face of " : ""}${known.get((to as On).body) ?? "a body that is not there any more"}`;
+      return <Clicked label={label} text={name} title={field.hint} picking={picking} onPicking={onPicking} />;
     }
     default: {
-      const list = (value ?? []) as (number | string)[];
-      const names = field.type === "bodies" ? list.map((b) => known.get(b) ?? "one that is not there any more").join(", ")
+      const list = (value ?? []) as Tools;
+      const names = field.type === "bodies"
+        ? list.map((b) => (typeof b === "object" ? parts.find((p) => p.id === b.part)?.name : known.get(b)) ?? "one that is not there any more").join(", ")
         : field.type === "profiles" && sketch ? `${list.length} of ${sketch.profiles.length} chosen` : `${list.length} chosen`;
       return (
         <fieldset className="wide">
@@ -443,6 +560,18 @@ function Input({ field, value, bodies, known, sketches, sketch, parts, picking, 
       );
     }
   }
+}
+
+/** What a click has chosen. */
+function Clicked({ label, text, title, picking, onPicking }: { label: string; text: string | null; title: string; picking: boolean; onPicking: () => void }) {
+  return (
+    <fieldset className="wide">
+      <legend>{label}</legend>
+      <div className="row">
+        <button type="button" className="chosen" aria-pressed={picking} title={title} onClick={onPicking}>{text ?? "Click in the view"}</button>
+      </div>
+    </fieldset>
+  );
 }
 
 /** A number or an expression. It counts while it is typed. */

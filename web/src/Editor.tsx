@@ -24,7 +24,7 @@ import {
 import { number } from "./App";
 import { AreaTools } from "./AreaTools";
 import { FeatureDialog, type Tool } from "./FeatureDialog";
-import { KINDS } from "./features";
+import { featureIcon, KINDS, kindOf, type Menu } from "./features";
 import { HeatMap, useHeat, type HeatAt } from "./HeatMap";
 import { Icon } from "./icons";
 import { ACCEPT, ImportDialog, useImport } from "./Import";
@@ -35,6 +35,7 @@ import { ScanTools } from "./ScanTools";
 import { DrawSketch, StartSketch } from "./SketchPanel";
 import { newSection, Section, useSection, type SectionAt } from "./Section";
 import { Simulations } from "./Simulations";
+import { Parameters } from "./Parameters";
 import { PartMenu, type MenuAt } from "./PartMenu";
 import { Item, Popup, type At } from "./Popup";
 import { Timeline } from "./Timeline";
@@ -94,7 +95,7 @@ export function Editor({ id, leave, onLoggedOut }: {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [connected, setConnected] = useState(true);
   const [files, setFiles] = useState<File[]>([]);
-  const [panel, setPanel] = useState<"tunnel" | "measure" | "section" | "heat" | "scan" | "area" | "move" | "feature" | "sketch" | null>(null);
+  const [panel, setPanel] = useState<"tunnel" | "measure" | "section" | "heat" | "scan" | "area" | "move" | "feature" | "sketch" | "parameters" | null>(null);
   const [cut, setCut] = useState<SectionAt | null>(null);
   const [heat, setHeat] = useState<HeatAt | null>(null);
   const [menu, setMenu] = useState<MenuAt | null>(null);
@@ -102,7 +103,7 @@ export function Editor({ id, leave, onLoggedOut }: {
   const [tool, setTool] = useState<Tool & { opened: number }>({ type: "", opened: 0 });
   /** The sketch in its panel; null while its plane is chosen. */
   const [drawing, setDrawing] = useState<number | null>(null);
-  const [kinds, setKinds] = useState<(At & { menu: "Create" | "Modify" }) | null>(null);
+  const [kinds, setKinds] = useState<(At & { menu: Menu }) | null>(null);
   const [navigation, setNavigation] = useState(remembered);
   const latest = useRef<Project | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
@@ -436,10 +437,12 @@ export function Editor({ id, leave, onLoggedOut }: {
     remember(next);
   };
   const { scheme } = navigation;
-  const edit = ({ id, type, name, params, status }: Feature) =>
-    type === "sketch" ? (status === "ok" || status === "error" ? void draw(id) : tell(`“${name}” is ${status.replace("_", " ")}. Bring it back first.`, "warning"))
-    : params ? model({ type, edit: id }) : tell(`“${name}” can be edited in the desktop application, not here yet.`, "warning");
-  const kindMenu = (menu: "Create" | "Modify", icon: string, title: string) => (
+  const edit = (feature: Feature) => {
+    const { id, type, name, params, status } = feature;
+    return type === "sketch" ? (status === "ok" || status === "error" ? void draw(id) : tell(`“${name}” is ${status.replace("_", " ")}. Bring it back first.`, "warning"))
+    : params ? model({ type: kindOf(feature), edit: id }) : tell(`“${name}” can be edited in the desktop application, not here yet.`, "warning");
+  };
+  const kindMenu = (menu: Menu, icon: string, title: string) => (
     <button className="tool named" aria-haspopup="menu" title={title}
       onClick={(e) => setKinds({ menu, x: e.currentTarget.getBoundingClientRect().left, y: e.currentTarget.getBoundingClientRect().bottom + 4 })}>
       <Icon name={icon} /> {menu}
@@ -504,6 +507,7 @@ export function Editor({ id, leave, onLoggedOut }: {
         </button>
         {kindMenu("Create", "box", "Draw a sketch or make a solid")}
         {kindMenu("Modify", "fillet", "Change a body")}
+        {kindMenu("Construct", "plane", "Make a plane or an axis to work with")}
         <button className="tool named" aria-pressed={panel === "measure"} title="Measure (I)" onClick={() => toggle("measure")}>
           <Icon name="measure" /> Measure
         </button>
@@ -630,6 +634,8 @@ export function Editor({ id, leave, onLoggedOut }: {
           view={view} onRun={modelled} onDone={close} onClose={close} />
       )}
 
+      {panel === "parameters" && <Parameters parameters={project.timeline.parameters} onRun={run} onClose={close} />}
+
       {panel === "sketch" && drawing === null && (
         <StartSketch project={project} section={section.plane} view={view} onRun={run} onStarted={draw} onClose={close} />
       )}
@@ -747,8 +753,9 @@ export function Editor({ id, leave, onLoggedOut }: {
         <Popup at={kinds} label={kinds.menu} onClose={() => setKinds(null)}>
           {kinds.menu === "Create" && <Item icon="sketch" label="Sketch" onClick={() => (setKinds(null), void draw(null))} />}
           {Object.entries(KINDS).filter(([, kind]) => kind.menu === kinds.menu).map(([type, kind]) => (
-            <Item key={type} icon={type} label={kind.title} onClick={() => (setKinds(null), model({ type, sketch: chosenSketch }))} />
+            <Item key={type} icon={featureIcon(type)} label={kind.title} onClick={() => (setKinds(null), model({ type, sketch: chosenSketch }))} />
           ))}
+          {kinds.menu === "Modify" && <Item icon="parameters" label="Parameters" onClick={() => (setKinds(null), setPanel("parameters"))} />}
         </Popup>
       )}
       {files.length > 0 && (

@@ -33,6 +33,7 @@ The full plan with milestones M0 to M8 is [PLAN.md](https://github.com/FlappedEa
 | Timeline, live preview, first solids | in review, see [API](api.md#features-and-the-timeline) | CAD-343 |
 | Sketches, extrude, revolve | in review, see [Browser client](client.md#sketches) | CAD-344 |
 | Constraints, dimensions, dragging and changing a sketch | in review, see [Browser client](client.md#sketches) | CAD-345 |
+| All features, construction planes and axes, user parameters | in review, see [Browser client](client.md#features) | CAD-346 |
 | Solver prototype | runs real OpenFOAM on the home server, see [Solver](solver.md) | CAD-312 |
 
 What each workflow still needs is in the [parity matrix](parity.md).
