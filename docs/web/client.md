@@ -7,7 +7,8 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
 
 ## What works
 
-- Log in (unless the server works without a login), create and open projects.
+- Wait for the project list or a login prompt. Sign in if needed, then create or open a project.
+  If the list fails to load, use *Retry* to request it again.
 - Import by button or by dropping a file on the window. STL, OBJ, PLY and BREP files carry no unit, so the import
   asks.
   Several files are uploaded and read one after another; a bar shows the progress and *Cancel* drops the rest. A damaged file
