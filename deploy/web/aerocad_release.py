@@ -367,8 +367,9 @@ class Staging:
 
     @contextlib.contextmanager
     def no_new_run(self):
-        """Keeps the solver from taking a run. Yields the run that is going on, or nothing. The same lock is
-        held by solver.sh from before it takes a run until its result is written."""
+        """Keeps the solver from taking a run. Yields nothing only while this holds the lock and the solver has
+        no run; otherwise what keeps it busy, and then it must be left alone. The same lock is held by
+        solver.sh from before it takes a run until its result is written."""
         path = self.root / "jobs" / "claim.lock"
         with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o644)) as f:
             os.chown(path, UID, UID)
@@ -377,13 +378,18 @@ class Staging:
                     fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     break
                 except BlockingIOError:
-                    if self.solver_run():
-                        break
+                    # Once: this run can end at any moment, and without the lock the next one is taken.
+                    if busy := self.solver_run():
+                        yield busy
+                        return
                     time.sleep(0.1)  # it is just looking, or about to name the run
             else:
                 yield "that was just taken"
                 return
-            yield self.solver_run()
+            # A solver that has ended can have left a name behind. One from before this lock (0aa162b)
+            # works without holding it.
+            info = self.inspect("-solver")
+            yield self.solver_run() if info and info["State"]["Status"] == "running" else ""
 
     def update_solver(self, release: Release):
         """A run keeps the solver it started with: nothing here interrupts one."""
@@ -393,7 +399,7 @@ class Staging:
             if info:
                 with self.no_new_run() as busy:
                     need(
-                        not (up and busy),
+                        not busy,
                         f"The simulation {busy} is running. Turn the solver off when it has ended",
                     )
                     self.compose(release, "--profile", "solver", "rm", "--stop", "--force", "solver")
@@ -411,7 +417,7 @@ class Staging:
             self.compose(release, "--profile", "solver", "pull", "--quiet", "solver", timeout=3600)
             # Only now, because a run can start while the image is downloaded.
             with self.no_new_run() as busy:
-                if up and busy:
+                if busy:
                     say(
                         f"The simulation {busy} is running and keeps its solver. Run this again when it has ended"
                     )
