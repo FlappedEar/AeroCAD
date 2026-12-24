@@ -18,6 +18,7 @@ import {
 import { bytes, number } from "./App";
 import { Icon } from "./icons";
 import { Measure } from "./Measure";
+import { describe, remember, remembered, SCHEMES, type Navigation, type Scheme } from "./navigation";
 import { ScanTools } from "./ScanTools";
 import { newSection, Section, useSection, type SectionAt } from "./Section";
 import { Simulations } from "./Simulations";
@@ -54,6 +55,7 @@ export function Editor({ id, leave, onLoggedOut }: {
   const [panel, setPanel] = useState<"tunnel" | "measure" | "section" | "scan" | null>(null);
   const [cut, setCut] = useState<SectionAt | null>(null);
   const [menu, setMenu] = useState<MenuAt | null>(null);
+  const [navigation, setNavigation] = useState(remembered);
   const latest = useRef<Project | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const picker = useRef<HTMLInputElement>(null);
@@ -273,6 +275,12 @@ export function Editor({ id, leave, onLoggedOut }: {
       </main>
     );
 
+  const navigate = (change: Partial<Navigation>) => {
+    const next = { ...navigation, ...change };
+    setNavigation(next);
+    remember(next);
+  };
+  const { orthographic, scheme } = navigation;
   const toggle = (name: typeof panel) => setPanel(panel === name ? null : name);
   const endSection = () => {
     setCut(null);
@@ -319,6 +327,11 @@ export function Editor({ id, leave, onLoggedOut }: {
         </button>
         <button className="tool" aria-label="Fit all" title="Fit all (F6)" onClick={() => view.current?.fit()}>
           <Icon name="fit" />
+        </button>
+        <button className="tool" aria-label="Orthographic" aria-pressed={orthographic}
+          title={orthographic ? "Orthographic (click for perspective)" : "Perspective (click for orthographic)"}
+          onClick={() => navigate({ orthographic: !orthographic })}>
+          <Icon name={orthographic ? "ortho" : "perspective"} />
         </button>
         <button className="tool" aria-pressed={panel === "measure"} title="Measure (I)" onClick={() => toggle("measure")}>
           <Icon name="measure" /> Measure
@@ -396,7 +409,7 @@ export function Editor({ id, leave, onLoggedOut }: {
         )}
       </aside>
 
-      <Viewport project={project} selected={selected} onSelect={setSelected} view={view}
+      <Viewport project={project} selected={selected} onSelect={setSelected} view={view} navigation={navigation}
         onMenu={(at) => {
           setSelected(at.part);
           setMenu(at);
@@ -456,7 +469,13 @@ export function Editor({ id, leave, onLoggedOut }: {
         <span>Units: mm</span>
         <span>Z up</span>
         <span className="spacer" />
-        <span>Right drag: orbit. Shift + right drag or middle drag: pan. Wheel: zoom.</span>
+        <span className="hint-text">{describe(scheme, MAC ? "Cmd" : "Ctrl")}</span>
+        <label>
+          Mouse{" "}
+          <select value={scheme} onChange={(e) => navigate({ scheme: e.target.value as Scheme })}>
+            {Object.entries(SCHEMES).map(([value, { name }]) => <option key={value} value={value}>{name}</option>)}
+          </select>
+        </label>
       </footer>
 
       <input

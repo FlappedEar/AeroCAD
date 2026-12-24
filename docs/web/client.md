@@ -55,6 +55,7 @@ The same as in the desktop application ([UI](../ui.md)):
 | Right drag | Orbit about the point under the pointer |
 | Middle drag, Shift + right drag | Pan |
 | Shift + middle drag | Orbit |
+| One finger, two fingers, tap | Orbit; pan and zoom; select |
 | Wheel, trackpad pinch | Zoom towards the pointer |
 | Double click | Fit the part; on the background, fit all |
 | F6, F2, V, Delete | Fit all, rename, show or hide, delete |
@@ -66,7 +67,13 @@ The **ViewCube** at the top right shows where the view looks from. A click on a 
 there with the whole model in the picture, a drag orbits, the arrows turn by 90° and the house returns to the start
 view. Its faces are reached with Tab.
 
-Parallel projection, other navigation schemes and touch gestures are not there yet.
+The button next to *Fit all* changes between perspective and **orthographic** view; the model keeps its size on the
+screen. The list *Mouse* in the status bar sets what the middle button does: Fusion (the table above), SolidWorks
+(orbit, Ctrl pans, Shift zooms) or Blender (orbit, Shift pans, Ctrl zooms); on a Mac, Cmd works like Ctrl. The browser
+remembers both. The rows for the right button and the wheel are the same in every scheme.
+
+The desktop application's tools for the left button, its reversed directions and swiping with two fingers on a
+touchpad to pan are not there yet.
 
 ## Drawing big scans
 

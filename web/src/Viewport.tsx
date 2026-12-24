@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { ApiError, fetchMesh, type Part, type Project } from "./api";
 import { bytes, number } from "./App";
+import type { Navigation } from "./navigation";
 import { View } from "./view";
 import { turnCube, ViewCube } from "./ViewCube";
 
@@ -23,8 +24,9 @@ export function Viewport(props: {
   onMenu: (at: { part: number; x: number; y: number }) => void;
   onError: (message: string) => void;
   view: RefObject<View | null>;
+  navigation: Navigation;
 }) {
-  const { project, selected, view } = props;
+  const { project, selected, view, navigation } = props;
   const host = useRef<HTMLDivElement>(null);
   const cube = useRef<HTMLDivElement>(null);
   const loaded = useRef(new Map<number, Loaded>());
@@ -118,6 +120,11 @@ export function Viewport(props: {
   }, [project, full, view]);
 
   useEffect(() => view.current?.select(selected), [selected, view]);
+  useEffect(() => {
+    if (!view.current) return;
+    view.current.project(navigation.orthographic);
+    view.current.scheme = navigation.scheme;
+  }, [navigation, view]);
 
   const visible = project.parts.filter((p) => p.visible);
   const shown = visible.reduce((sum, p) => sum + (detail.get(p.id)?.shown ?? 0), 0);
