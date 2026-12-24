@@ -643,7 +643,8 @@ TEST_CASE("An area is selected on the original geometry", "[worker]")
     fs::remove(file);
 
     // The part in front is painted, and only it; what a section cuts away is not there.
-    const auto dome = execute(worker, "document.import", {{"path", models + "dome.step"}}).at("id").get<std::uint64_t>();
+    const auto dome =
+        execute(worker, "document.import", {{"path", models + "dome.step"}}).at("id").get<std::uint64_t>();
     execute(worker, "part.transform", {{"id", dome}, {"translate", {0, 0, 200}}});
     const auto hits = [&](Json params) { return execute(worker, "selection.pick_region", params).at("id"); };
     const Json middle{{"view", flat}, {"path", {{0.5, 0.5}}}};
@@ -654,7 +655,8 @@ TEST_CASE("An area is selected on the original geometry", "[worker]")
 
     Json beside = middle;
     beside["view"]["eye"] = {5000, 0, 500};
-    const Frame missed = ask(worker, {{"id", 5}, {"op", "execute"}, {"name", "selection.pick_region"}, {"params", beside}});
+    const Frame missed =
+        ask(worker, {{"id", 5}, {"op", "execute"}, {"name", "selection.pick_region"}, {"params", beside}});
     CHECK(missed.header.at("error") == "There is no surface at this point");
 }
 
@@ -664,9 +666,8 @@ TEST_CASE("A surface is fitted beside other requests and applied only while it s
     const auto scan = execute(worker, "document.import", {{"path", kScan}}).at("id").get<std::uint64_t>();
     const auto send = [&](Json header) { return ask(worker, std::move(header)).header; };
     const Json regions{{"op", "begin"}, {"name", "surface.fit_regions"}, {"params", {{"id", scan}}}};
-    const Json smooth{{"op", "begin"},
-                      {"name", "surface.fit_selection"},
-                      {"params", {{"id", scan}, {"tolerance", 0.5}}}};
+    const Json smooth{
+        {"op", "begin"}, {"name", "surface.fit_selection"}, {"params", {{"id", scan}, {"tolerance", 0.5}}}};
     const auto wait = [&] {
         for (int i = 0; i < 6000; ++i) {
             const Json status = send({{"op", "poll"}});
@@ -741,9 +742,8 @@ TEST_CASE("A file is read beside other requests", "[worker]")
     Worker worker;
     const auto send = [&](Json header) { return ask(worker, std::move(header)).header; };
     const auto read = [&](const std::string& path, const std::string& units) {
-        REQUIRE(send({{"op", "begin"},
-                      {"name", "document.import"},
-                      {"params", {{"path", path}, {"units", units}}}}).at("ok") == true);
+        REQUIRE(send({{"op", "begin"}, {"name", "document.import"}, {"params", {{"path", path}, {"units", units}}}})
+                    .at("ok") == true);
         while (send({{"op", "poll"}}).at("data").at("running") == true)
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
     };
