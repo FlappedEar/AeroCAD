@@ -131,6 +131,16 @@ picture are `[x, y]` from 0 to 1, left to right and top to bottom. The engine fi
 and return it as `id`; with `section` they pass through what is cut away. The state of a part has `selection`:
 `triangles`, `area` and a `digest` that changes with it, or `null`.
 
+## Surfaces
+
+These take a part with exact geometry, usually a [fitted surface](#tasks). Each is one step of the history and a step of the
+timeline, and returns the `id` of the new part.
+
+| Action | Fields | New part |
+|---|---|---|
+| `offset_surface` | `part`, `distance` (mm along the side the surface faces, negative against it, not 0) | the surface, moved |
+| `thicken_surface` | `part`, `thickness` (mm), `side` (`outside`, `inside`, `both`; `outside` when left out) | a closed solid. The surface inside it is hidden in the same step |
+
 ## Tasks
 
 What can take seconds to minutes is not a command but a task. The project can be used meanwhile; one task at a time (409
@@ -151,7 +161,9 @@ read or the import is cancelled, the upload is deleted. (The command `import` do
 | `kind` | `smooth`: one surface on the selected area (at most 200 000 triangles). `patches`: surfaces between the sharp edges of the area, or of the whole part when nothing is selected, sewn together |
 | `part` | the scan |
 | `tolerance` | how far the surface may be from the scan, in mm; 0.25 when left out |
+| `method` | for `smooth`: how the area is laid flat. `unfold` follows any bend, `plane` has no folds, `auto` tries `unfold` first; `auto` when left out |
 | `creaseAngle` | for `patches`: where neighbouring triangles bend more than this many degrees a patch ends; 30 when left out |
+| `blendRings` | for `patches`: how many rings of triangles past its seam a patch is fitted to, so that neighbours meet smoothly; 0 to 50, 6 when left out |
 
 `triangles` is what is fitted, `done` counts patches, and `result` also has `maxDeviation`. The surface is added only when the
 scan, its selection and the options are still those that were fitted; other changes, such as a new name, do not matter.

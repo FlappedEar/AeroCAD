@@ -13,7 +13,7 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from .actions import FIT_REPORT, Import, ImportFile, _Action, _Task, to_command, to_task
+from .actions import FIT_REPORT, Import, ImportFile, _Action, _Task, follow_up, to_command, to_task
 from .config import Settings
 from .errors import ApiError, not_found
 from .store import Store, copy_revision, file_digest
@@ -376,7 +376,9 @@ class Sessions:
                 return answer
             self.require_current(s, expected)
             command, params = to_command(action, project, self.store, s.state)
-            data, failure = await self._change(s, worker, "execute", name=command, params=params)
+            data, failure = await self._change(
+                s, worker, "execute", name=command, params=params, then=follow_up(action)
+            )
             result = {k: data[k] for k in action.reports if k in data}
             if isinstance(action, Import):
                 result["warnings"] = [self.public(w) for w in data.get("warnings", [])]

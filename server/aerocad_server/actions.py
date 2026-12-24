@@ -230,6 +230,25 @@ class ClearSelection(_Action):
     part: PartId
 
 
+class OffsetSurface(_Action):
+    """A copy of a surface, moved along its normal; a negative distance is against it."""
+
+    action: Literal["offset_surface"]
+    part: PartId
+    distance: Annotated[float, Field(ge=-1e4, le=1e4, allow_inf_nan=False)]
+    reports = ("id",)
+
+
+class ThickenSurface(_Action):
+    """A closed solid. The surface is hidden in the same step, because the solid covers it."""
+
+    action: Literal["thicken_surface"]
+    part: PartId
+    thickness: Annotated[float, Field(gt=0, le=1e4, allow_inf_nan=False)]
+    side: Literal["outside", "inside", "both"] = "outside"
+    reports = ("id",)
+
+
 class _Task(BaseModel):
     """Takes seconds to minutes, so it runs beside the actions (Sessions.begin)."""
 
@@ -248,7 +267,11 @@ class FitSurface(_Task):
     kind: Literal["smooth", "patches"]
     part: PartId
     tolerance: Annotated[float, Field(ge=1e-4, le=1e3, allow_inf_nan=False)] = 0.25
+    #: Of a smooth surface: how the area is laid flat.
+    method: Literal["auto", "plane", "unfold"] = "auto"
+    #: Of patches: where they split, and how many rings of triangles past its seam each is fitted to.
     creaseAngle: Annotated[float, Field(ge=1, le=180, allow_inf_nan=False)] = 30.0
+    blendRings: Annotated[int, Field(ge=0, le=50)] = 6
 
 
 Task = Annotated[ImportFile | FitSurface, Field(discriminator="kind")]
@@ -263,10 +286,10 @@ def to_task(task: _Task, project: str, store: Store) -> tuple[str, dict, dict]:
             path = store.asset_path(project, task.asset)
             return "document.import", {"path": str(path), "units": task.units}, {"file": path.name}
         case FitSurface(kind="smooth"):
-            params = {"id": task.part, "tolerance": task.tolerance}
+            params = {"id": task.part, **task.model_dump(include={"tolerance", "method"})}
             return "surface.fit_selection", params, {"part": task.part}
         case FitSurface():
-            params = {"id": task.part, "tolerance": task.tolerance, "creaseAngle": task.creaseAngle}
+            params = {"id": task.part, **task.model_dump(include={"tolerance", "creaseAngle", "blendRings"})}
             return "surface.fit_regions", params, {"part": task.part}
     raise ApiError(400, "unknown_task", "Unknown task")
 
@@ -301,6 +324,8 @@ Action = Annotated[
     | GrowSelection
     | InvertSelection
     | ClearSelection
+    | OffsetSurface
+    | ThickenSurface
     | Undo
     | Redo,
     Field(discriminator="action"),
@@ -364,11 +389,22 @@ def to_command(action: _Action, project: str, store: Store, state: dict) -> tupl
             return "selection.invert", {"id": action.part}
         case ClearSelection():
             return "selection.clear", {"id": action.part}
+        case OffsetSurface():
+            return "surface.offset", {"id": action.part, "distance": action.distance}
+        case ThickenSurface():
+            return "surface.thicken", {"id": action.part, "thickness": action.thickness, "side": action.side}
         case Undo():
             return "edit.undo", {}
         case Redo():
             return "edit.redo", {}
     raise ApiError(400, "unknown_action", "Unknown action")
+
+
+def follow_up(action: _Action) -> list[dict]:
+    """Commands that become one step of the history with that of the action."""
+    if isinstance(action, ThickenSurface):
+        return [{"name": "part.set_visible", "params": {"id": action.part, "visible": False}}]
+    return []
 
 
 def asset_name(text: str) -> str:

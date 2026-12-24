@@ -52,6 +52,11 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
   progress and has *Cancel*; work in the project goes on, and the fit goes on when the browser is closed. As in the desktop
   application the scan is hidden after *Smooth surface*. Cancelling patches of a whole scan can take some seconds: patches
   that were begun are ended first.
+- What the fit offers besides the tolerance: the angle at which patches split, *Blend rings* (how far patches reach past
+  their seams to meet smoothly) and the *Method* that lays the area flat for a smooth surface.
+- Offset and thicken a fitted surface: *Offset or thicken* in the menu of the part, or in the same panel. *Offset* makes a
+  copy at a distance, for example a clearance to a body. *Thicken* makes a closed solid and hides the surface inside it;
+  one undo takes both back.
 - Unsaved changes are copied within a minute and when the server stops or is updated. After a crash or a restart the
   last save opens and a message offers the copy: *Restore* continues with it as an unsaved change, *Discard* deletes
   it. Until then it is kept, also when the work goes on or is saved.

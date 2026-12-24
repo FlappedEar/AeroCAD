@@ -21,7 +21,7 @@ State: **done** (browser test in `web/tests`), **planned** (milestone of [PLAN.m
 | Mesh checks and repair | `mesh.*`, `part.check/convert_units/face_orientation` | cached checks in the background, size and open-mesh warnings (`AppController`) | M3 | done, except size warnings and face orientation |
 | Align, calibrate, transform, scale | `part.align/calibrate/transform/scale` | gizmo, point picking (`TransformGizmo`, `ScanPanel`) | M3 | done with picked points and numbers (gizmo, free scale factor planned) |
 | Region selection | `selection.*` | live brush preview, lasso capture (`AppController`, `SelectionToolbar`) | M3 | done; the preview is the stroke, not the triangles |
-| Surface fitting | `surface.fit_selection/fit_regions/offset/thicken` | background fit with staging, progress, cancel, stale results (`ScanController`) | M3 | done: smooth and patches (offset, thicken, fit method and blend rings planned) |
+| Surface fitting | `surface.fit_selection/fit_regions/offset/thicken` | background fit with staging, progress, cancel, stale results (`ScanController`) | M3 | done |
 | Measure and inspect | `inspect.*`, `geometry.measure` | measure panel, section display, heat maps (`InspectGeometry`) | M3 | started: measure, section (kept dimensions, heat maps planned) |
 | Sketch | `sketch.*`, `frame.*` | the whole overlay: drawing, snapping, inference, trim preview, constraint glyphs (`SketchOverlay`, `SketchConstraintLayer`) | M4 | planned |
 | Solids and timeline | `feature.*`, `timeline.*`, `parameter.*`, `body.*` | feature dialogs, live preview, face and edge picking (`FeatureDialog`, `TimelineBar`) | M4 | planned |

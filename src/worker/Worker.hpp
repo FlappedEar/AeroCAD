@@ -21,13 +21,14 @@
 namespace aerocad::worker {
 
 /// Bumped when a request or response changes in a way an older gateway would misread.
-inline constexpr int kProtocolVersion = 6;
+inline constexpr int kProtocolVersion = 7;
 
 /// Answers the gateway's requests on one live Session, in order. Requests:
 ///
 ///   {id, op: "hello"}                           versions of the protocol, build and formats
 ///   {id, op: "state"}                           project, history and parts with geometry digests
-///   {id, op: "execute", name, params}           a command of the engine
+///   {id, op: "execute", name, params, then?}    a command of the engine; `then` lists more of them
+///                                               ({name, params}) that become one undo step with it
 ///   {id, op: "mesh", part, maxTriangles}        one part as a MeshBuffer (0 = full detail)
 ///   {id, op: "measure", picks: [pick, pick?], section?}   inspect.measure of what one or two rays hit
 ///   {id, op: "section", origin, normal}         the cut through the visible parts as a MeshBuffer
@@ -123,6 +124,7 @@ private:
     void endTask();
 
     [[nodiscard]] nlohmann::json run(const std::string& name, nlohmann::json params);
+    [[nodiscard]] nlohmann::json runTogether(const nlohmann::json& request);
     [[nodiscard]] const Isolation* isolation() const;
     [[nodiscard]] const std::string& digestOf(const model::Part& part);
     [[nodiscard]] nlohmann::json state();

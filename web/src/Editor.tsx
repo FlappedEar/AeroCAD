@@ -607,6 +607,7 @@ export function Editor({ id, leave, onLoggedOut }: {
       {menu && menuPart && (
         <PartMenu at={menu} part={menuPart} project={project} onRun={run} onIsolate={isolate}
           onRename={() => setRenaming(menuPart.id)} onFit={() => view.current?.fit(menuPart.bounds)}
+          onSurface={() => setPanel("area")}
           onClose={() => setMenu(null)} />
       )}
       {files.length > 0 && (

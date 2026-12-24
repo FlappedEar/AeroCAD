@@ -49,6 +49,46 @@ test("a smooth surface follows the selected area, and undo takes it back", async
   await shown(app, 9375);
 });
 
+test("a surface is offset and becomes a solid, one step each", async ({ app }) => {
+  await createWithScan(app, "Solid");
+  await app.getByRole("button", { name: "Top", exact: true }).first().click();
+  await app.waitForTimeout(500);
+  await app.getByRole("button", { name: "Select area" }).click();
+  const surface = panel(app).getByRole("region", { name: "Surface" });
+  await expect(surface).toHaveCount(0); // a scan has none
+  await app.keyboard.press("3");
+  await panel(app).getByLabel("Radius (mm)").fill("20");
+  const box = (await viewport(app).boundingBox())!;
+  await app.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(viewport(app)).not.toHaveAttribute("data-area", "0");
+  await panel(app).getByLabel("Tolerance (mm)").fill("0.5");
+  await panel(app).getByLabel("Method").selectOption("plane");
+  await panel(app).getByRole("button", { name: "Smooth surface" }).click();
+  await expect(part(app)).toHaveCount(2);
+  await panel(app).getByRole("button", { name: "Close" }).click();
+
+  await part(app).nth(1).click({ button: "right" });
+  await app.getByRole("menuitem", { name: "Offset or thicken" }).click();
+  await surface.getByLabel("Clearance (mm)").fill("5");
+  await surface.getByRole("button", { name: "Offset" }).click();
+  await expect(part(app)).toHaveText(["dome_scan", "dome_scan surface", "dome_scan surface offset"]);
+  await expect(app.getByTestId("part").nth(2)).toHaveClass(/selected/);
+  await app.keyboard.press("ControlOrMeta+z");
+  await expect(part(app)).toHaveCount(2);
+
+  await part(app).nth(1).click();
+  await surface.getByLabel("Thickness (mm)").fill("4");
+  await surface.getByLabel("Direction").selectOption("inside");
+  await surface.getByRole("button", { name: "Thicken" }).click();
+  await expect(part(app)).toHaveCount(3);
+  // The surface is hidden inside the solid; one undo brings it back.
+  await expect(app.getByRole("button", { name: "Show dome_scan surface", exact: true })).toBeVisible();
+  await expect(app.getByTestId("part").nth(2)).toHaveClass(/selected/);
+  await app.getByRole("button", { name: "Undo" }).click();
+  await expect(part(app)).toHaveCount(2);
+  await expect(app.getByRole("button", { name: "Hide dome_scan surface", exact: true })).toBeVisible();
+});
+
 test("a long fit leaves the project usable, goes on without the browser and can be cancelled", async ({ app, browser, server }) => {
   await app.getByLabel("Name of the new project").fill("Long fit");
   await app.keyboard.press("Enter");

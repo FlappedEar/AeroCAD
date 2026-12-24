@@ -1034,9 +1034,57 @@ def test_a_surface_is_fitted_to_the_selected_area(api):
         {"kind": "smooth"},
         {"kind": "x", "part": part},
         {"kind": "patches", "part": part, "creaseAngle": 0.0},
+        {"kind": "patches", "part": part, "blendRings": 51},
+        {"kind": "smooth", "part": part, "method": "guess"},
         {"kind": "patches", "part": part, "id": 1},
     ):
         assert error(begin(api, id, 4, "fit-request-3", **bad)) == (422, "invalid_request"), bad
+
+
+def test_a_surface_is_offset_and_thickened_in_one_step_each(api):
+    state = api.with_scan()
+    id, scan = state["id"], state["parts"][0]["id"]
+
+    def do(action, **fields):
+        return api.ok(api.command(id, api.get(id)["revision"], action=action, **fields))
+
+    def parts():
+        return [(p["name"], p["visible"]) for p in api.get(id)["parts"]]
+
+    mesh = api.command(id, 1, action="thicken_surface", part=scan, thickness=2.0)
+    assert error(mesh) == (422, "command_failed") and "no exact surface" in mesh.json()["error"]["message"]
+    do("select_brush", view=FROM_ABOVE, path=[[0.5, 0.5]], radius=15.0)
+    api.ok(begin(api, id, 2, kind="smooth", part=scan, tolerance=0.5, method="plane"))
+    fitted = ended(api, id)
+    surface = fitted["task"]["result"]["id"]
+    height = fitted["parts"][1]["bounds"]["max"][2]
+
+    offset = do("offset_surface", part=surface, distance=-2.0)
+    made = next(p for p in offset["project"]["parts"] if p["id"] == offset["result"]["id"])
+    assert made["exact"] and made["bounds"]["max"][2] == pytest.approx(height - 2, abs=0.05)
+    do("undo")
+    before = parts()
+
+    solid = do("thicken_surface", part=surface, thickness=3.0, side="both")
+    made = next(p for p in solid["project"]["parts"] if p["id"] == solid["result"]["id"])
+    assert made["bounds"]["max"][2] == pytest.approx(height + 1.5, abs=0.05)
+    # The surface inside the solid is hidden, and one undo takes both back.
+    assert [p["visible"] for p in solid["project"]["parts"]] == [True, False, True]
+    assert do("undo") and parts() == before
+    assert do("redo")["project"]["parts"][1]["visible"] is False
+
+    revision = api.get(id)["revision"]
+    assert error(api.command(id, revision, action="offset_surface", part=surface, distance=0.0)) == (
+        422,
+        "command_failed",
+    )
+    for bad in (
+        {"action": "thicken_surface", "part": surface, "thickness": 0.0},
+        {"action": "thicken_surface", "part": surface, "thickness": 2.0, "side": "up"},
+        {"action": "offset_surface", "part": surface, "distance": 1e9},
+    ):
+        assert error(api.command(id, revision, **bad)) == (422, "invalid_request"), bad
+    assert api.get(id)["revision"] == revision
 
 
 def test_a_running_fit_is_cancelled_or_discarded_and_changes_nothing(start):

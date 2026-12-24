@@ -174,6 +174,40 @@ TEST_CASE("Worker keeps the session and its history between requests", "[worker]
     CHECK(state(worker).at("parts").at(0).at("name") == "Front bumper");
 }
 
+TEST_CASE("Commands that belong together are one step, or none", "[worker]")
+{
+    Worker worker;
+    const auto id = execute(worker, "document.import", {{"path", kScan}}).at("id").get<std::uint64_t>();
+    const auto together = [&](const Json& then) {
+        const Json rename{{"id", id}, {"name", "Renamed"}};
+        return ask(worker, {{"op", "execute"}, {"name", "part.rename"}, {"params", rename}, {"then", then}}).header;
+    };
+    const Json hide{{"name", "part.set_visible"}, {"params", {{"id", id}, {"visible", false}}}};
+    const Json before = state(worker);
+
+    const Json done = together(Json::array({hide}));
+    REQUIRE(done.at("ok") == true);
+    CHECK(done.at("data").at("name") == "Renamed"); // what the first one reports
+    Json part = state(worker).at("parts").at(0);
+    CHECK((part.at("name") == "Renamed" && part.at("visible") == false));
+    execute(worker, "edit.undo");
+    CHECK(state(worker).at("parts") == before.at("parts"));
+    CHECK(state(worker).at("history").at("undoLabel") == before.at("history").at("undoLabel"));
+    execute(worker, "edit.redo");
+    part = state(worker).at("parts").at(0);
+    CHECK((part.at("name") == "Renamed" && part.at("visible") == false));
+    execute(worker, "edit.undo");
+
+    const Json missing{{"name", "part.set_visible"}, {"params", {{"id", 999}, {"visible", false}}}};
+    CHECK(together(Json::array({hide, missing})).at("ok") == false);
+    CHECK(state(worker).at("parts") == before.at("parts"));
+    CHECK(together(Json::array({hide, Json{{"name", "simulation.install_engine"}}}))
+              .at("error")
+              .get<std::string>()
+              .find("not available") != std::string::npos);
+    CHECK(state(worker).at("parts") == before.at("parts"));
+}
+
 TEST_CASE("Worker survives failing requests", "[worker]")
 {
     Worker worker;

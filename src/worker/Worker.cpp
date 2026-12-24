@@ -281,6 +281,47 @@ Json Worker::run(const std::string& name, Json params)
     return data;
 }
 
+/// The first command and those that belong to it, as one step of the history, or nothing at all.
+Json Worker::runTogether(const Json& request)
+{
+    Json commands = Json::array();
+    commands.push_back({{"name", request.at("name")}, {"params", request.value("params", Json::object())}});
+    for (const Json& command : request.value("then", Json::array()))
+        commands.push_back(command);
+    for (const Json& command : commands) {
+        const auto* info = m_session.registry().info(command.at("name").get<std::string>());
+        if (info != nullptr && isRefused(*info))
+            throw std::runtime_error("Command not available in the project worker: " + info->name);
+    }
+    auto& history = m_session.undoStack();
+    const auto before = history.snapshot();
+    std::vector<std::uint64_t> steps;
+    std::string label;
+    Json data;
+    try {
+        for (const Json& command : commands) {
+            const std::uint64_t top = history.topId();
+            Json result = run(command.at("name").get<std::string>(), command.at("params"));
+            if (history.topId() != top)
+                steps.push_back(history.topId());
+            if (data.is_null()) {
+                label = history.undoLabel();
+                data = std::move(result);
+            }
+        }
+    } catch (...) {
+        if (!steps.empty()) {
+            for (; !steps.empty() && history.topId() == steps.back(); steps.pop_back())
+                history.undo();
+            history.restore(before);
+        }
+        throw;
+    }
+    if (steps.size() > 1)
+        history.mergeIds(steps, label);
+    return data;
+}
+
 /// On while its Isolate is done, its Unisolate is not, and a part it hid is still hidden: it also
 /// ends when they have all been shown or deleted by hand.
 const Worker::Isolation* Worker::isolation() const
@@ -652,11 +693,7 @@ Frame Worker::handle(const Frame& request)
         } else if (op == "mesh") {
             response = mesh(r);
         } else if (op == "execute") {
-            const std::string name = r.at("name").get<std::string>();
-            const auto* info = m_session.registry().info(name);
-            if (info != nullptr && isRefused(*info))
-                throw std::runtime_error("Command not available in the project worker: " + name);
-            response.header["data"] = run(name, r.value("params", Json::object()));
+            response.header["data"] = runTogether(r);
         } else if (op == "measure") {
             const Json cut = r.value("section", Json());
             response.header["data"] =

@@ -26,7 +26,11 @@ export type Part = {
 
 export type Deviation = { maxDeviation: number; tolerance: number; withinTolerance: boolean };
 
-export type FitOrder = { kind: "smooth" | "patches"; part: number; tolerance: number; creaseAngle?: number };
+export type FitMethod = "auto" | "plane" | "unfold";
+export type FitOrder = { part: number; tolerance: number } & (
+  | { kind: "smooth"; method: FitMethod }
+  | { kind: "patches"; creaseAngle: number; blendRings: number }
+);
 /** What takes seconds to minutes and runs beside the commands, one at a time. */
 export type TaskOrder = FitOrder | { kind: "import"; asset: string; units: string };
 
@@ -117,12 +121,17 @@ export type Command =
   | { action: "select_lasso"; part: number; view: Look; polygon: OnScreen[]; mode: SelectionMode; visibleOnly: boolean }
   | { action: "grow_selection"; part: number; steps: number }
   | { action: "invert_selection" | "clear_selection"; part: number }
+  | { action: "offset_surface"; part: number; distance: number }
+  | { action: "thicken_surface"; part: number; thickness: number; side: Side }
   | { action: "undo" }
   | { action: "redo" };
 
+/** Where a solid grows from its surface. */
+export type Side = "outside" | "inside" | "both";
+
 /** What a command reports besides the new state; which of these depends on the command. */
 export type CommandResult = {
-  /** The part that a selection was made on. */
+  /** The part that a selection was made on, or that was added. */
   id?: number;
   filledHoles?: number;
   skippedHoles?: number;
