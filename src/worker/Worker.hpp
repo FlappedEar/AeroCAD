@@ -53,6 +53,13 @@ private:
         std::shared_ptr<const core::TriangleMesh> mesh;
     };
 
+    /// A part cut by the section plane.
+    struct Cut {
+        std::weak_ptr<const core::TriangleMesh> source;
+        std::vector<core::Polyline> curves;
+        core::TriangleMesh surface; ///< Between the closed curves, as it is drawn.
+    };
+
     /// Isolate (CAD-224): one part is shown and `hidden` are the ones it hid.
     struct Isolation {
         model::PartId id = 0;
@@ -66,6 +73,7 @@ private:
     [[nodiscard]] const std::string& digestOf(const model::Part& part);
     [[nodiscard]] nlohmann::json state();
     [[nodiscard]] Frame mesh(const nlohmann::json& request);
+    [[nodiscard]] const Cut& cutOf(const model::Part& part, const core::CutPlane& plane);
     [[nodiscard]] Frame section(const core::CutPlane& plane);
     [[nodiscard]] nlohmann::json pick(const nlohmann::json& ray, const std::optional<core::CutPlane>& cut);
     [[nodiscard]] nlohmann::json measure(const nlohmann::json& picks, const std::optional<core::CutPlane>& cut);
@@ -73,6 +81,8 @@ private:
     commands::Session m_session;
     std::map<model::PartId, Geometry> m_geometry;
     std::map<model::PartId, Reduced> m_reduced;
+    core::CutPlane m_cutPlane; ///< The plane of m_cuts.
+    std::map<model::PartId, Cut> m_cuts;
     std::vector<Isolation> m_isolations; ///< Oldest first; which one counts depends on what was undone.
 };
 
