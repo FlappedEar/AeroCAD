@@ -26,7 +26,7 @@ Every request may carry an `id`, which the response repeats. Responses have `ok`
 | `op` | Fields | Answer |
 |---|---|---|
 | `hello` | | protocol, build stamp, project format, units, up axis |
-| `state` | | `project.info`, parts with a `geometry` digest, bounds, undo history |
+| `state` | | `project.info`, parts with a `geometry` digest, bounds, undo history, `isolation` (`id`, `hidden`) or null |
 | `execute` | `name`, `params` | result of the engine command |
 | `prepareRun` | `params` of `simulation.run` | writes the OpenFOAM case into `AEROCAD_CFD_DIR` and starts nothing |
 | `mesh` | `part`, `maxTriangles` (0 = full) | layout in `data`, buffer in the payload |
@@ -35,6 +35,9 @@ Every request may carry an `id`, which the response repeats. Responses have `ok`
 `CommandEffects.cpp`). Simulation runs belong to the solver service: a worker only reads the runs in its
 `AEROCAD_CFD_DIR`. Unlike the desktop application it does not take over unfinished runs on a remote engine when it
 starts.
+
+The worker also remembers which part is isolated, by the same rules as the desktop application's window, and
+`project.save` without a `view` stores it in the project (`view.isolation`) next to the camera a desktop project brought.
 
 ## Mesh buffers
 

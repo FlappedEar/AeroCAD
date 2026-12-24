@@ -5,14 +5,16 @@
 
 import * as THREE from "three";
 import { toCreasedNormals } from "three/addons/utils/BufferGeometryUtils.js";
-import type { Bounds, Mesh } from "./api";
+import type { Bounds, Mesh, Vec3 } from "./api";
 
 const ORBIT_PER_PIXEL = THREE.MathUtils.degToRad(0.3);
 const ANIMATION_MS = 250;
 const FOV = 40;
 const UP = new THREE.Vector3(0, 0, 1);
 /** From the model to the camera in the home view: from the front right, above. */
-const HOME = new THREE.Vector3(Math.SQRT1_2, -Math.SQRT1_2, Math.tan(Math.PI / 6)).normalize();
+const HOME: Vec3 = [Math.SQRT1_2, -Math.SQRT1_2, Math.tan(Math.PI / 6)];
+/** How much of the selection colour the part under the pointer takes. */
+const HOVER_TINT = 0.35;
 /** Bigger meshes are scans: smooth shading, because their facets are only noise. */
 const FLAT_LIMIT = 400_000;
 
@@ -22,12 +24,14 @@ type Shown = {
   pick: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   exact: boolean;
   triangles: number;
+  color: string;
 };
-type Pose = { position: THREE.Vector3; rotation: THREE.Quaternion };
 type Colors = Record<"body" | "mesh" | "selected" | "edge" | "gridMinor" | "gridMajor", THREE.Color>;
 
 export class View {
   onPick: (part: number | null) => void = () => {};
+  /** A right click without a drag; the position is in the window. */
+  onMenu: (part: number, x: number, y: number) => void = () => {};
   /** Called after every frame with the camera's rotation, for the axis triad. */
   onFrame: (rotation: THREE.Quaternion) => void = () => {};
 
@@ -42,6 +46,7 @@ export class View {
   /** Distance used where the pointer is over nothing. */
   private focus = 300;
   private selected: number | null = null;
+  private hovered: number | null = null;
   private frame = 0;
   private animation = 0;
   private colors!: Colors;
@@ -61,7 +66,7 @@ export class View {
     this.scene.add(this.camera, sky);
 
     this.readColors();
-    this.setPose(this.homePose());
+    this.fit(null, HOME);
     const observer = new ResizeObserver(() => this.resize());
     observer.observe(host);
     this.stop.signal.addEventListener("abort", () => observer.disconnect());
@@ -80,7 +85,7 @@ export class View {
 
   // --- contents -----------------------------------------------------------------------
 
-  setPart(id: number, data: Mesh) {
+  setPart(id: number, data: Mesh, color: string) {
     this.removePart(id);
     const { layout } = data;
     let geometry = new THREE.BufferGeometry();
@@ -110,7 +115,7 @@ export class View {
     pick.position.copy(mesh.position);
     this.scene.add(mesh);
     this.pickScene.add(pick);
-    this.parts.set(id, { mesh, edges, pick, exact: layout.exact, triangles: layout.triangleCount });
+    this.parts.set(id, { mesh, edges, pick, exact: layout.exact, triangles: layout.triangleCount, color });
     this.paint();
   }
 
@@ -137,6 +142,21 @@ export class View {
     part.mesh.visible = part.pick.visible = visible;
     if (part.edges) part.edges.visible = visible;
     this.requestFrame();
+  }
+
+  setColor(id: number, color: string) {
+    const part = this.parts.get(id);
+    if (!part || part.color === color) return;
+    part.color = color;
+    this.paint();
+  }
+
+  private hover(id: number | null) {
+    if (this.hovered === id) return;
+    this.hovered = id;
+    this.host.dataset.hovered = id === null ? "" : String(id); // for browser tests
+    this.host.style.cursor = id === null ? "" : "pointer";
+    this.paint();
   }
 
   select(id: number | null) {
@@ -173,8 +193,11 @@ export class View {
 
   private paint() {
     for (const [id, part] of this.parts) {
-      const plain = part.exact ? this.colors.body : this.colors.mesh;
-      part.mesh.material.color.copy(id === this.selected ? this.colors.selected : plain);
+      const color = part.mesh.material.color;
+      if (id === this.selected) color.copy(this.colors.selected);
+      else if (part.color) color.set(part.color);
+      else color.copy(part.exact ? this.colors.body : this.colors.mesh);
+      if (id === this.hovered && id !== this.selected) color.lerp(this.colors.selected, HOVER_TINT);
       if (part.edges) (part.edges.material as THREE.LineBasicMaterial).color.copy(this.colors.edge);
     }
     this.requestFrame();
@@ -208,59 +231,77 @@ export class View {
 
   // --- camera -------------------------------------------------------------------------
 
-  /** Fits the given bounds, or everything. `home` also turns to the start view. */
-  fit(bounds: Bounds | null = null, home = false) {
+  /** Fits the given bounds, or everything. `from` also turns the view: the direction from the model to the camera. */
+  fit(bounds: Bounds | null = null, from?: Vec3) {
     const target = sphere(bounds) ?? this.bounds;
-    const pose = home ? this.homePose() : this.pose();
     const vertical = THREE.MathUtils.degToRad(FOV) / 2;
     const half = Math.min(vertical, Math.atan(Math.tan(vertical) * this.camera.aspect));
-    const distance = (target.radius / Math.sin(half)) * 1.05;
-    pose.position.copy(target.center).addScaledVector(forward(pose.rotation), -distance);
-    this.focus = distance;
-    this.animateTo(pose);
+    this.moveTo(from ? facing(from) : this.camera.quaternion, target.center, (target.radius / Math.sin(half)) * 1.05);
   }
 
-  private homePose(): Pose {
-    const matrix = new THREE.Matrix4().lookAt(HOME, new THREE.Vector3(), UP);
-    const position = this.bounds.center.clone().addScaledVector(HOME, this.focus);
-    return { position, rotation: new THREE.Quaternion().setFromRotationMatrix(matrix) };
+  /** The start view, or the standard view of a side, edge or corner of the ViewCube. */
+  look(from: Vec3 = HOME) {
+    this.fit(null, from);
   }
 
-  private pose = (): Pose => ({
-    position: this.camera.position.clone(),
-    rotation: this.camera.quaternion.clone(),
-  });
-
-  private setPose(pose: Pose) {
-    this.camera.position.copy(pose.position);
-    this.camera.quaternion.copy(pose.rotation);
-    this.requestFrame();
+  /** Turns by quarter turns: `right` shows more of the model's right side, `up` more of its top. */
+  turn(right: number, up: number) {
+    const quarter = Math.PI / 2;
+    const turn = this.turning(right * quarter, -up * quarter);
+    const depth = this.depth();
+    // About the middle of the picture at the depth of the model.
+    const target = forward(this.camera.quaternion).multiplyScalar(depth).add(this.camera.position);
+    this.moveTo(turn.multiply(this.camera.quaternion), target, depth);
   }
 
-  private animateTo(end: Pose) {
+  /** A drag on the ViewCube, in pixels. */
+  drag(dx: number, dy: number) {
     cancelAnimationFrame(this.animation);
-    const start = this.pose();
+    this.orbit(dx, dy, this.bounds.center);
+  }
+
+  /** Distance to the middle of the model along the view. */
+  private depth() {
+    const depth = this.bounds.center.clone().sub(this.camera.position).dot(forward(this.camera.quaternion));
+    return Math.max(depth, this.bounds.radius * 0.1);
+  }
+
+  /** Swings the camera about the model instead of taking the straight way through it. */
+  private moveTo(rotation: THREE.Quaternion, target: THREE.Vector3, distance: number) {
+    cancelAnimationFrame(this.animation);
+    const { position, quaternion } = this.camera;
+    const start = { rotation: quaternion.clone(), distance: this.depth(), target: position.clone() };
+    start.target.addScaledVector(forward(start.rotation), start.distance);
+    const end = { rotation: rotation.clone(), target: target.clone() };
+    this.focus = distance;
     const from = performance.now();
     const step = () => {
       const t = Math.min((performance.now() - from) / ANIMATION_MS, 1);
       const s = t * t * (3 - 2 * t);
-      this.setPose({
-        position: start.position.clone().lerp(end.position, s),
-        rotation: start.rotation.clone().slerp(end.rotation, s),
-      });
+      quaternion.slerpQuaternions(start.rotation, end.rotation, s);
+      position
+        .lerpVectors(start.target, end.target, s)
+        .addScaledVector(forward(quaternion), -THREE.MathUtils.lerp(start.distance, distance, s));
+      this.requestFrame();
       if (t < 1) this.animation = requestAnimationFrame(step);
     };
     step();
   }
 
-  private orbit(dx: number, dy: number, pivot: THREE.Vector3) {
-    const { position, quaternion } = this.camera;
+  /** The rotation of the camera for a turn about the vertical and then up or down, in radians. */
+  private turning(yaw: number, pitch: number) {
+    const { quaternion } = this.camera;
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(quaternion);
     // Upside down, a drag to the right must still turn the model to the right.
-    const upright = new THREE.Vector3(0, 1, 0).applyQuaternion(quaternion).z >= 0 ? 1 : -1;
-    const turn = new THREE.Quaternion()
-      .setFromAxisAngle(UP, -dx * ORBIT_PER_PIXEL * upright)
-      .multiply(new THREE.Quaternion().setFromAxisAngle(right, -dy * ORBIT_PER_PIXEL));
+    const upright = new THREE.Vector3(0, 1, 0).applyQuaternion(quaternion).z >= -1e-6 ? 1 : -1;
+    return new THREE.Quaternion()
+      .setFromAxisAngle(UP, yaw * upright)
+      .multiply(new THREE.Quaternion().setFromAxisAngle(right, pitch));
+  }
+
+  private orbit(dx: number, dy: number, pivot: THREE.Vector3) {
+    const { position, quaternion } = this.camera;
+    const turn = this.turning(-dx * ORBIT_PER_PIXEL, -dy * ORBIT_PER_PIXEL);
     position.sub(pivot).applyQuaternion(turn).add(pivot);
     quaternion.premultiply(turn).normalize();
     this.requestFrame();
@@ -282,21 +323,25 @@ export class View {
 
   // --- picking ------------------------------------------------------------------------
 
-  /** The visible part and point under a pixel. Draws one pixel with the part and its distance,
-      which costs one frame at most, however many triangles there are. */
-  private pick(x: number, y: number): { part: number | null; point: THREE.Vector3 } {
-    const { clientWidth: width, clientHeight: height } = this.host;
+  /** Draws one pixel with the part and its distance, which costs one frame at most, however many
+      triangles there are. */
+  private drawPick(x: number, y: number) {
     this.clip();
-    this.camera.setViewOffset(width, height, x, y, 1, 1);
+    this.camera.setViewOffset(this.host.clientWidth, this.host.clientHeight, x, y, 1, 1);
     this.renderer.setRenderTarget(this.pickTarget);
     this.renderer.clear();
     this.renderer.render(this.pickScene, this.camera);
-    const pixel = new Float32Array(4);
-    this.renderer.readRenderTargetPixels(this.pickTarget, 0, 0, 1, 1, pixel);
     this.renderer.setRenderTarget(null);
     this.camera.clearViewOffset();
+  }
 
+  /** The visible part and point under a pixel. */
+  private pick(x: number, y: number): { part: number | null; point: THREE.Vector3 } {
+    this.drawPick(x, y);
+    const pixel = new Float32Array(4);
+    this.renderer.readRenderTargetPixels(this.pickTarget, 0, 0, 1, 1, pixel);
     const [part = 0, depth = 0] = pixel;
+    const { clientWidth: width, clientHeight: height } = this.host;
     const ray = new THREE.Vector3((x / width) * 2 - 1, 1 - (y / height) * 2, 0.5)
       .unproject(this.camera)
       .sub(this.camera.position)
@@ -304,6 +349,34 @@ export class View {
     const along = part ? depth / ray.dot(forward(this.camera.quaternion)) : this.focus;
     return { part: part || null, point: ray.multiplyScalar(along).add(this.camera.position) };
   }
+
+  /** Follows the pointer without ever waiting for the graphics card: one pick at a time, and the
+      newest position next. */
+  private readonly track = (() => {
+    let next: [number, number] | null = null;
+    let busy = false;
+    const pixel = new Float32Array(4);
+    const run = async () => {
+      busy = true;
+      while (next) {
+        const [x, y] = next;
+        next = null;
+        this.drawPick(x, y);
+        await this.renderer.readRenderTargetPixelsAsync(this.pickTarget, 0, 0, 1, 1, pixel).catch(() => pixel.fill(0));
+        if (this.stop.signal.aborted) return;
+        if (this.over) this.hover(pixel[0] || null);
+      }
+      busy = false;
+    };
+    return (at: [number, number] | null) => {
+      next = at;
+      this.over = !!at;
+      if (!at) this.hover(null);
+      else if (!busy) void run();
+    };
+  })();
+  /** The pointer is over the view and holds no button. */
+  private over = false;
 
   private listen() {
     const element = this.renderer.domElement;
@@ -322,6 +395,7 @@ export class View {
         if (drag) return;
         cancelAnimationFrame(this.animation);
         element.setPointerCapture(e.pointerId);
+        this.track(null);
         const pivot = e.button === 0 ? new THREE.Vector3() : this.pick(...at(e)).point;
         drag = { button: e.button, x: e.clientX, y: e.clientY, moved: false, pivot };
         if (e.button === 1) e.preventDefault(); // no autoscroll
@@ -331,7 +405,7 @@ export class View {
     element.addEventListener(
       "pointermove",
       (e) => {
-        if (!drag) return;
+        if (!drag) return e.pointerType === "touch" ? undefined : this.track(at(e));
         const dx = e.clientX - drag.x;
         const dy = e.clientY - drag.y;
         if (!drag.moved && Math.hypot(dx, dy) < 4) return;
@@ -349,12 +423,17 @@ export class View {
       "pointerup",
       (e) => {
         if (drag?.button !== e.button) return;
-        if (e.button === 0 && !drag.moved) this.onPick(this.pick(...at(e)).part);
+        const { moved } = drag;
         drag = null;
+        if (moved || e.button === 1) return;
+        const { part } = this.pick(...at(e));
+        if (e.button === 0) this.onPick(part);
+        else if (part !== null) this.onMenu(part, e.clientX, e.clientY);
       },
       options,
     );
     element.addEventListener("pointercancel", () => (drag = null), options);
+    element.addEventListener("pointerleave", () => this.track(null), options);
     element.addEventListener(
       "wheel",
       (e) => {
@@ -419,6 +498,15 @@ export class View {
       .map((v) => v.toFixed(4))
       .join(" ");
   }
+}
+
+/** The rotation of a camera that looks at the model from a direction, upright. */
+function facing(from: Vec3) {
+  const direction = new THREE.Vector3(...from);
+  const pole = Math.hypot(from[0], from[1]) < 1e-6;
+  const up = pole ? new THREE.Vector3(0, Math.sign(from[2]), 0) : UP; // Top: the front is below
+  const matrix = new THREE.Matrix4().lookAt(direction, new THREE.Vector3(), up);
+  return new THREE.Quaternion().setFromRotationMatrix(matrix);
 }
 
 const forward = (rotation: THREE.Quaternion) => new THREE.Vector3(0, 0, -1).applyQuaternion(rotation);

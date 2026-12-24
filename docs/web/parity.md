@@ -14,9 +14,9 @@ State: **done** (browser test in `web/tests`), **planned** (milestone of [PLAN.m
 | Import | `document.import` | worker-thread parsing, queue, progress, cancel, unit choice (`ScanController`) | M1 | done with upload progress (cancel, queue planned) |
 | Part list, rename, visibility | `document.parts/bounds`, `part.rename/set_visible` | in-place editing, row order (`PartsPanel`) | M2 | done |
 | Undo, redo | `edit.*` | merging of dialog steps, history ids (`AppController`) | M2 | done |
-| View navigation | `view.*` | whole camera: orbit about the picked point, zoom to the pointer, ViewCube, schemes (`CameraController`, `ViewCube`) | M2 | done (ViewCube, schemes, hover planned) |
+| View navigation | `view.*` | whole camera: orbit about the picked point, zoom to the pointer, ViewCube, schemes (`CameraController`, `ViewCube`) | M2 | done (parallel projection, schemes planned) |
 | Display of big scans | none | level of detail, smooth normals, cache, moving a reduced mesh (`ScanController`, `MeshGeometry`) | M2 | done (moving a reduced mesh planned) |
-| Isolate, colour, duplicate, remove, place | `part.*` | context menu, isolation state in the saved view | M2 | planned |
+| Isolate, colour, duplicate, remove, place | `part.*` | context menu, isolation state in the saved view | M2 | done, except place |
 | Picking | `view.pick`, `selection.pick_region` | ray casts, pick filters, snap to mesh (`AppController`, `PickFilter`) | M2-M3 | planned |
 | Mesh checks and repair | `mesh.*`, `part.check/convert_units/face_orientation` | cached checks in the background, size and open-mesh warnings (`AppController`) | M3 | planned |
 | Align, calibrate, transform, scale | `part.align/calibrate/transform/scale` | gizmo, point picking (`TransformGizmo`, `ScanPanel`) | M3 | planned |

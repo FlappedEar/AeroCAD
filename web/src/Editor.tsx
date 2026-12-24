@@ -15,6 +15,7 @@ import {
 import { bytes, number } from "./App";
 import { Icon } from "./icons";
 import { Simulations } from "./Simulations";
+import { PartMenu, type MenuAt } from "./PartMenu";
 import type { View } from "./view";
 import { Viewport } from "./Viewport";
 
@@ -46,6 +47,7 @@ export function Editor({ id, leave, onLoggedOut }: {
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState("");
   const [tunnel, setTunnel] = useState(false);
+  const [menu, setMenu] = useState<MenuAt | null>(null);
   const latest = useRef<Project | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const picker = useRef<HTMLInputElement>(null);
@@ -165,6 +167,16 @@ export function Editor({ id, leave, onLoggedOut }: {
     return change(async (current) => (insist("Not saved yet") ? current : saveProject(id, current.revision)));
   }, [id, change, clearNotice, insist]);
 
+  const isolate = useCallback(
+    (part: number) => {
+      // Another part starts from the scene as it was before the first one was isolated.
+      if (latest.current?.isolated) void run({ action: "unisolate" });
+      void run({ action: "isolate", part });
+      setSelected(part);
+    },
+    [run],
+  );
+
   const importFile = async (chosen: File, units: string) => {
     setFile(null);
     clearNotice();
@@ -211,7 +223,7 @@ export function Editor({ id, leave, onLoggedOut }: {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // While a name is typed, keys belong to the text field; only Save works everywhere.
-      const typing = e.target instanceof HTMLElement && e.target.closest("input, select, dialog");
+      const typing = e.target instanceof HTMLElement && e.target.closest("input, select, dialog, [popover]");
       const command = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
       if (command && key === "s") void save();
@@ -222,6 +234,7 @@ export function Editor({ id, leave, onLoggedOut }: {
       else if (e.key === "F6") view.current?.fit();
       else if (e.key === "F2" && part) setRenaming(part.id);
       else if (key === "v" && part) void run({ action: "set_visible", part: part.id, visible: !part.visible });
+      else if ((e.key === "Delete" || e.key === "Backspace") && part) void run({ action: "remove", part: part.id });
       else if (e.key === "Escape") setSelected(null);
       else return;
       e.preventDefault();
@@ -248,6 +261,8 @@ export function Editor({ id, leave, onLoggedOut }: {
     setNotice(null);
   };
   const hidden = project.parts.filter((p) => !p.visible);
+  const isolated = project.parts.find((p) => p.id === project.isolated);
+  const menuPart = project.parts.find((p) => p.id === menu?.part);
   const { history } = project;
   return (
     <div className={tunnel ? "editor with-panel" : "editor"} onDragOver={(e) => e.preventDefault()} onDrop={drop}>
@@ -278,9 +293,6 @@ export function Editor({ id, leave, onLoggedOut }: {
         <button className="tool" aria-label="Fit all" title="Fit all (F6)" onClick={() => view.current?.fit()}>
           <Icon name="fit" />
         </button>
-        <button className="tool" aria-label="Home view" title="Home view" onClick={() => view.current?.fit(null, true)}>
-          <Icon name="home" />
-        </button>
         <button className="tool" aria-pressed={tunnel} onClick={() => setTunnel(!tunnel)}>
           <Icon name="wind-tunnel" /> Wind tunnel
         </button>
@@ -300,6 +312,11 @@ export function Editor({ id, leave, onLoggedOut }: {
 
       <aside className="tree" aria-label="Parts">
         <h2>Parts</h2>
+        {project.isolated !== null && (
+          <p className="isolated" role="status">
+            Isolated: {isolated?.name ?? "a deleted part"} <button className="tool" onClick={() => run({ action: "unisolate" })}>Exit</button>
+          </p>
+        )}
         <ul>
           {project.parts.map((p) => (
             <PartRow
@@ -314,6 +331,10 @@ export function Editor({ id, leave, onLoggedOut }: {
                 if (name && name !== from) void rename(p.id, from, name);
               }}
               onToggle={() => run({ action: "set_visible", part: p.id, visible: !p.visible })}
+              onMenu={(x, y) => {
+                setSelected(p.id);
+                setMenu({ part: p.id, x, y });
+              }}
             />
           ))}
         </ul>
@@ -334,6 +355,10 @@ export function Editor({ id, leave, onLoggedOut }: {
       </aside>
 
       <Viewport project={project} selected={selected} onSelect={setSelected} view={view}
+        onMenu={(at) => {
+          setSelected(at.part);
+          setMenu(at);
+        }}
         onError={(text) => setNotice({ text, kind: "error" })} />
       {tunnel && <Simulations project={project} part={part} onClose={() => setTunnel(false)} onError={fail} />}
 
@@ -384,6 +409,11 @@ export function Editor({ id, leave, onLoggedOut }: {
           e.target.value = "";
         }}
       />
+      {menu && menuPart && (
+        <PartMenu at={menu} part={menuPart} project={project} onRun={run} onIsolate={isolate}
+          onRename={() => setRenaming(menuPart.id)} onFit={() => view.current?.fit(menuPart.bounds)}
+          onClose={() => setMenu(null)} />
+      )}
       {file && <ImportDialog file={file} onImport={importFile} onCancel={() => setFile(null)} />}
     </div>
   );
@@ -410,12 +440,18 @@ function PartRow(props: {
   onRename: () => void;
   onNamed: (from: string, name: string | null) => void;
   onToggle: () => void;
+  onMenu: (x: number, y: number) => void;
 }) {
   const { part } = props;
   const cancelled = useRef(false);
   const before = useRef(part.name); // the name when typing began; events can change part.name meanwhile
   return (
-    <li className={props.selected ? "selected" : ""} data-testid="part">
+    <li className={props.selected ? "selected" : ""} data-testid="part"
+      onContextMenu={(e) => {
+        if (props.renaming) return; // the text field has a menu of its own
+        e.preventDefault();
+        props.onMenu(e.clientX, e.clientY);
+      }}>
       <button
         className="tool"
         aria-label={part.visible ? `Hide ${part.name}` : `Show ${part.name}`}
@@ -424,7 +460,7 @@ function PartRow(props: {
       >
         <Icon name={part.visible ? "visible" : "hidden"} />
       </button>
-      <Icon name={part.exact ? "body" : "mesh"} />
+      <Icon name={part.exact ? "body" : "mesh"} color={part.color} />
       {props.renaming ? (
         <input
           aria-label="Part name"
@@ -447,6 +483,12 @@ function PartRow(props: {
         <button className="name" aria-pressed={props.selected} title="Rename: F2 or double click"
           onClick={props.onSelect} onDoubleClick={props.onRename}>
           {part.name}
+        </button>
+      )}
+      {!props.renaming && (
+        <button className="tool more" aria-label={`Actions for ${part.name}`} aria-haspopup="menu" title="Actions (right click)"
+          onClick={(e) => props.onMenu(e.currentTarget.getBoundingClientRect().right, e.currentTarget.getBoundingClientRect().top)}>
+          <Icon name="menu" />
         </button>
       )}
     </li>

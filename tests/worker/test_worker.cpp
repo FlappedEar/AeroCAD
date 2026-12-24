@@ -365,6 +365,58 @@ TEST_CASE("A reduced preview is reported and leaves the source alone", "[worker]
     CHECK(state(worker).at("parts").at(0) == before);
 }
 
+TEST_CASE("An isolated part stays isolated until it is ended, undone or shown by hand", "[worker]")
+{
+    TempDir dir;
+    const std::string file = (dir.path / "p.aerocad").string();
+    Worker worker;
+    const Json a = execute(worker, "document.import", {{"path", kScan}}).at("id");
+    const Json b = execute(worker, "part.duplicate", {{"id", a}}).at("id");
+    const Json c = execute(worker, "part.duplicate", {{"id", a}}).at("id");
+    const auto on = [](Worker& w) {
+        const Json i = state(w).at("isolation");
+        return i.is_null() ? i : i.at("id");
+    };
+    const auto show = [&](const Json& id, bool visible) {
+        execute(worker, "part.set_visible", {{"id", id}, {"visible", visible}});
+    };
+    CHECK(on(worker).is_null());
+    show(c, false); // hidden by hand: Unisolate must not show it
+    execute(worker, "part.isolate", {{"id", a}});
+    CHECK(state(worker).at("isolation") == Json{{"id", a}, {"hidden", {b}}});
+    execute(worker, "project.save", {{"path", file}});
+    {
+        Worker reopened;
+        execute(reopened, "project.open", {{"path", file}});
+        CHECK(state(reopened).at("isolation") == Json{{"id", a}, {"hidden", {b}}});
+        execute(reopened, "part.unisolate", {{"ids", state(reopened).at("isolation").at("hidden")}});
+        CHECK(on(reopened).is_null());
+        CHECK(state(reopened).at("parts").at(2).at("visible") == false);
+        execute(reopened, "edit.undo");
+        CHECK(on(reopened) == a);
+        execute(reopened, "edit.redo");
+        execute(reopened, "project.save", {{"path", file}});
+        execute(reopened, "project.open", {{"path", file}});
+        CHECK(on(reopened).is_null());
+    }
+    execute(worker, "edit.undo");
+    CHECK(on(worker).is_null());
+    execute(worker, "edit.redo");
+    CHECK(on(worker) == a);
+    execute(worker, "part.unisolate", {{"ids", {b}}});
+    execute(worker, "part.isolate", {{"id", b}});
+    CHECK(on(worker) == b);
+    execute(worker, "edit.undo");
+    execute(worker, "edit.undo");
+    CHECK(on(worker) == a);
+    show(b, true);
+    CHECK(on(worker).is_null());
+    show(b, false); // the same step as before, so it counts again, as in the desktop application
+    CHECK(on(worker) == a);
+    execute(worker, "part.remove", {{"id", b}});
+    CHECK(on(worker).is_null());
+}
+
 TEST_CASE("The geometry digest follows the geometry, not the name", "[worker]")
 {
     TempDir dir;

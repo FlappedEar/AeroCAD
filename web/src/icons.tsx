@@ -3,11 +3,11 @@
 import type { CSSProperties } from "react";
 
 const files = import.meta.glob<string>(
-  "../../src/app/icons/{undo,redo,import,fit,home,visible,hidden,mesh,body,close,timeline-back,wind-tunnel}.svg",
+  "../../src/app/icons/{undo,redo,import,fit,home,visible,hidden,mesh,body,close,timeline-back,wind-tunnel,isolate,fit-selection,rename,duplicate,delete,menu}.svg",
   { eager: true, query: "?url", import: "default" },
 );
 
-export function Icon({ name }: { name: string }) {
+export function Icon({ name, color }: { name: string; color?: string }) {
   const url = files[`../../src/app/icons/${name}.svg`];
-  return <span className="icon" aria-hidden style={{ "--icon": `url("${url}")` } as CSSProperties} />;
+  return <span className="icon" aria-hidden style={{ "--icon": `url("${url}")`, color: color || undefined } as CSSProperties} />;
 }

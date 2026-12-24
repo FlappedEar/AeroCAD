@@ -19,6 +19,10 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
 - When another tab renames a part while its name is being typed here, or the server refuses a name, the project
   keeps its name and a message offers the typed one. Nothing is saved, and the project stays open, until
   that is accepted or dismissed.
+- A right click on a part, in the view or in the list, opens its menu: show or hide, isolate, zoom to it, rename,
+  duplicate, delete and colour. Each is one undo step.
+- *Isolate* shows one part and hides the others. *Exit* above the list shows again exactly those it hid. It ends when it
+  is undone and is saved with the project, like in the desktop application.
 - When every part is hidden the status bar says so and offers *Show all* (one undo step per part).
 - Wind tunnel (first version): start a run for the selected part, follow it, cancel it, read forces, mesh quality and
   the log. It goes on without the page. Charts and 3D fields are not there yet ([Solver](solver.md)).
@@ -30,16 +34,21 @@ The same as in the desktop application ([UI](../ui.md)):
 
 | Input | Action |
 |---|---|
-| Left click | Select the part; on the background, clear |
+| Left click | Select the part; on the background, clear. The part under the pointer is tinted before |
+| Right click | Menu of the part |
 | Right drag | Orbit about the point under the pointer |
 | Middle drag, Shift + right drag | Pan |
 | Shift + middle drag | Orbit |
 | Wheel, trackpad pinch | Zoom towards the pointer |
 | Double click | Fit the part; on the background, fit all |
-| F6, F2, V | Fit all, rename, show or hide |
+| F6, F2, V, Delete | Fit all, rename, show or hide, delete |
 | Ctrl/Cmd + Z, Shift + Z or Y, S | Undo, redo, save |
 
-ViewCube, other navigation schemes, hover highlight and touch are not there yet.
+The **ViewCube** at the top right shows where the view looks from. A click on a face, an edge or a corner looks from
+there with the whole model in the picture, a drag orbits, the arrows turn by 90° and the house returns to the start
+view. Its faces are reached with Tab.
+
+Parallel projection, other navigation schemes and touch gestures are not there yet.
 
 ## Drawing big scans
 
@@ -49,7 +58,8 @@ The reduction affects only the picture: triangle numbers of a reduced mesh are n
 
 Small meshes are flat shaded so that facets stay visible; big scans and exact bodies are smooth. What lies
 under the pointer is found by drawing a single pixel that holds the part and its distance, so the cost does not
-grow into a search through millions of triangles.
+grow into a search through millions of triangles. While the tint follows the pointer over 3.2 million triangles, the
+view keeps 60 frames per second (one Mac, Chrome).
 
 ## Loading time
 
@@ -64,8 +74,9 @@ comes with Three.js. A scan of 3.2 million triangles, development build on one M
 | 200 Mbit/s, 5 ms (Wi-Fi) | 0.63 → 0.48 s | 2.0 → 1.3 s | 2.7 → 1.4 s |
 | 20 Mbit/s, 60 ms (VPN) | 3.7 → 1.8 s | 13.9 → 5.2 s | 23.5 → 7.3 s |
 
-`Preview` is the time since the page was opened. These links were emulated by the browser; the same is still to be
-measured on the home server.
+`Preview` is the time since the page was opened. These links were emulated by the browser.
+Before the change, the same scan from the home server over a real VPN: first picture 7.0 s, preview 34.9 s, full detail
+another 77.6 s. The measurement after it, and one over the home LAN, are still open.
 
 ## Development
 
