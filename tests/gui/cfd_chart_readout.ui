@@ -13,6 +13,9 @@ ui.clickText("Run CFD")
 ui.wait(2500)
 (() => { simulationPanel.refreshRuns(); simulationPanel.tab = 1 })()
 ui.wait(800)
+# CAD-356: a wide results heading must wrap without pushing the chart outside the window.
+(() => { const t = Array.from(window.contentItem.children).find(c => c.objectName === "cfTest"); t.find(simulationPanel, "cfdResultsHeading").font.letterSpacing = 2 })()
+ui.wait(200)
 (() => { const t = Array.from(window.contentItem.children).find(c => c.objectName === "cfTest"); const c = t.find(simulationPanel, "cfdChartCoefficients"); if (!c || !c.visible) ui.fail("no coefficient chart"); t.show(c) })()
 ui.wait(300)
 # Not hovered: no readout. (The pointer is moved off the chart: it stays where Run CFD was clicked.)
@@ -25,7 +28,7 @@ ui.wait(300)
 (() => { const t = Array.from(window.contentItem.children).find(c => c.objectName === "cfTest"); const c = t.find(simulationPanel, "cfdChartCoefficients"); const r = c.readout; ui.log("READOUT " + JSON.stringify(r ? { x: r.x, values: r.values.map(v => v.name + "=" + v.value) } : null)); if (!r) ui.fail("no readout on hover"); if (r.x < 9 || r.x > 12) ui.fail("iteration: " + r.x); if (r.values.map(v => v.name).join(",") !== "Cd,Cl,Cs") ui.fail("series: " + r.values.map(v => v.name)); const box = t.find(c, "chartReadout"); const title = t.find(c, "chartReadoutTitle"); if (!box.visible || title.text !== "Iteration " + r.x) ui.fail("box: " + box.visible + " " + title.text); if (box.x < 0 || box.x + box.width > c.width) ui.fail("box outside the chart") })()
 ui.shot("cfd-chart-readout.png")
 # Near the right edge the box flips to the left of the line and stays inside.
-(() => { const t = Array.from(window.contentItem.children).find(c => c.objectName === "cfTest"); const c = t.find(simulationPanel, "cfdChartCoefficients"); const p = c.layoutPlot(c.width, c.height - 20); const q = c.mapToItem(null, p.left + p.w - 2, c.height / 2); ui.move(q.x, q.y) })()
+(() => { const t = Array.from(window.contentItem.children).find(c => c.objectName === "cfTest"); const c = t.find(simulationPanel, "cfdChartCoefficients"); const p = c.layoutPlot(c.width, c.height - 20); const q = c.mapToItem(null, p.left + p.w - 2, c.height / 2); if (q.x >= window.width) ui.fail("last iteration outside the window at " + q.x); ui.move(q.x, q.y) })()
 ui.wait(300)
 (() => { const t = Array.from(window.contentItem.children).find(c => c.objectName === "cfTest"); const c = t.find(simulationPanel, "cfdChartCoefficients"); const r = c.readout; const box = t.find(c, "chartReadout"); ui.log("EDGE x " + (r && r.x) + " box " + box.x + "+" + box.width + " of " + c.width); if (!r || r.x !== 20) ui.fail("last iteration: " + (r && r.x)); if (box.x + box.width > c.width || box.x + box.width > r.px) ui.fail("box not left of the line") })()
 # Leaving the chart hides it.

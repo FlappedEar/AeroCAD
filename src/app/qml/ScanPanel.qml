@@ -72,10 +72,26 @@ Pane {
             return
         const p = scan.snapToMesh(id, point)
         const xyz = [p.x, p.y, p.z]
-        if (pickMode === "calibrate")
+        if (pickMode === "calibrate") {
             calibratePoints = calibratePoints.length >= 2 ? [xyz] : calibratePoints.concat([xyz])
-        else if (pickMode === "align")
+            if (calibratePoints.length === 2)
+                Qt.callLater(revealCalibration)
+        } else if (pickMode === "align")
             alignPoints = alignPoints.concat([xyz])
+    }
+
+    // A longer label can push the input below the clipped area. Scroll only after
+    // both picks, so the first click does not move the controls while picking.
+    function revealCalibration() {
+        if (!visible || pickMode !== "calibrate" || calibratePoints.length !== 2)
+            return
+        const pane = scroll.contentItem
+        const top = calibration.y
+        const bottom = top + calibration.height + 8
+        if (bottom > pane.contentY + pane.height)
+            pane.contentY = Math.min(bottom - pane.height, Math.max(0, pane.contentHeight - pane.height))
+        else if (top < pane.contentY)
+            pane.contentY = top
     }
 
     function run(name, params, done) {
@@ -169,9 +185,22 @@ Pane {
         opacity: 0.8
     }
 
+    contentHeight: Math.min(heading.implicitHeight + 4 + content.implicitHeight, parent ? parent.height - 40 : 600)
+
+    // The close button must stay reachable after revealing a control further down.
+    RowLayout {
+        id: heading
+        width: root.availableWidth
+        Label { text: qsTr("Scan Tools"); font.bold: true; font.pixelSize: 15; Layout.fillWidth: true }
+        ToolButton { text: "✕"; onClicked: root.close() }
+    }
+
     ScrollView {
-        anchors.fill: parent
-        implicitHeight: Math.min(content.implicitHeight, root.parent ? root.parent.height - 40 : 600)
+        id: scroll
+        anchors.top: heading.bottom
+        anchors.topMargin: 4
+        anchors.bottom: parent.bottom
+        width: root.availableWidth
         contentWidth: availableWidth
         clip: true
 
@@ -180,11 +209,6 @@ Pane {
             width: root.availableWidth
             spacing: 4
 
-            RowLayout {
-                Layout.fillWidth: true
-                Label { text: qsTr("Scan Tools"); font.bold: true; font.pixelSize: 15; Layout.fillWidth: true }
-                ToolButton { text: "✕"; onClicked: root.close() }
-            }
             Hint {
                 text: !root.info.id ? qsTr("Select an imported mesh in the browser or the canvas.")
                     : root.info.name + (root.editable ? "" : qsTr(" (timeline geometry: read only)"))
@@ -303,6 +327,7 @@ Pane {
                 Label { text: root.measured > 0 ? qsTr("%1 mm").arg(root.measured.toFixed(3)) : "" }
             }
             RowLayout {
+                id: calibration
                 Layout.fillWidth: true
                 enabled: root.editable && root.measured > 0
                 TextField { id: trueDistance; objectName: "scanTrueDistance"; placeholderText: qsTr("True distance"); Layout.preferredWidth: 110; validator: DoubleValidator { bottom: 0 } }
