@@ -121,7 +121,7 @@ nothing. For a scan of 3.6 million triangles it took 2.4 s the first time and 0.
 `error`, `suppressed` or `rolled_back`, `error`, `warnings`, `params`), the `marker`, the number of features before it, and
 `editing`, the sketch that the timeline is rolled back for, or null. `parameters` are the user parameters: `name`,
 `expression`, `comment` and `value`, or `error` instead of it.
-`params` is null for types that have no dialog, such as sketches, which are [edited in the view](#sketches). A part that a feature has made has its number as `body`.
+`params` is null for types that have no dialog, such as sketches, which are [edited in the view](#sketches). Body parts expose their timeline number as `body`. Sketch parts expose the sketch feature ID as `sketch`. Both fields are null on imported parts. Use IDs when selecting a sketch because the part and the feature can be renamed independently.
 
 | Action | Fields |
 |---|---|

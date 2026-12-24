@@ -52,6 +52,25 @@ async function click(page: Page, ...places: [number, number][]) {
   for (const [u, v] of places) await page.mouse.click(...(await pixel(page, u, v)));
 }
 
+test("a renamed sketch is still selected by its part, even with a newer sketch", async ({ app }) => {
+  await create(app, "Names");
+  for (const plane of ["XY", "XZ"]) {
+    await sketchOn(app, plane);
+    await tool(app, "Rectangle").click();
+    await click(app, [0, 0], [20, 10]);
+    await expect(profiles(app)).toHaveText("1");
+    await panel(app, "Sketch").getByRole("button", { name: "Finish sketch" }).click();
+  }
+  await chip(app, "Sketch1").focus();
+  await app.keyboard.press("F2");
+  await app.keyboard.type("Rib outline");
+  await app.keyboard.press("Enter");
+  await expect(chip(app, "Rib outline")).toBeVisible();
+  await part(app).first().click();
+  await open(app, "Create", "Extrude");
+  await expect(panel(app, "Extrude").getByLabel("Sketch", { exact: true }).locator("option:checked")).toHaveText("Rib outline");
+});
+
 test("curves are drawn with clicks, drags and typed sizes, and turning the view draws nothing", async ({ app }) => {
   await create(app, "Draw");
   await sketchOn(app, "XY");

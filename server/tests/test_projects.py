@@ -1016,6 +1016,7 @@ def test_a_sketch_is_drawn_edited_and_made_solid(start):
     made = api.ok(api.command(id, 0, action="create_sketch", on="XY"))
     number = made["result"]["id"]
     assert made["project"]["timeline"]["features"][0]["type"] == "sketch"
+    assert made["project"]["parts"][0]["sketch"] == number
     layout, data = read_mesh(sketch(number, 1))
     assert (layout["curves"], layout["profiles"], data) == ([], [], b"")
 
