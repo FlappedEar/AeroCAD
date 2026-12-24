@@ -73,3 +73,38 @@ test("the upload is no longer shown, with a Cancel that does nothing, while the 
   await expect(part(app)).toHaveText(["dome_scan", "again"]);
   await expect(app.getByRole("button", { name: "Import" })).toBeEnabled();
 });
+
+test("the importing tab recognizes its cancellation before the start response", async ({ app }) => {
+  // Deliver both events before the POST returns. A different tab still reports the outcome.
+  let send!: (event: object) => void;
+  await app.routeWebSocket(/events/, (socket) => {
+    send = (event) => socket.send(JSON.stringify({ type: "project", ...event }));
+  });
+  await app.getByLabel("Name of the new project").fill("Fast cancellation");
+  await app.keyboard.press("Enter");
+  await expect(app.getByText("Empty project", { exact: true })).toBeVisible();
+  await expect.poll(() => typeof send).toBe("function");
+
+  const task = { kind: "import", file: "early.stl", state: "running", done: 0, total: 100 };
+  let revision = 0;
+  await app.route("**/tasks", async (route) => {
+    const { requestId, expectedRevision } = route.request().postDataJSON();
+    revision = expectedRevision;
+    const started = { ...task, id: requestId };
+    send({ revision, task: started });
+    await expect(running(app)).toContainText("Reading early.stl");
+    send({ revision, task: { ...started, state: "cancelled" } });
+    await expect(running(app)).toHaveCount(0);
+    await route.fulfill({ json: started });
+  });
+
+  await importFile(app, file(task.file));
+  await expect(app.getByRole("button", { name: "Import" })).toBeEnabled();
+  await expect(app.getByRole("alert")).toHaveCount(0);
+
+  const other = { ...task, id: "another-tab", file: "other.stl" };
+  send({ revision, task: other });
+  await expect(running(app)).toContainText("Reading other.stl");
+  send({ revision, task: { ...other, state: "cancelled" } });
+  await expect(app.getByRole("alert")).toContainText("The import of other.stl was cancelled.");
+});
