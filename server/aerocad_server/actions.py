@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from .config import Settings
 from .errors import ApiError
-from .features import Body, Feature, FeatureId, Number, References, params, patch
+from .features import Body, Expression, Feature, FeatureId, Number, References, params, patch
 from .sketches import Constraint, Curve, CurveIndex, CurvePoint, Point
 from .store import Store
 
@@ -586,6 +586,23 @@ class SetMarker(_Action):
     position: Annotated[int, Field(ge=0, le=100_000)]
 
 
+ParameterName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,99}$")]
+
+
+class SetParameter(_Action):
+    """Adds a user parameter, or changes the one of this name."""
+
+    action: Literal["set_parameter"]
+    name: ParameterName
+    expression: Expression
+    comment: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ""
+
+
+class RemoveParameter(_Action):
+    action: Literal["remove_parameter"]
+    name: ParameterName
+
+
 class _Task(BaseModel):
     """Takes seconds to minutes, so it runs beside the actions (Sessions.begin)."""
 
@@ -678,6 +695,8 @@ Action = Annotated[
     | DeleteFeature
     | MoveFeature
     | SetMarker
+    | SetParameter
+    | RemoveParameter
     | Undo
     | Redo,
     Field(discriminator="action"),
@@ -780,6 +799,10 @@ def to_command(action: _Action, project: str, store: Store, state: dict) -> tupl
             return "timeline.move_feature", {"id": action.id, "position": action.position}
         case SetMarker():
             return "timeline.set_marker", {"position": action.position}
+        case SetParameter():
+            return "parameter.set", action.model_dump(exclude={"action"})
+        case RemoveParameter():
+            return "parameter.remove", {"name": action.name}
         case Undo():
             return "edit.undo", {}
         case Redo():

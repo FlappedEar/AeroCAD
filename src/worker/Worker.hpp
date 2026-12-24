@@ -21,7 +21,7 @@
 namespace aerocad::worker {
 
 /// Bumped when a request or response changes in a way an older gateway would misread.
-inline constexpr int kProtocolVersion = 12;
+inline constexpr int kProtocolVersion = 13;
 
 /// Answers the gateway's requests on one live Session, in order. Requests:
 ///
@@ -37,14 +37,18 @@ inline constexpr int kProtocolVersion = 12;
 ///   {id, op: "heat", name, params, maxTriangles}   inspect.deviation or inspect.thickness: the part as a
 ///                                               MeshBuffer with a value per vertex (NaN = none), and statistics
 ///   {id, op: "preview", name, params}           what a command would show: the parts that change as MeshBuffers,
-///                                               one after another. Nothing of it stays
+///                                               one after another, and where its size is pulled. Nothing of it stays
 ///   {id, op: "sketch", sketch}                  plane, curves and constraints (sketch.curves) and profiles of a
 ///                                               sketch, the profiles as MeshBuffers, one after another
 ///   {id, op: "trySketch", name, params}         the curves and constraints that a sketch command would leave.
 ///                                               Nothing of it stays
-///   {id, op: "pick", origin, direction, section?, kind, before?, among?}   the body under a ray and its nearest
-///                                               `edge` or `face`, on the body as it was `before` a feature; which
-///                                               of the references `among` mean the same one
+///   {id, op: "pick", origin, direction, section?, kind, before?, among?, tolerance?}
+///                                               the body under a ray and its nearest `edge` or `face`, on the
+///                                               body as it was `before` a feature; which of the references
+///                                               `among` mean the same one. Kind `plane`: a
+///                                               flat face or a construction plane; `target`: any face, part or
+///                                               construction plane; `axis`: the line of an edge, a round face or
+///                                               a construction axis, `tolerance` mm from the click
 ///   {id, op: "selection", part, maxTriangles}   the selected triangles of a part as a MeshBuffer
 ///   {id, op: "begin", name, params}             starts document.import, surface.fit_selection or
 ///                                               surface.fit_regions on a thread
@@ -163,7 +167,8 @@ private:
     [[nodiscard]] nlohmann::json onSurface(const std::string& name, nlohmann::json params);
     [[nodiscard]] std::optional<Hit> cast(core::Vec3 origin, const core::Vec3& direction,
                                           const std::optional<core::CutPlane>& cut, model::PartId only = 0,
-                                          bool solid = false, const std::vector<model::Part>* scene = nullptr);
+                                          const std::function<bool(const model::Part&)>& among = {},
+                                          const std::vector<model::Part>* scene = nullptr);
     [[nodiscard]] nlohmann::json face(const nlohmann::json& request);
     [[nodiscard]] nlohmann::json pick(const nlohmann::json& ray, const std::optional<core::CutPlane>& cut);
     [[nodiscard]] nlohmann::json measure(const nlohmann::json& picks, const std::optional<core::CutPlane>& cut);

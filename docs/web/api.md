@@ -119,8 +119,9 @@ nothing. For a scan of 3.6 million triangles it took 2.4 s the first time and 0.
 
 `timeline` in the state of the project has the `features` in order (`id`, `type`, `name`, `suppressed`, `status`: `ok`,
 `error`, `suppressed` or `rolled_back`, `error`, `warnings`, `params`), the `marker`, the number of features before it, and
-`editing`, the sketch that the timeline is rolled back for, or null.
-`params` is null for types that cannot be edited here yet. A part that a feature has made has its number as `body`.
+`editing`, the sketch that the timeline is rolled back for, or null. `parameters` are the user parameters: `name`,
+`expression`, `comment` and `value`, or `error` instead of it.
+`params` is null for types that have no dialog, such as sketches, which are [edited in the view](#sketches). A part that a feature has made has its number as `body`.
 
 | Action | Fields |
 |---|---|
@@ -130,9 +131,19 @@ nothing. For a scan of 3.6 million triangles it took 2.4 s the first time and 0.
 | `move_feature` | `id`, `position` in the list without it. Refused when a feature would then fail |
 | `set_marker` | `position` |
 | `convert_to_body` | `part`: an imported part becomes a body and is hidden |
+| `set_parameter` | `name`, `expression`, optional `comment`: adds a user parameter or changes the one of this name. What uses it follows in the same step |
+| `remove_parameter` | `name`. Refused while something uses it |
 
-Types: `extrude`, `revolve`, `box`, `cylinder`, `sphere`, `fillet`, `chamfer`, `shell`, `combine`, with the parameters of the engine's commands
-(`features.py` lists them; anything else is refused). A size is a number in mm or degrees, or an expression such as
+Types, with the parameters of the engine's commands (`features.py` lists them; anything else is refused):
+
+- From sketches: `extrude`, `revolve`, `sweep`, `loft`, `rib`, `pipe`.
+- Solids: `box`, `cylinder`, `sphere`, `torus`, `coil`, `boundary_fill`.
+- Changes of a body: `hole`, `thread`, `fillet`, `chamfer`, `shell`, `press_pull`, `draft`, `split`, `split_face`, `replace_face`,
+  `delete_faces`, `combine`, `move`, `align`, `scale`.
+- Copies: `mirror`, `rectangular_pattern`, `circular_pattern`, `path_pattern`.
+- Construction: `plane`, `axis`.
+
+ A size is a number in mm or degrees, or an expression such as
 `"2 * 3 mm"` or `"width / 2"`. Edges and faces are `{point}`; the engine adds notes to them that help to find them again after
 a change of an earlier feature, and an edit sends these back.
 
@@ -140,10 +151,22 @@ a change of an earlier feature, and an edit sends these back.
 `parts`, each with the layout of a [mesh](#meshes) and its `part`, `geometry` and `color`; the buffers follow in that order.
 `gone` are the parts that disappear and `broken` the names of later features that could not follow. It makes no revision.
 When the same action is run afterwards, the part gets the same `geometry`, so the browser keeps what it has.
+For `fillet`, `chamfer`, `shell` and `press_pull` there is also `pulled`: the point `base` and the direction `way` of the arrow
+that drags the size, or null.
 
 `pick` takes a ray like a measure request, `kind` (`body`, `edge`, `face`), `before` (the feature that is being edited) and
 `among`, the references chosen so far. It answers `part`, `body` (null when the part is not of the timeline), `point` and `same`, the
-places in `among` that are the same edge or face.
+places in `among` that are the same edge or face. Three more kinds are for references that are not bound to one body:
+
+| `kind` | A click on | Answer besides `part`, `body` and `point` |
+|---|---|---|
+| `plane` | a flat face or a construction plane | `plane`, the number of the construction plane |
+| `target` | any face, an imported part or a construction plane | the same |
+| `axis` | an edge, a round face or a construction axis, at most `tolerance` mm away | `axis`, and `on`: the `edge` or `face` that it is the axis of |
+
+A plane is `"XY"`, `"XZ"`, `"YZ"`, `{plane}` (the number of a construction plane), `{body, point}` (a flat face) or
+`{origin, normal}`. An axis is `"X"`, `"Y"`, `"Z"`, `{feature}` (a construction axis) or `{origin, direction}`. When an edit gives
+another reference, it replaces the old one whole. A path is `{sketch}`, with `curves` for some of them.
 
 `extrude` and `revolve` name the closed profiles of their `sketch` by `points` inside them, in the plane of the sketch. The
 object of an extrusion (`to`) is `{body, faces: [{point}]}` or `{part}`, the axis of a revolution `"X"`, `"Y"`, `"Z"` or

@@ -791,6 +791,158 @@ def test_features_are_added_edited_and_listed(start, settings):
     assert left["name"] == "Soft edge" and left["status"] == "error" and left["error"]
 
 
+def test_every_kind_of_feature_is_made_and_edited(api):
+    """What the engine keeps of a feature goes back with an edit, so a dialog can send it unchanged."""
+    id = api.create()["id"]
+    state = api.get(id)
+
+    def run(**action):
+        nonlocal state
+        state = api.ok(api.command(id, state["revision"], **action))["project"]
+        return state["timeline"]["features"]
+
+    def make(type, **params):
+        return run(action="add_feature", feature={"type": type, "params": params})[-1]
+
+    def draw(on, *curves):
+        run(action="create_sketch", on=on)
+        number = state["timeline"]["features"][-1]["id"]
+        run(action="add_curves", sketch=number, curves=list(curves))
+        return number
+
+    def line(*ends):
+        return {"type": "line", "start": ends[0], "end": ends[1]}
+
+    def circle(at, diameter):
+        return {"type": "circle", "center": at, "diameter": diameter}
+
+    box = make("box", size=[40, 20, 10])["id"]
+    lid = make("box", corner=[0, 0, 50], size=[40, 20, 10])["id"]
+    rod = make("cylinder", center=[100, 0, 0], diameter=10, height=30)["id"]
+    top, side = {"point": [20.0, 10.0, 10.0]}, {"point": [40.0, 10.0, 5.0]}
+    round_face = {"point": [105.0, 0.0, 15.0]}
+    points = draw("XY", {"type": "point", "at": [5.0, 5.0]}, {"type": "point", "at": [35.0, 5.0]})
+    path = draw("XZ", line([0.0, 100.0], [30.0, 100.0]))
+    small = draw("XY", circle([200.0, 0.0], 10))
+    plane = make("plane", base="XY", offset=20)
+    big = draw({"plane": plane["id"]}, circle([200.0, 0.0], 20))
+    axis = make("axis", edge={"body": rod, "point": [105.0, 0.0, 30.0]})
+    assert axis["params"]["edge"]["relative"]  # the engine's own notes
+    assert plane["params"]["offset"] == 20
+
+    kinds = [
+        ("plane", {"base": {"body": box, **side}, "base2": "YZ"}),
+        ("plane", {"base": "XZ", "angle": 30, "about": {"feature": axis["id"]}}),
+        ("plane", {"tangent": {"body": rod, **round_face}, "offset": 1}),
+        ("plane", {"path": {"sketch": path}, "position": 0.5}),
+        ("plane", {"points": [[0, 0, 0], [10, 0, 1], [0, 10, 0]]}),
+        ("axis", {"from": [0, 0, 0], "to": [1, 1, 1]}),
+        ("axis", {"line": {"origin": [1, 2, 3], "direction": [0, 0, 1]}}),
+        ("axis", {"face": {"body": rod, **round_face}}),
+        ("axis", {"plane": "XY", "plane2": "XZ"}),
+        ("sweep", {"sketch": small, "path": {"sketch": path}, "orientation": "parallel"}),
+        ("loft", {"sections": [small, big], "ruled": True}),
+        ("rib", {"path": {"sketch": path}, "thickness": 2, "depth": 5}),
+        ("pipe", {"path": {"sketch": path}, "diameter": 6, "thickness": 1, "section": "square"}),
+        (
+            "coil",
+            {
+                "axis": {"feature": axis["id"]},
+                "diameter": 30,
+                "section_size": 2,
+                "revolutions": 2,
+                "pitch": 5,
+            },
+        ),
+        ("torus", {"center": [0, 0, 200], "diameter": 40, "tube_diameter": 10}),
+        (
+            "hole",
+            {
+                "body": box,
+                "point": [20, 10, 10],
+                "diameter": 5,
+                "depth": 4,
+                "hole_type": "countersink",
+                "csink_diameter": 8,
+            },
+        ),
+        ("hole", {"body": box, "sketch": points, "diameter": 2}),
+        ("thread", {"body": rod, "faces": [round_face], "pitch": 2, "length": 10}),
+        ("press_pull", {"body": box, "faces": [side], "distance": 2}),
+        ("draft", {"body": lid, "faces": [{"point": [40.0, 10.0, 55.0]}], "plane": "XY", "angle": 3}),
+        ("split_face", {"body": lid, "faces": [{"point": [20.0, 10.0, 60.0]}], "plane": "YZ", "offset": 20}),
+        (
+            "replace_face",
+            {"body": lid, "faces": [{"point": [5.0, 5.0, 60.0]}], "to": {"plane": "XY", "offset": 65}},
+        ),
+        ("mirror", {"body": lid, "plane": {"plane": plane["id"]}, "operation": "new_body"}),
+        ("rectangular_pattern", {"body": rod, "count": 2, "spacing": 30, "operation": "new_body"}),
+        ("circular_pattern", {"body": rod, "axis": "Y", "count": 3, "operation": "new_body"}),
+        ("path_pattern", {"body": rod, "path": {"sketch": path}, "count": 2, "operation": "new_body"}),
+        ("move", {"body": lid, "translate": [0, 0, 5], "axis": "Z", "angle": 90, "copy": True}),
+        (
+            "align",
+            {"body": lid, "face": {"point": [1.0, 10.0, 50.0]}, "to": {"body": box, **top}, "offset": 1},
+        ),
+        ("scale", {"body": rod, "factor_x": 2}),
+        ("split", {"body": box, "plane": "YZ", "offset": 20}),
+    ]
+    for type, params in kinds:
+        made = make(type, **params)
+        assert made["status"] == "ok", (type, made["error"])
+        assert params.keys() <= made["params"].keys()
+        features = run(action="edit_feature", id=made["id"], feature={"type": type, "params": made["params"]})
+        assert features[-1]["params"] == made["params"], type
+        run(action="delete_feature", id=made["id"])
+
+    # The face of a hole goes, and with it the hole. The space in a closed box is filled.
+    make("hole", body=box, point=[20, 10, 10], diameter=6)
+    make("delete_faces", body=box, faces=[{"point": [23.0, 10.0, 5.0]}])
+    make("shell", body=box, thickness=2)
+    assert make("boundary_fill", tools=[box], removeTools=True)["status"] == "ok"
+    # What is left out goes: a hole of a certain depth becomes one through everything.
+    deep = make("hole", body=rod, point=[100, 0, 30], diameter=3, depth=5)
+    params = {k: v for k, v in deep["params"].items() if k != "depth"}
+    assert (
+        "depth"
+        not in run(action="edit_feature", id=deep["id"], feature={"type": "hole", "params": params})[-1][
+            "params"
+        ]
+    )
+
+
+def test_user_parameters_drive_the_features(start, settings):
+    api = start(settings)
+    id = api.create()["id"]
+    api.ok(api.command(id, 0, action="set_parameter", name="width", expression="3 cm", comment="of the box"))
+    api.ok(api.command(id, 1, action="set_parameter", name="half", expression="width / 2"))
+    api.ok(add(api, id, 2, "box", size=["width", "half", 5]))
+    made = api.ok(api.command(id, 3, action="set_parameter", name="width", expression="40"))["project"]
+    assert made["parts"][0]["bounds"]["size"] == [40, 20, 5]
+    assert made["timeline"]["parameters"] == [
+        {"name": "width", "expression": "40", "comment": "of the box", "value": 40.0},
+        {"name": "half", "expression": "width / 2", "comment": "", "value": 20.0},
+    ]
+    for name, expression in (("width", "half"), ("mm", "1"), ("other", "missing + 1")):
+        refused = api.command(id, 4, action="set_parameter", name=name, expression=expression)
+        assert error(refused) == (422, "command_failed")
+    assert error(api.command(id, 4, action="set_parameter", name="1 x", expression="1")) == (
+        422,
+        "invalid_request",
+    )
+    assert error(api.command(id, 4, action="remove_parameter", name="nothing")) == (422, "command_failed")
+
+    parameters = api.ok(api.save(id, 4))["timeline"]["parameters"]
+    start.stop(api)
+    api = start(settings)
+    assert api.get(id)["timeline"]["parameters"] == parameters
+    made = api.ok(api.command(id, 4, action="remove_parameter", name="width"))["project"]
+    (left,) = made["timeline"]["parameters"]
+    assert "value" not in left and "width" in left["error"]
+    (box,) = made["timeline"]["features"]
+    assert box["status"] == "error" and "width" in box["error"]
+
+
 def test_a_preview_changes_nothing(api):
     id = api.create()["id"]
     api.ok(add(api, id, 0, "box", size=[20, 10, 5]))
@@ -835,6 +987,10 @@ def test_a_click_names_an_edge_or_a_face(api):
     middle = [(a + b) / 2 for a, b in zip(scan["bounds"]["min"], scan["bounds"]["max"], strict=True)]
     found = api.ok(pick(middle[0] + 0.1, middle[1] + 0.1, "face"))
     assert found["part"] == scan["id"] and found["body"] is None
+    axis = api.ok(pick(1003.0, 1000.2, "axis", tolerance=1.0))
+    assert abs(axis["axis"]["direction"][0]) == 1 and axis["on"]["edge"]["body"] == box["body"]
+    assert api.ok(pick(1003.0, 1004.0, "plane"))["body"] == box["body"]
+    assert error(pick(1003.0, 1004.0, "vertex")) == (422, "invalid_request")
 
 
 def test_a_sketch_is_drawn_edited_and_made_solid(start):

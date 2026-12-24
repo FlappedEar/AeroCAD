@@ -131,7 +131,10 @@ class PickReference(_Body):
     origin: Vector
     direction: Vector
     section: Plane | None = None
-    kind: Literal["body", "face", "edge"]
+    #: `plane`: a flat face or a construction plane. `target`: any face, part or construction plane.
+    #: `axis`: an edge, a round face or a construction axis, at most `tolerance` mm away.
+    kind: Literal["body", "face", "edge", "plane", "target", "axis"]
+    tolerance: Annotated[float, Field(gt=0, le=1e6, allow_inf_nan=False)] | None = None
     before: FeatureId | None = None
     #: What is chosen already: a second click on the same thing removes it.
     among: Annotated[References, Field(max_length=1000)] = []

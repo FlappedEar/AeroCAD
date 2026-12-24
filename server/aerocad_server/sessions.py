@@ -81,6 +81,7 @@ def _identity(state: dict, modelled: bool = True) -> list:
     ] + [
         [[d["show"], d["a"], d.get("b")] for d in state["dimensions"]],
         [[f[k] for k in FEATURE[:4]] for f in timeline["features"]],
+        [[p[k] for k in ("name", "expression", "comment")] for p in timeline["parameters"]],
         timeline["savedMarker"],
     ]
 
@@ -395,6 +396,7 @@ class Sessions:
                 }
                 for f in timeline["features"]
             ],
+            "parameters": timeline["parameters"],
         }
 
     async def get(self, project: str) -> dict:
