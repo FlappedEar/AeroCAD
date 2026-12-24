@@ -26,6 +26,7 @@ from .actions import (
     Pick,
     Placement,
     Plane,
+    SketchChange,
     Task,
     Vector,
     asset_name,
@@ -37,6 +38,7 @@ from .errors import ApiError
 from .features import FeatureId, Number, References
 from .sessions import LEVELS, Sessions
 from .simulations import NewRun, Simulations
+from .sketches import CurveIndex, Point
 from .store import FORMAT, MARKER, Store, new_id
 from .worker import WorkerFailed, WorkerLost
 
@@ -106,6 +108,20 @@ class TurnByFace(_Body):
 class Preview(_Body):
     expectedRevision: Annotated[int, Field(ge=0)]
     command: Annotated[AddFeature | EditFeature, Field(discriminator="action")]
+
+
+class TrySketch(_Body):
+    expectedRevision: Annotated[int, Field(ge=0)]
+    command: Annotated[SketchChange, Field(discriminator="action")]
+
+
+class SketchPiece(_Body):
+    """What a tool would take off, split off or add at a point of a curve."""
+
+    expectedRevision: Annotated[int, Field(ge=0)]
+    tool: Literal["break", "extend"]
+    curve: CurveIndex
+    at: Point
 
 
 class PickReference(_Body):
@@ -426,6 +442,15 @@ def create_app(settings: Settings) -> FastAPI:
     @app.get("/api/v1/projects/{project}/sketches/{sketch}")
     async def sketch(project: str, sketch: int, revision: int):
         return mesh_answer(*await finish(sessions.sketch(project, sketch, revision)))
+
+    @app.post("/api/v1/projects/{project}/sketches/try")
+    async def try_sketch(project: str, body: TrySketch):
+        return await finish(sessions.try_sketch(project, body.command, body.expectedRevision))
+
+    @app.post("/api/v1/projects/{project}/sketches/{sketch}/piece")
+    async def sketch_piece(project: str, sketch: int, body: SketchPiece):
+        fields = {"sketch": sketch, "curve": body.curve, "at": body.at}
+        return await finish(sessions.sketch_piece(project, body.tool, fields, body.expectedRevision))
 
     @app.post("/api/v1/projects/{project}/evaluate")
     async def evaluate(project: str, body: Evaluate):

@@ -64,16 +64,29 @@ export type Board = {
   drags: () => boolean;
   move: (at: Vec2, mm: number) => void;
   click: (at: Vec2, mm: number) => void;
+  /** Takes hold of what is within `reach` mm; then `move` and `drop` follow the drag. */
+  grab: (at: Vec2, reach: number) => boolean;
+  /** Null when it goes back to where it was. */
+  drop: (at: Vec2 | null, mm: number) => void;
+  /** A click on a label; false when it counts as one on the board. */
+  label: (id: number) => boolean;
+  /** Clicks go to the parts for now. */
+  open: () => boolean;
 };
 /** What is drawn on the board, over the model. */
 export type Drawing = {
   paths: { points: Vec2[]; kind: string }[];
   dots: { at: Vec2; kind: string }[];
+  /** Those at the same place are drawn beside each other. */
+  labels?: { at: Vec2; text: string; id: number; kind: string }[];
   said?: { at: Vec2; text: string };
 };
 /** An arrow for a size: from `base` along `way`, `value` mm long. */
 export type Arrow = { base: Vec3; way: Vec3; value: number; drag: (value: number) => void };
 type Colors = Record<"body" | "mesh" | "sketch" | "selected" | "region" | "edge" | "cut" | "gridMinor" | "gridMajor", THREE.Color>;
+
+/** How high a label is, in pixels. */
+const LABEL = 16;
 
 export class View {
   onPick: (part: number | null) => void = () => {};
@@ -137,6 +150,8 @@ export class View {
   private marked: Marks = { points: [] };
   private board: Board | null = null;
   private drawing: Drawing = { paths: [], dots: [] };
+  /** Where the labels have been drawn, in pixels. */
+  private labels: { id: number; x: number; y: number; width: number }[] = [];
   private profiles: THREE.Group | null = null;
   private arrow: Arrow | null = null;
   /** How far beside its end the arrow was grabbed. */
@@ -631,6 +646,12 @@ export class View {
     return from && to && { base, way, from, to };
   }
 
+  /** Hands a click on a label over. */
+  private labelAt([x, y]: [number, number]): boolean {
+    const found = this.labels.find((l) => x >= l.x && x <= l.x + l.width && y >= l.y && y <= l.y + LABEL);
+    return !!found && this.board!.label(found.id);
+  }
+
   /** Where the line of sight through a pixel meets the board, and the size of a pixel there. */
   private onBoard(at: [number, number]): [Vec2, number] | null {
     const { origin, direction } = this.sight(...at);
@@ -980,9 +1001,16 @@ export class View {
     let drag: Drag | null = null;
     /** The left button is drawing on the board. */
     let drawn = false;
-    const board = (what: "move" | "click", at: [number, number]) => {
+    /** It holds something of the drawing, and has moved it. */
+    let held: "still" | "moved" | null = null;
+    const board = (what: "move" | "click" | "drop", at: [number, number]) => {
       const found = this.onBoard(at);
       if (found) this.board![what](...found);
+      else if (what === "drop") this.board!.drop(null, 0);
+    };
+    const letGo = () => {
+      if (held) this.board?.drop(null, 0);
+      held = null;
     };
     /** Two fingers: their middle and distance, and the point between them. */
     let pinch: { x: number; y: number; apart: number; pivot: THREE.Vector3 } | null = null;
@@ -1009,6 +1037,7 @@ export class View {
             this.halt();
             pinch = { x, y, apart, pivot: this.pick(x, y).point };
             drag = null;
+            letGo();
             this.path = null;
             this.pulled = null;
             this.gizmo.end();
@@ -1019,6 +1048,8 @@ export class View {
         this.track(null);
         const left = e.button === 0 && !this.left; // for tools
         drawn = false;
+        const on = left && this.board && !this.board.open() ? this.onBoard(at(e)) : null;
+        held = on && this.board!.grab(on[0], on[1] * (touch ? 22 : 10)) ? "still" : null;
         const arrow = left && this.arrowAt();
         if (arrow && toSegment(at(e), arrow.from, arrow.to) <= (touch ? 22 : 9)) {
           this.halt();
@@ -1068,7 +1099,12 @@ export class View {
           if (along !== null) this.arrow!.drag(Math.round((along + this.pulled) * 1e4) / 1e4);
           return;
         }
-        if (this.board && e.pointerType !== "touch" && (!drag || drawn)) return board("move", at(e));
+        if (drag && held) {
+          if (held === "still" && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4) return;
+          held = "moved";
+          return board("move", at(e));
+        }
+        if (this.board && !this.board.open() && e.pointerType !== "touch" && (!drag || drawn)) return board("move", at(e));
         if (!drag && this.arrow && !this.left && e.pointerType !== "touch") {
           const arrow = this.arrowAt();
           if (arrow && toSegment(at(e), arrow.from, arrow.to) <= 9) {
@@ -1139,9 +1175,14 @@ export class View {
           this.pulled = null;
           return this.requestFrame();
         }
-        if (this.board) {
+        if (this.board && held === "moved") {
+          held = null;
+          return board("drop", at(e));
+        }
+        letGo();
+        if (this.board && !this.board.open()) {
           // Whatever has moved the view draws nothing.
-          if (e.button === 0 && (drawn || !pivot)) board("click", at(e));
+          if (e.button === 0 && (drawn || !pivot) && !this.labelAt(at(e))) board("click", at(e));
           drawn = false;
           return;
         }
@@ -1163,6 +1204,7 @@ export class View {
       fingers.delete(e.pointerId);
       if (!fingers.size) pinch = null;
       drag = null;
+      letGo();
       this.path = null;
       this.pulled = null;
       this.gizmo.end();
@@ -1285,6 +1327,21 @@ export class View {
         if (cx === undefined || cy === undefined) continue;
         shapes.push(shape("circle", { cx, cy, r: kind === "snapped" ? 6 : 3 }));
         shapes.at(-1)!.setAttribute("class", `on-board ${kind}`);
+      }
+      this.labels = [];
+      const beside = new Map<string, number>();
+      for (const { at, text, id, kind } of this.drawing.labels ?? []) {
+        const [px, py] = place(at) ?? [];
+        if (px === undefined || py === undefined) continue;
+        const spot = `${Math.round(px / 6)} ${Math.round(py / 6)}`;
+        const x = px + 6 + (beside.get(spot) ?? 0);
+        const [y, width] = [py - LABEL - 4, text.length * 7 + 8];
+        beside.set(spot, x + width + 2 - px - 6);
+        this.labels.push({ id, x, y, width });
+        const group = shape("g", {});
+        group.setAttribute("class", `label ${kind}`);
+        group.append(shape("rect", { x, y, width, height: LABEL, rx: 3 }), shape("text", { x: x + width / 2, y: y + 12 }, text));
+        shapes.push(group);
       }
       const { said } = this.drawing;
       const [x, y] = (said && place(said.at)) ?? [];

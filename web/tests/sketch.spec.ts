@@ -362,3 +362,233 @@ test("a sketch on a face cuts the body and goes up to another one", async ({ app
   await part(app).filter({ hasText: "Body3" }).click();
   await expect(size(app)).toHaveText("10 × 10 × 50 mm");
 });
+
+const bar = (page: Page, group: "Constraints" | "Modify", name: string) =>
+  page.getByRole("toolbar", { name: group }).getByRole("button", { name, exact: true });
+const freedom = (page: Page) => page.getByTestId("freedom");
+const rows = (page: Page) => page.getByRole("list", { name: "Constraints of the sketch" }).getByRole("listitem");
+const label = (page: Page, text: string) => view(page).locator(".marks .label", { hasText: text });
+async function drag(page: Page, from: [number, number], ...to: [number, number][]) {
+  await page.mouse.move(...(await pixel(page, ...from)));
+  await page.mouse.down();
+  for (const place of to) await page.mouse.move(...(await pixel(page, ...place)), { steps: 3 });
+}
+
+test("constraints and dimensions are clicked, seen, edited and removed", async ({ app }) => {
+  await create(app, "Constrain");
+  await sketchOn(app, "XY");
+  const sketch = panel(app, "Sketch");
+  const status = sketch.getByRole("status");
+  await click(app, [0, 0], [40, 10], [50, 40]);
+  await app.keyboard.press("Escape");
+  await expect(curves(app)).toHaveText("2");
+  await expect(freedom(app)).toHaveText("6 degrees of freedom");
+
+  await bar(app, "Constraints", "Coincident").click();
+  await click(app, [0, 0], [0, 0]); // the start of the line, and then the origin below it
+  await expect(rows(app)).toHaveCount(1);
+  await expect(freedom(app)).toHaveText("4 degrees of freedom");
+  await bar(app, "Constraints", "Horizontal").click();
+  await expect(status).toHaveText("Horizontal: click a line, an ellipse or a point.");
+  await click(app, [20, 5]);
+  await expect(rows(app)).toHaveCount(2);
+  await expect(label(app, "H")).toBeVisible();
+  await bar(app, "Constraints", "Perpendicular").click();
+  await click(app, [20, 0]);
+  await expect(status).toHaveText("Perpendicular: click a second line.");
+  await click(app, [45, 20]);
+  await expect(rows(app)).toHaveCount(3);
+  await expect(freedom(app)).toHaveText("2 degrees of freedom");
+
+  // The value is offered as drawn, and can be an expression.
+  await app.keyboard.press("d");
+  await click(app, [20, 0]);
+  const value = sketch.getByLabel("Value (mm)");
+  await expect(value).toBeFocused();
+  await expect(value).not.toHaveValue("");
+  await app.keyboard.type("6 * 5");
+  await app.keyboard.press("Enter");
+  await expect(label(app, "6 * 5 = 30.00")).toBeVisible();
+  await expect(freedom(app)).toHaveText("1 degree of freedom");
+
+  // A refused one says why, and changes nothing.
+  await bar(app, "Constraints", "Vertical").click();
+  await click(app, [15, 0]);
+  await expect(app.getByRole("alert")).toBeVisible();
+  await expect(rows(app)).toHaveCount(4);
+  await app.getByRole("alert").getByRole("button").click();
+
+  // A dimension is edited from its label, and removed with Delete or in the list.
+  await app.keyboard.press("Escape");
+  const edited = sketch.getByLabel("Length: value");
+  await expect(async () => {
+    // The labels are drawn anew with every frame, so the box can be gone.
+    const box = (await label(app, "30.00").boundingBox())!;
+    await app.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(edited).toBeVisible({ timeout: 500 });
+  }).toPass();
+  await expect(edited).toHaveValue("6 * 5");
+  await edited.fill("20");
+  await app.keyboard.press("Enter");
+  await expect(label(app, "20.00")).toBeVisible();
+  await rows(app).nth(3).getByRole("button", { name: "Length", exact: true }).click();
+  await app.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(rows(app)).toHaveCount(3);
+  await sketch.getByRole("button", { name: "Remove perpendicular" }).click();
+  await expect(rows(app)).toHaveCount(2);
+  await app.keyboard.press("ControlOrMeta+z");
+  await expect(rows(app)).toHaveCount(3);
+});
+
+test("a point is dragged, the constraints hold, and the drag is one step", async ({ app }) => {
+  await create(app, "Drag");
+  await sketchOn(app, "XY");
+  await app.keyboard.press("r");
+  await click(app, [0, 0], [30, 20]);
+  await expect(curves(app)).toHaveText("4");
+  await app.keyboard.press("Escape");
+  const area = async () => Number((await view(app).locator(".marks .curve").nth(2).getAttribute("points"))!.split(" ")[1]!.split(",")[0]);
+  const before = await area();
+  const camera = await view(app).getAttribute("data-camera");
+
+  // Escape puts it back.
+  const sent: string[] = [];
+  app.on("request", (r) => r.url().endsWith("/commands") && sent.push(r.postData()!));
+  await drag(app, [30, 20], [40, 20], [50, 30]);
+  await expect.poll(area).toBeGreaterThan(before + 5);
+  await app.keyboard.press("Escape");
+  await expect.poll(area).toBe(before);
+  await app.mouse.up();
+  await drag(app, [30, 20], [40, 20], [50, 30]);
+  await app.mouse.up();
+  await expect.poll(() => sent.length).toBe(1);
+  await expect.poll(area).toBeGreaterThan(before + 5);
+  const [right] = await pixel(app, 50, 0);
+  const [corner] = await pixel(app, 0, 0);
+  const left = (await view(app).boundingBox())!.x;
+  await expect.poll(area).toBeCloseTo(right - left, 0);
+  expect(corner).toBeLessThan(right);
+  expect(await view(app).getAttribute("data-camera")).toBe(camera);
+  await app.keyboard.press("ControlOrMeta+z");
+  await expect.poll(area).toBe(before);
+});
+
+test("the modify tools change the curves and show it before", async ({ app }) => {
+  await create(app, "Modify");
+  await sketchOn(app, "XY");
+  const sketch = panel(app, "Sketch");
+  const status = sketch.getByRole("status");
+  const fresh = view(app).locator(".marks .curve.new");
+  const count = async (n: number, what: string) => expect(curves(app), what).toHaveText(String(n));
+  await app.keyboard.press("r");
+  await click(app, [0, 0], [40, 30]);
+  await count(4, "rectangle");
+
+  // The corner is shown rounded before the click; its radius is a dimension afterwards.
+  await bar(app, "Modify", "Fillet").click();
+  await app.mouse.move(...(await pixel(app, 40, 30)));
+  await expect(fresh).not.toHaveCount(0);
+  await click(app, [40, 30]);
+  await count(5, "fillet");
+  await expect(label(app, "R5.00")).toBeVisible();
+  await bar(app, "Modify", "Chamfer").click();
+  await sketch.getByLabel("Distance (mm)").fill("4");
+  await click(app, [0, 0]);
+  await count(8, "chamfer with its two construction lines");
+  await click(app, [20, 12]);
+  await expect(status).toHaveText("Click a point where two lines meet.");
+
+  // Trim, break and extend act on what is under the pointer.
+  await app.keyboard.press("l");
+  await click(app, [20, -10], [20, 40]);
+  await app.keyboard.press("Escape");
+  await count(9, "line");
+  await app.keyboard.press("t");
+  await app.mouse.move(...(await pixel(app, 20, 36)));
+  await expect(view(app).locator(".marks .curve.cut")).toHaveCount(1);
+  await click(app, [20, 36]);
+  await count(9, "the end is gone");
+  await app.keyboard.press("l");
+  await click(app, [60, 0], [60, 20]);
+  await count(10, "a line that nothing crosses");
+  await app.keyboard.press("t");
+  await app.mouse.move(...(await pixel(app, 60, 10)));
+  await expect(view(app).locator(".marks .curve.cut")).toHaveCount(1);
+  await click(app, [60, 10]);
+  await count(9, "it is trimmed away whole");
+  await bar(app, "Modify", "Break").click();
+  await click(app, [30, 0]);
+  await count(10, "break");
+  await bar(app, "Modify", "Extend").click();
+  await app.mouse.move(...(await pixel(app, 20, -8)));
+  await expect(status).toHaveClass(/error/);
+
+  // Those with settings show their result until OK.
+  await app.keyboard.press("Escape");
+  await app.keyboard.press("c");
+  await click(app, [80, 0], [85, 0]);
+  await count(11, "circle");
+  await app.keyboard.press("o");
+  await click(app, [85, 0]);
+  await expect(fresh).toHaveCount(1);
+  await sketch.getByLabel("Distance (mm)").fill("1 + 1");
+  await sketch.getByRole("button", { name: "OK" }).click();
+  await count(12, "offset");
+  const pick = async (name: string) => {
+    await expect(sketch.getByRole("button", { name: "Select" })).toHaveAttribute("aria-pressed", "true");
+    await click(app, [85, 0]);
+    await expect(status).toContainText("1 chosen");
+    await bar(app, "Modify", name).click();
+  };
+  await pick("Move/Copy");
+  await sketch.getByRole("checkbox", { name: "Copy" }).check();
+  await click(app, [80, 0], [80, 40]);
+  await count(13, "copy");
+  await pick("Circular pattern");
+  await click(app, [80, 20]);
+  await sketch.getByLabel("Count").fill("4");
+  await expect(fresh).toHaveCount(3);
+  await sketch.getByRole("button", { name: "OK" }).click();
+  await count(16, "circular pattern");
+  await pick("Rectangular pattern");
+  await expect(sketch.getByLabel("Spacing x (mm)")).toHaveValue("15");
+  await sketch.getByLabel("Count along x").fill("2");
+  await sketch.getByLabel("Count along y").fill("2");
+  await sketch.getByLabel("Spacing y (mm)").fill("-20");
+  await sketch.getByLabel("Spacing y (mm)").press("Enter");
+  await count(19, "rectangular pattern");
+  await pick("Mirror");
+  await click(app, [0, 15]);
+  await expect(fresh).toHaveCount(1);
+  await sketch.getByRole("button", { name: "OK" }).click();
+  await count(20, "mirror");
+  await pick("Scale");
+  await sketch.getByLabel("Factor").fill("0.5");
+  await sketch.getByRole("button", { name: "OK" }).click();
+  await expect(status).toContainText("drag a point");
+  await bar(app, "Modify", "Stretch").click();
+  await click(app, [70, 30], [90, 50], [80, 40], [80, 60]);
+  await expect(status).toContainText("drag a point");
+  await count(20, "scale and stretch add nothing");
+  await expect(app.getByRole("alert")).toHaveCount(0);
+
+  await click(app, [20, 3]); // at once: the sketch that is on its way does not take the choice back
+  await app.keyboard.press("x");
+  await expect(view(app).locator(".marks .curve.construction")).toHaveCount(3);
+});
+
+test("edges of a body are projected into a sketch", async ({ app }) => {
+  await create(app, "Project");
+  await open(app, "Create", "Box");
+  await panel(app, "Box").getByRole("button", { name: "OK" }).click();
+  await expect(chip(app, "Box1")).toBeVisible();
+  await sketchOn(app, "XY");
+  await app.keyboard.press("p");
+  await expect(panel(app, "Sketch").getByRole("status")).toContainText("click edges of a body");
+  await click(app, [5, 1]);
+  await expect(curves(app)).toHaveText("1");
+  await bar(app, "Modify", "Intersect").click();
+  await click(app, [5, 5]);
+  await expect(app.getByRole("alert")).toHaveCount(0);
+  await expect(curves(app)).toHaveText("5");
+});

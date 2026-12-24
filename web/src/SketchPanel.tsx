@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Starts a sketch on a plane or a face, and draws in it, as in the desktop application (SketchOverlay.qml).
-// Every curve is one step of the history. Leaving the panel finishes the sketch (Editor.tsx).
+// Every change is one step of the history. Leaving the panel finishes the sketch (Editor.tsx).
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import {
-  ApiError, evaluate, fetchSketch, pickReference,
-  type Command, type CommandResult, type Plane, type Project, type Ray, type SketchOn, type Value,
-} from "./api";
+import { ApiError, fetchSketch, pickReference, type Command, type CommandResult, type Plane, type Project, type Ray, type SketchOn } from "./api";
+import { CONSTRAINTS, nameOf, placeOf, signOf, touched, valueOf, type ConstraintTool, type Kept } from "./constrain";
 import { typed } from "./features";
 import { Icon } from "./icons";
-import {
-  anchorsOf, build, curveAt, DRAGGED, endAt, pathsOf, place, same, snap, TOOLS,
-  type Built, type DrawTool, type Placed, type Size, type Sketch, type Vec2,
-} from "./sketch";
+import { isForm, MODIFY, type ModifyTool } from "./modify";
+import { Choose, Constrain, Corner, Draw, Form, FromBody, Piece, type Bench, type Hand, type Overlay } from "./SketchTools";
+import { pathsOf, TOOLS, type DrawTool, type Sketch, type Vec2 } from "./sketch";
 import type { Drawing, View } from "./view";
 
 /** A sketch as it is now; the one before stays until the next has arrived. */
@@ -112,155 +109,62 @@ export function StartSketch({ project, section, view, onRun, onStarted, onClose 
   );
 }
 
-const SELECT = "Click curves to choose them, or take a tool.";
+type Tool = { group: "draw"; name: DrawTool } | { group: "constrain"; name: ConstraintTool } | { group: "modify"; name: ModifyTool };
+const EVERY: (Tool & { title: string; icon: string; key?: string })[] = [
+  ...(Object.keys(TOOLS) as DrawTool[]).map((name) => ({ group: "draw" as const, name, ...TOOLS[name] })),
+  ...(Object.keys(CONSTRAINTS) as ConstraintTool[]).map((name) => ({ group: "constrain" as const, name, icon: name, ...CONSTRAINTS[name] })),
+  ...(Object.keys(MODIFY) as ModifyTool[]).map((name) => ({ group: "modify" as const, name, ...MODIFY[name] })),
+];
+const GROUPS = { draw: "Sketch tools", constrain: "Constraints", modify: "Modify" };
 
-export function DrawSketch({ project, id, view, onRun, onExtrude, onClose }: Common & { id: number; onExtrude: () => void }) {
+export function DrawSketch({ project, id, section, view, onRun, onExtrude, onClose }: Common & {
+  id: number;
+  section: Plane | null;
+  onExtrude: () => void;
+}) {
   const feature = project.timeline.features.find((f) => f.id === id);
-  const [message, setMessage] = useState("");
-  const sketch = useSketch(project, id, setMessage);
-  const [tool, setTool] = useState<DrawTool | null>("line");
-  const [placed, setPlaced] = useState<Placed[]>([]);
-  const [pointer, setPointer] = useState<{ at: Vec2; point: boolean } | null>(null);
+  const [failure, setFailure] = useState("");
+  const sketch = useSketch(project, id, setFailure);
+  const [tool, setTool] = useState<Tool | null>({ group: "draw", name: "line" });
   const [chosen, setChosen] = useState<number[]>([]);
-  const [texts, setTexts] = useState<string[]>([]);
-  const [sides, setSides] = useState(6);
+  /** The constraint that is chosen, in the view or in the list. */
+  const [held, setHeld] = useState<number | null>(null);
+  const [overlay, setOverlay] = useState<Overlay>({});
   /** Curves that the engine is still working on. */
   const [sent, setSent] = useState<{ path: Vec2[]; done: boolean }[]>([]);
-  /** The points of a chain of lines, before the engine has told them. */
-  const chain = useRef<Vec2[]>([]);
-  /** Values of the expressions that have been typed. */
-  const values = useRef(new Map<string, number>());
-  const [, valued] = useState(0);
-  const first = useRef<HTMLInputElement>(null);
+  const hand = useRef<Hand | null>(null);
+  const memory = useRef(new Map<string, string>());
 
-  const labels = (tool && TOOLS[tool].sizes[Math.min(placed.length, TOOLS[tool].sizes.length - 1)]) || [];
-  const sizeOf = (text = ""): Size | null => {
-    const given: Value = typed(text);
-    if (given === "") return null;
-    const mm = typeof given === "number" ? given : values.current.get(given);
-    return mm === undefined ? null : { given, mm };
-  };
-  const sizes = () => labels.map((_, i) => sizeOf(texts[i]));
-
-  const reset = useCallback(() => {
-    setPlaced([]);
-    setTexts([]);
-    chain.current = [];
-  }, []);
-  const take = (next: DrawTool | null) => {
-    reset();
-    setMessage("");
-    setChosen([]);
+  const take = useCallback((next: Tool | null) => {
     setTool(next);
-  };
-
-  const add = async ({ curve, path }: Built) => {
-    if (!curve) return;
-    const entry = { path, done: false };
-    setSent((all) => [...all, entry]);
-    const made = await onRun({ action: "add_curves", sketch: id, curves: [curve] });
-    // Refused ones go now; the others when the sketch comes with them.
-    if (made) entry.done = true;
-    else (setSent((all) => all.filter((s) => s !== entry)), reset());
-  };
+    setHeld(null);
+    setOverlay({});
+    if (next?.group !== "modify") setChosen([]);
+  }, []);
+  const before = useRef(sketch);
   useEffect(() => {
+    const [old, now] = [before.current, sketch];
+    before.current = sketch;
     setSent((all) => (all.some((s) => s.done) ? all.filter((s) => !s.done) : all));
-    setChosen([]); // the numbers of the curves may be others now
+    // The numbers may be those of others now. What is still the same stays chosen.
+    const kept = (i: number) => JSON.stringify(old?.curves[i]) === JSON.stringify(now?.curves[i]);
+    setChosen((all) => (all.every(kept) ? all : all.filter(kept)));
+    if (old?.constraints.length !== now?.constraints.length) setHeld(null);
   }, [sketch]);
 
-  /** A click, or Enter after a size was typed: `on` is an existing point. */
-  const step = (at: Vec2, on: boolean) => {
-    if (!tool || !sketch) return;
-    setMessage("");
-    const { clicks } = TOOLS[tool];
-    if (tool === "tangent_arc" && !placed.length && !endAt(sketch.curves, at)) return setMessage("Click the end of a line or an arc.");
-    const next = place(tool, placed, at, sizes());
-    if (tool === "spline") {
-      const last = placed.at(-1)?.at;
-      const all = [...placed, next];
-      if (last && same(last, next.at)) return finishSpline();
-      if (all.length > 3 && same(placed[0]!.at, next.at)) {
-        void add(build(tool, all, { sides, curves: sketch.curves })!);
-        return reset();
-      }
-      return setPlaced(all);
-    }
-    const all = [...placed, next];
-    setTexts([]);
-    if (all.length < clicks.length) {
-      // Twice the same place would leave nothing to draw.
-      if (placed.length && same(placed.at(-1)!.at, next.at)) return;
-      if (tool === "line") chain.current = [next.at];
-      return setPlaced(all);
-    }
-    const built = build(tool, all, { sides, curves: sketch.curves });
-    if (!built) return setMessage("This has no size. Click somewhere else.");
-    void add(built);
-    if (tool !== "line") return reset();
-    if (on) return reset(); // the chain has met something
-    chain.current.push(next.at);
-    setPlaced([{ at: next.at, sizes: [] }]);
-  };
-
-  const finishSpline = () => {
-    if (placed.length >= 2) void add(build("spline", placed, { sides, curves: [] })!);
-    reset();
-  };
-
-  /** Enter in a size field: what is typed counts, also when its value is not known yet. */
-  const enter = async () => {
-    if (!placed.length) return;
-    try {
-      await Promise.all(texts.map(value));
-    } catch (e) {
-      return setMessage((e as Error).message);
-    }
-    if (sizes().some((s) => s && !(s.mm > 0))) return setMessage("A size must be more than 0.");
-    const from = placed.at(-1)!.at;
-    step(pointer?.at ?? [from[0] + 1, from[1] + 1], false);
-    (document.activeElement as HTMLElement | null)?.blur();
-  };
-  const value = async (text: string) => {
-    const given = typed(text);
-    if (typeof given === "number" || given === "" || values.current.has(given)) return;
-    values.current.set(given, await evaluate(project.id, project.revision, given));
-    valued((n) => n + 1);
-  };
-  const type = (i: number, text: string) => {
-    setTexts((all) => labels.map((_, k) => (k === i ? text : (all[k] ?? ""))));
-    setMessage("");
-    value(text).catch(() => {}); // it may not be complete yet
-  };
-
-  const remove = () => {
-    void onRun({ action: "delete_curves", sketch: id, curves: chosen });
-    setChosen([]);
-  };
-
-  const now = useRef({ tool, sketch, placed, step, setChosen });
-  now.current = { tool, sketch, placed, step, setChosen };
   const plane = JSON.stringify(sketch?.plane ?? null);
   useEffect(() => {
     const scene = view.current;
     if (!scene || plane === "null") return;
-    const snapped = (at: Vec2, mm: number) => {
-      const { sketch, placed } = now.current;
-      return snap(at, [...anchorsOf(sketch!.curves), ...chain.current, ...placed.map((p) => p.at)], mm);
-    };
     scene.setBoard({
       plane: JSON.parse(plane),
-      drags: () => !!now.current.tool && DRAGGED.includes(now.current.tool) && !now.current.placed.length,
-      move: (at, mm) => setPointer(now.current.tool ? snapped(at, mm) : null),
-      click: (at, mm) => {
-        const { tool, sketch, step, setChosen } = now.current;
-        if (tool) {
-          const { at: to, point } = snapped(at, mm);
-          setPointer({ at: to, point });
-          return step(to, point);
-        }
-        const hit = curveAt(sketch!.curves, at, mm);
-        setChosen((all) => (hit === null ? [] : all.includes(hit) ? all.filter((c) => c !== hit) : [...all, hit]));
-      },
+      drags: () => !!hand.current?.drags?.(),
+      move: (at, mm) => hand.current?.move?.(at, mm),
+      click: (at, mm) => hand.current?.click?.(at, mm),
+      grab: (at, reach) => !!hand.current?.grab?.(at, reach),
+      drop: (at, mm) => hand.current?.drop?.(at, mm),
+      label: (index) => !!hand.current?.label?.(index),
+      open: () => !!hand.current?.open,
     });
     return () => scene.setBoard(null);
   }, [view, plane]);
@@ -272,49 +176,57 @@ export function DrawSketch({ project, id, view, onRun, onExtrude, onClose }: Com
     view.current?.face(JSON.parse(plane), part?.bounds ?? null);
   }, [plane === "null"]);
 
-  const waiting = tool && pointer && sketch && (placed.length || tool === "point")
-    ? build(tool, [...placed, place(tool, placed, pointer.at, sizes())], { sides, curves: sketch.curves }) : null;
-  const drawing: Drawing = { paths: [], dots: [] };
+  const drawing: Drawing = { paths: [], dots: [], said: overlay.said };
   if (sketch) {
-    const { curves, degreesOfFreedom } = sketch;
+    const { curves, constraints, degreesOfFreedom } = overlay.instead ?? sketch;
     const reach = Math.max(10, ...curves.flatMap((c) => c.points.flat().map(Math.abs)));
     drawing.paths.push({ points: [[0, 0], [reach, 0]], kind: "axis-x" }, { points: [[0, 0], [0, reach]], kind: "axis-y" });
+    const picked = constraints.find((c) => c.index === held);
+    const lit = new Set([...chosen, ...(overlay.lit ?? []), ...(picked ? touched(picked) : [])]);
     for (const curve of curves) {
-      const kind = chosen.includes(curve.index) ? "lit" : curve.construction ? "construction" : degreesOfFreedom ? "" : "fixed";
+      const kind = lit.has(curve.index) ? "lit" : curve.index >= sketch.curves.length ? "new"
+        : curve.construction ? "construction" : degreesOfFreedom ? "" : "fixed";
       for (const points of pathsOf(curve)) drawing.paths.push({ points, kind });
       for (const [i, at] of curve.points.entries()) if (curve.kind !== "arc" || i !== 1) drawing.dots.push({ at, kind: "" });
     }
     for (const { path } of sent) drawing.paths.push({ points: path, kind: "new" });
-    if (waiting) drawing.paths.push({ points: waiting.path, kind: "new" });
-    for (const { at } of placed) drawing.dots.push({ at, kind: "new" });
-    if (tool && pointer) {
-      drawing.dots.push({ at: pointer.at, kind: pointer.point ? "snapped" : "grid" });
-      if (waiting?.said) drawing.said = { at: pointer.at, text: waiting.said };
-    }
+    drawing.paths.push(...(overlay.paths ?? []));
+    drawing.dots.push(...(overlay.dots ?? []));
+    drawing.labels = constraints.flatMap((c) => {
+      const at = placeOf(c, curves);
+      return at ? [{ at, id: c.index, text: signOf(c), kind: `${c.value === undefined ? "" : "dimension"} ${c.index === held ? "lit" : ""}` }] : [];
+    });
   }
   const drawn = JSON.stringify(drawing);
   useEffect(() => view.current?.sketch(JSON.parse(drawn)), [view, drawn, plane]);
 
+  const removeHeld = (index: number) => void onRun({ action: "remove_constraint", sketch: id, index });
+  const remove = () => {
+    if (held !== null) return removeHeld(held);
+    void onRun({ action: "delete_curves", sketch: id, curves: chosen });
+    setChosen([]);
+  };
+  const construct = () => {
+    const construction = !chosen.every((i) => sketch?.curves[i]?.construction);
+    void onRun({ action: "set_construction", sketch: id, curves: chosen, construction });
+  };
+
   useKeys((e, typing) => {
+    if (hand.current?.key?.(e, typing)) return true;
     if (e.key === "Escape") {
       // One thing after another, as in the desktop application.
-      if (placed.length) tool === "spline" ? finishSpline() : reset();
-      else if (tool) take(null);
-      else if (chosen.length) setChosen([]);
+      if (tool) take(null);
+      else if (chosen.length || held !== null) (setChosen([]), setHeld(null));
       else onClose();
       (document.activeElement as HTMLElement | null)?.blur();
       return true;
     }
     if (typing) return false;
-    if (e.key === "Enter" && tool === "spline" && placed.length) return (finishSpline(), true);
-    if (e.key === "Delete" || e.key === "Backspace") return (chosen.length && remove(), true); // never a part
-    if (labels.length && /^[0-9.(]$/.test(e.key)) {
-      first.current?.focus(); // and there the key is typed
-      return false;
-    }
+    if (e.key === "Delete" || e.key === "Backspace") return ((chosen.length || held !== null) && remove(), true); // never a part
     const key = e.key.toUpperCase();
     if (key === "E") return (onExtrude(), true);
-    const next = (Object.keys(TOOLS) as DrawTool[]).find((t) => TOOLS[t].key === key);
+    if (key === "X") return (chosen.length && construct(), true);
+    const next = EVERY.find((t) => t.key === key);
     return !!next && (take(next), true);
   });
 
@@ -323,50 +235,72 @@ export function DrawSketch({ project, id, view, onRun, onExtrude, onClose }: Com
     if (gone) onClose(); // undone or deleted
   }, [gone, onClose]);
 
-  const wants = tool && TOOLS[tool].clicks[Math.min(placed.length, TOOLS[tool].clicks.length - 1)];
-  const freedom = sketch && (sketch.curves.length ? (sketch.degreesOfFreedom ? `${sketch.degreesOfFreedom} degrees of freedom` : "fully constrained") : "empty");
+  const bench: Bench | null = sketch && {
+    project, id, sketch, section, view, hand, memory: memory.current, chosen, setChosen, setHeld, show: setOverlay,
+    run: onRun,
+    leave: () => take(null),
+    async add({ curve, path }) {
+      if (!curve) return true;
+      const entry = { path, done: false };
+      setSent((all) => [...all, entry]);
+      const made = await onRun({ action: "add_curves", sketch: id, curves: [curve] });
+      // Refused ones go now; the others when the sketch comes with them.
+      if (made) entry.done = true;
+      else setSent((all) => all.filter((s) => s !== entry));
+      return !!made;
+    },
+  };
+  const freedom = sketch && (sketch.curves.length ? (sketch.degreesOfFreedom ? `${sketch.degreesOfFreedom} ${sketch.degreesOfFreedom === 1 ? "degree" : "degrees"} of freedom` : "fully constrained") : "empty");
   return (
     <aside className="panel" aria-label="Sketch">
       <header>
         <h2>{feature?.name}</h2>
         <button className="tool" aria-label="Close" title="Finish the sketch (Esc)" onClick={onClose}><Icon name="close" /></button>
       </header>
-      <div className="tools" role="toolbar" aria-label="Sketch tools">
-        <button className="tool" aria-pressed={!tool} aria-label="Select" title="Select curves (Esc)" onClick={() => take(null)}><Icon name="select-click" /></button>
-        {(Object.entries(TOOLS) as [DrawTool, (typeof TOOLS)[DrawTool]][]).map(([name, { title, icon, key }]) => (
-          <button key={name} className="tool" aria-pressed={tool === name} aria-label={title} title={key ? `${title} (${key})` : title} onClick={() => take(name)}>
-            <Icon name={icon} />
-          </button>
-        ))}
-      </div>
-      <form onSubmit={(e) => (e.preventDefault(), void enter())}>
-        {tool === "polygon" && (
-          <label className="wide">
-            Sides
-            <input type="number" min={3} max={200} value={sides}
-              onChange={(e) => setSides(Math.min(200, Math.max(3, Math.round(Number(e.target.value)) || 3)))} />
-          </label>
-        )}
-        {labels.map((label, i) => (
-          <label key={label} className={labels.length > 1 ? "" : "wide"}>
-            {label}
-            <input ref={i ? undefined : first} type="text" value={texts[i] ?? ""} maxLength={200} autoComplete="off" spellCheck={false}
-              placeholder="as drawn" onChange={(e) => type(i, e.target.value)} />
-          </label>
-        ))}
-        <p className={message ? "wide error" : "wide muted"} role="status">
-          {message || (tool ? `${TOOLS[tool].title}: click ${wants}.` : chosen.length ? `${chosen.length} chosen. Delete removes them.` : SELECT)}
-          {!message && labels.length > 0 && " Or type the size and press Enter."}
-        </p>
-        <button hidden />
-      </form>
+      {(Object.keys(GROUPS) as Tool["group"][]).map((group) => (
+        <div key={group} className="tools" role="toolbar" aria-label={GROUPS[group]}>
+          {group === "draw" && (
+            <button className="tool" aria-pressed={!tool} aria-label="Select" title="Select curves and drag points (Esc)" onClick={() => take(null)}><Icon name="select-click" /></button>
+          )}
+          {group === "modify" && (
+            <button className="tool" aria-label="Construction" title="Construction or normal, for the chosen curves (X)" disabled={!chosen.length} onClick={construct}>
+              <Icon name="construction" />
+            </button>
+          )}
+          {EVERY.filter((t) => t.group === group).map((t) => (
+            <button key={t.name} className="tool" aria-pressed={tool?.group === group && tool.name === t.name} aria-label={t.title}
+              title={t.key ? `${t.title} (${t.key})` : t.title} onClick={() => take(t)}>
+              <Icon name={t.icon} />
+            </button>
+          ))}
+        </div>
+      ))}
+      {failure && <p className="error" role="alert">{failure}</p>}
+      {!bench ? null
+        : !tool ? <Choose bench={bench} held={held} />
+        : tool.group === "draw" ? <Draw key={tool.name} bench={bench} tool={tool.name} />
+        : tool.group === "constrain" ? <Constrain key={tool.name} bench={bench} tool={tool.name} />
+        : tool.name === "trim" || tool.name === "extend" || tool.name === "break" ? <Piece key={tool.name} bench={bench} tool={tool.name} />
+        : tool.name === "fillet" || tool.name === "chamfer" ? <Corner key={tool.name} bench={bench} tool={tool.name} />
+        : isForm(tool.name) ? <Form key={tool.name} bench={bench} tool={tool.name} />
+        : <FromBody key={tool.name} bench={bench} tool={tool.name} />}
       <dl>
         <dt>Curves</dt><dd data-testid="curves">{sketch?.curves.length ?? "…"}</dd>
         <dt>Closed profiles</dt><dd data-testid="profiles">{sketch?.profiles.length ?? "…"}</dd>
-        <dt>State</dt><dd>{freedom ?? "…"}</dd>
+        <dt>State</dt><dd data-testid="freedom">{freedom ?? "…"}</dd>
       </dl>
+      {!!sketch?.constraints.length && (
+        <ul className="constraints" aria-label="Constraints of the sketch">
+          {sketch.constraints.map((c) => (
+            <Row key={c.index} constraint={c} held={held === c.index}
+              onHold={() => (take(null), setHeld(held === c.index ? null : c.index))}
+              onEdit={(text) => (setHeld(null), void onRun({ action: "edit_constraint", sketch: id, index: c.index, value: typed(text) }))}
+              onRemove={() => removeHeld(c.index)} />
+          ))}
+        </ul>
+      )}
       <div className="row end">
-        <button disabled={!chosen.length} onClick={remove}>Delete</button>
+        <button disabled={!chosen.length && held === null} onClick={remove}>Delete</button>
         <button disabled={!sketch?.profiles.length} title="Finish the sketch and extrude it (E)" onClick={onExtrude}>Extrude</button>
         <button className="primary" onClick={onClose}>Finish sketch</button>
       </div>
@@ -374,5 +308,37 @@ export function DrawSketch({ project, id, view, onRun, onExtrude, onClose }: Com
         Clicks snap to existing points, or else to the grid. Turning and zooming the view draw nothing. In mm; expressions count too.
       </p>
     </aside>
+  );
+}
+
+/** A constraint in the list. The value of a dimension can be typed while it is chosen. */
+function Row({ constraint, held, onHold, onEdit, onRemove }: {
+  constraint: Kept;
+  held: boolean;
+  onHold: () => void;
+  onEdit: (text: string) => void;
+  onRemove: () => void;
+}) {
+  const row = useRef<HTMLLIElement>(null);
+  const name = nameOf(constraint);
+  useEffect(() => {
+    if (!held) return;
+    row.current?.scrollIntoView({ block: "nearest" });
+    row.current?.querySelector("input")?.select();
+  }, [held]);
+  return (
+    <li ref={row}>
+      <button className="chosen" aria-pressed={held} onClick={onHold}>{name}</button>
+      {held && constraint.value !== undefined ? (
+        <form onSubmit={(e) => {
+          e.preventDefault();
+          const text = String(new FormData(e.currentTarget).get("value")).trim();
+          if (text) onEdit(text);
+        }}>
+          <input name="value" className="wide" type="text" aria-label={`${name}: value`} defaultValue={constraint.value} maxLength={200} autoComplete="off" spellCheck={false} />
+        </form>
+      ) : <span>{valueOf(constraint)}</span>}
+      <button className="tool" aria-label={`Remove ${name.toLowerCase()}`} onClick={onRemove}><Icon name="delete" /></button>
+    </li>
   );
 }

@@ -903,6 +903,120 @@ def test_a_sketch_is_drawn_edited_and_made_solid(start):
     assert again["timeline"]["editing"] is None and again["timeline"]["marker"] == 5
 
 
+def test_a_sketch_is_constrained_and_changed(api):
+    id = api.create()["id"]
+    number = api.ok(api.command(id, 0, action="create_sketch", on="XY"))["result"]["id"]
+    url = f"/api/v1/projects/{id}/sketches"
+    revision = 1
+
+    def change(action, **fields):
+        nonlocal revision
+        answer = api.command(id, revision, action=action, sketch=number, **fields)
+        revision += answer.status_code == 200
+        return answer
+
+    def attempt(action, **fields):
+        body = {"expectedRevision": revision, "command": {"action": action, "sketch": number, **fields}}
+        return api.http.post(f"{url}/try", json=body)
+
+    def piece(tool, curve, at):
+        body = {"expectedRevision": revision, "tool": tool, "curve": curve, "at": at}
+        return api.ok(api.http.post(f"{url}/{number}/piece", json=body))
+
+    def shown():
+        return read_mesh(api.http.get(f"{url}/{number}", params={"revision": revision}))[0]
+
+    lines = [
+        {"type": "line", "start": [0.0, 0.0], "end": [21.0, 1.0]},
+        {"type": "line", "start": [21.0, 1.0], "end": [20.0, 30.0]},
+    ]
+    api.ok(change("add_curves", curves=lines))
+    free = shown()["degreesOfFreedom"]
+    api.ok(
+        change(
+            "add_constraints",
+            constraints=[
+                {"type": "horizontal", "curve": 0},
+                {"type": "perpendicular", "curves": [0, 1]},
+                {"type": "length", "curve": 0, "value": "2 * 10 mm"},
+                {"type": "coincident", "points": ["origin", {"curve": 0, "point": "start"}]},
+            ],
+        )
+    )
+    sketch = shown()
+    assert [c["index"] for c in sketch["constraints"]] == [0, 1, 2, 3]
+    assert sketch["constraints"][2]["value"] == "2 * 10 mm"
+    assert sketch["constraints"][2]["resolved"] == 20
+    assert sketch["degreesOfFreedom"] == 1 < free
+    assert sketch["curves"][0]["points"][1] == pytest.approx([20, 0], abs=1e-6)
+
+    # What does not fit is refused with its reason, also when it is only tried.
+    extra = [{"type": "vertical", "curve": 0}]
+    for refused in (
+        change("add_constraints", constraints=extra),
+        attempt("add_constraints", constraints=extra),
+    ):
+        assert error(refused) == (422, "command_failed") and refused.json()["error"]["message"]
+    assert shown() == sketch
+
+    top = {"point": {"curve": 1, "point": "end"}, "to": [35.0, 40.0]}
+    held = attempt("move_point", **top)
+    assert error(held) == (422, "command_failed")
+    top["to"] = [20.0, 40.0]
+    moved = api.ok(attempt("move_point", **top))
+    assert moved["curves"][1]["points"][1] == pytest.approx([20, 40], abs=1e-6)
+    assert api.get(id)["revision"] == revision and shown() == sketch, "nothing of it stays"
+    api.ok(change("move_point", **top))
+    assert shown()["curves"] == moved["curves"]
+    api.ok(change("edit_constraint", index=2, value=25))
+    assert shown()["curves"][0]["points"][1] == pytest.approx([25, 0], abs=1e-6)
+    api.ok(change("remove_constraint", index=2))
+    assert [c["type"] for c in shown()["constraints"]] == ["horizontal", "perpendicular", "coincident"]
+
+    count = 2
+
+    def adds(more, action, **fields):
+        nonlocal count
+        count += more
+        api.ok(change(action, **fields))
+        assert len(shown()["curves"]) == count, action
+
+    adds(1, "fillet_corner", curves=[0, 1], radius=3.0)
+    adds(1, "add_curves", curves=[{"type": "line", "start": [10.0, -5.0], "end": [10.0, 5.0]}])
+    line = count - 1
+    bottom = next(c["index"] for c in shown()["curves"] if c["points"][0] == pytest.approx([0, 0], abs=1e-6))
+    left = piece("break", bottom, [2.0, 0.0])
+    assert left["breakable"] and left["points"][1] == pytest.approx([10, 0], abs=1e-6)
+    assert not piece("extend", line, [10.0, 5.0])["extendable"]
+    adds(0, "trim_curve", curve=line, at=[10.0, 4.0])
+    adds(1, "break_curve", curve=bottom, at=[2.0, 0.0])
+    circle = [{"type": "circle", "center": [60.0, 0.0], "diameter": 4}]
+    adds(1, "add_curves", curves=circle)
+    circle = count - 1
+    adds(1, "offset_curves", curves=[circle], distance=1.0)
+    adds(1, "mirror_curves", curves=[circle], line=line - 1)
+    adds(3, "circular_pattern", curves=[circle], center=[60.0, 20.0], count=4)
+    adds(5, "rectangular_pattern", curves=[circle], count_x=3, spacing_x=10.0, count_y=2, spacing_y=-10.0)
+    adds(1, "move_curves", curves=[circle], dx=-30.0, dy=50.0, copy=True)
+    copied = count - 1
+    adds(0, "scale_curves", curves=[copied], factor=2.0)
+    assert shown()["curves"][copied]["radius"] == pytest.approx(4)
+    adds(0, "stretch_sketch", window=[[20.0, 40.0], [40.0, 60.0]], dx=5.0)
+    adds(0, "set_construction", curves=[copied], construction=True)
+    assert shown()["curves"][copied]["construction"]
+
+    # Edges of a body that comes before the sketch.
+    api.ok(change("delete_curves", curves=list(range(count))))
+    count = 0
+    api.ok(api.command(id, revision, action="finish_sketch"))
+    box = api.ok(add(api, id, revision + 1, "box", size=[20, 10, 5]))["project"]["parts"][-1]["body"]
+    revision += 2
+    made = api.ok(api.command(id, revision, action="create_sketch", on="XY", offset=2))
+    number, revision = made["result"]["id"], revision + 1
+    adds(1, "project_edges", body=box, edges=[{"point": [10.0, 0.0, 5.0]}])
+    adds(4, "intersect_body", body=box)
+
+
 def test_a_sketch_goes_on_a_construction_plane():
     where = {"on": {"plane": 3}, "offset": "2 mm"}
     action = TypeAdapter(Action).validate_python({"action": "create_sketch", **where})
@@ -973,6 +1087,9 @@ def test_events_tell_other_tabs(api):
             "sketch": 1,
             "curves": [{"type": "line", "start": [0.0, 0.0], "end": [1.0]}],
         },
+        {"action": "add_constraints", "sketch": 1, "constraints": [{"type": "glued", "curve": 1}]},
+        {"action": "move_point", "sketch": 1, "point": "origin", "to": [1.0, 1.0]},
+        {"action": "rectangular_pattern", "sketch": 1, "curves": [0], "count_x": 10**9},
     ],
 )
 def test_only_listed_actions_are_accepted(api, command):

@@ -94,6 +94,16 @@ opens it again: what was made from it is rolled back until you finish, and comes
   towards the pointer. Expressions count, such as `2 * 5` or `0.5 in`.
 - Turning, moving and zooming the view never draw anything, also with one finger, two fingers or a tool of the navigation bar.
 - Every curve is one step of undo. With *Select* (Esc ends a tool) clicks choose curves and Delete removes them.
+- With *Select* a point can be dragged: the constraints hold and the sketch follows while you drag. Esc puts it back. One drag is one
+  step of undo.
+- *Constraints*: take one and click what the panel asks for. A dimension offers the size as it is; type another one or an expression
+  and press Enter. One line gives its length, a second click makes that a distance or an angle.
+- Constraints and dimensions are shown at their curves and listed in the panel, with the degrees of freedom that are left. Click one
+  to see what it holds, to type another value or to delete it. A sketch without freedom turns black (white in the dark theme). What
+  contradicts the others is refused, and the message says why.
+- *Modify*: trim, extend and break show the piece under the pointer; fillet and chamfer show the corner, and their size is a
+  dimension afterwards. Offset, mirror, move, copy, scale, stretch and the two patterns take the chosen curves, or let you click them,
+  and show the result until OK. Project takes edges of a body, intersect the cut of a body with the plane of the sketch.
 - *Extrude* and *Revolve* show the closed areas of the sketch: click those you want, and the solid is shown at once. An
   extrusion goes one way, both ways, up to a face or a part, or through everything, and its arrow can be dragged; past the
   sketch it changes the direction. Click a line of the sketch, or choose X, Y or Z, as the axis of a revolution. What starts
@@ -102,12 +112,15 @@ opens it again: what was made from it is rolled back until you finish, and comes
 | Key in a sketch | Action |
 |---|---|
 | L, R, C | Line, rectangle, circle |
+| D | Dimension |
+| T, O, M, P | Trim, offset, move, project |
+| X | Makes the chosen curves construction lines, or normal again |
 | E | Finish and extrude |
 | Enter | Draw with the typed size; end a spline |
 | Esc | Ends the curve, then the tool, then the choice, then the sketch |
-| Delete | Removes the chosen curves |
+| Delete | Removes the chosen curves or the chosen constraint |
 
-Constraints, dimensions and moving points come next (CAD-345).
+Sketches on scans, inference while drawing and the remaining curves come next (CAD-346).
 
 ## Navigation
 

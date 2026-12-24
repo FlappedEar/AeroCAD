@@ -21,7 +21,7 @@
 namespace aerocad::worker {
 
 /// Bumped when a request or response changes in a way an older gateway would misread.
-inline constexpr int kProtocolVersion = 11;
+inline constexpr int kProtocolVersion = 12;
 
 /// Answers the gateway's requests on one live Session, in order. Requests:
 ///
@@ -38,8 +38,10 @@ inline constexpr int kProtocolVersion = 11;
 ///                                               MeshBuffer with a value per vertex (NaN = none), and statistics
 ///   {id, op: "preview", name, params}           what a command would show: the parts that change as MeshBuffers,
 ///                                               one after another. Nothing of it stays
-///   {id, op: "sketch", sketch}                  plane, curves (sketch.curves) and profiles of a sketch, the
-///                                               profiles as MeshBuffers, one after another
+///   {id, op: "sketch", sketch}                  plane, curves and constraints (sketch.curves) and profiles of a
+///                                               sketch, the profiles as MeshBuffers, one after another
+///   {id, op: "trySketch", name, params}         the curves and constraints that a sketch command would leave.
+///                                               Nothing of it stays
 ///   {id, op: "pick", origin, direction, section?, kind, before?, among?}   the body under a ray and its nearest
 ///                                               `edge` or `face`, on the body as it was `before` a feature; which
 ///                                               of the references `among` mean the same one
@@ -149,6 +151,12 @@ private:
     [[nodiscard]] Frame preview(const nlohmann::json& request);
     [[nodiscard]] nlohmann::json timeline() const;
     [[nodiscard]] Frame sketch(const nlohmann::json& request);
+    /// The curves, the constraints and the remaining freedom of a sketch.
+    [[nodiscard]] nlohmann::json solved(cad::FeatureId id);
+    [[nodiscard]] nlohmann::json trySketch(const nlohmann::json& request);
+    /// Runs a command, shows its result to `look` and takes everything back.
+    void tried(const std::string& name, const nlohmann::json& params,
+               const std::function<void(const nlohmann::json& result)>& look);
     [[nodiscard]] nlohmann::json reference(const nlohmann::json& request);
     [[nodiscard]] const nlohmann::json& selectionOf(const model::Part& part);
     [[nodiscard]] nlohmann::json fitOf(const model::Part& part) const;

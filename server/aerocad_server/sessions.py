@@ -677,8 +677,17 @@ class Sessions:
         return (await self._look(project, expected, "pick", **fields))[0]
 
     async def sketch(self, project: str, sketch: int, expected: int) -> tuple[dict, bytes]:
-        """The plane, the curves and the profiles; these are meshes."""
+        """The plane, the curves, the constraints and the profiles; these are meshes."""
         return await self._look(project, expected, "sketch", sketch=sketch)
+
+    async def try_sketch(self, project: str, action: _Action, expected: int) -> dict:
+        """The curves and the constraints that a change would leave. Nothing of it stays."""
+        name, params = to_command(action, project, self.store, {})
+        return (await self._look(project, expected, "trySketch", name=name, params=params))[0]
+
+    async def sketch_piece(self, project: str, tool: str, params: dict, expected: int) -> dict:
+        name = f"sketch.{tool}_preview"
+        return (await self._look(project, expected, "execute", name=name, params=params))[0]
 
     async def evaluate(self, project: str, expression: float | str, expected: int) -> dict:
         params = {"expression": expression}

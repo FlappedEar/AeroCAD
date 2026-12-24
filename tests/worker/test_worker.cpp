@@ -1264,6 +1264,46 @@ TEST_CASE("a sketch comes with its plane, curves and profiles")
     CHECK(ask(worker, {{"id", 1}, {"op", "sketch"}, {"sketch", 99}}).header.at("ok") == false);
 }
 
+TEST_CASE("a change of a sketch is tried and leaves nothing behind")
+{
+    Worker worker;
+    const Json square{{"type", "rectangle"}, {"corner", {0, 0}}, {"width", 20}, {"height", 10}};
+    const auto id = execute(worker, "sketch.create", {{"plane", "XY"}, {"curves", Json::array({square})}}).at("id");
+    const auto show = [&] { return ask(worker, {{"id", 1}, {"op", "sketch"}, {"sketch", id}}).header.at("data"); };
+    const auto attempt = [&](const std::string& name, Json params) {
+        params["sketch"] = id;
+        return ask(worker, {{"id", 1}, {"op", "trySketch"}, {"name", name}, {"params", params}}).header;
+    };
+    const Json length{{"type", "length"}, {"curve", 0}, {"value", "2 * 15 mm"}};
+    execute(worker, "sketch.add_constraints", {{"sketch", id}, {"constraints", Json::array({length})}});
+    const Json before = show();
+    REQUIRE(before.at("constraints").size() == 1);
+    CHECK(before.at("constraints")[0].at("index") == 0);
+    CHECK(before.at("constraints")[0].at("resolved") == 30.0);
+    const Json document = state(worker);
+
+    // The right side follows its corner; the length of the bottom holds, so the left side does too.
+    const Json corner{{"curve", 0}, {"point", "end"}};
+    const Json moved = attempt("sketch.move_point", {{"point", corner}, {"to", {50, 5}}});
+    REQUIRE(moved.at("ok") == true);
+    const auto bottom = moved.at("data").at("curves")[0].at("points").get<std::vector<std::array<double, 2>>>();
+    REQUIRE(bottom.size() == 2);
+    CHECK(bottom[0][0] == Catch::Approx(20.0));
+    CHECK(bottom[0][1] == Catch::Approx(5.0));
+    CHECK(bottom[1][0] == Catch::Approx(50.0));
+    CHECK(moved.at("data").at("degreesOfFreedom") == before.at("degreesOfFreedom"));
+
+    const Json other{{"type", "length"}, {"curve", 2}, {"value", 12}};
+    const Json refused = attempt("sketch.add_constraints", {{"constraints", Json::array({other})}});
+    CHECK(refused.at("ok") == false);
+    CHECK_FALSE(refused.at("error").get<std::string>().empty());
+
+    CHECK(show() == before);
+    CHECK(state(worker) == document);
+    for (const char* name : {"sketch.curves", "sketch.create", "part.remove", "nothing"})
+        CHECK(attempt(name, Json::object()).at("ok") == false);
+}
+
 TEST_CASE("editing a sketch rolls the timeline back and a save does not store that")
 {
     Worker worker;

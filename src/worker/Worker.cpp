@@ -614,32 +614,16 @@ Frame Worker::heat(const Json& request)
 
 /// Runs a command, tells what the view would show, and takes it back, all in one request: other tabs,
 /// the history and the next command find the project as if nothing had been asked.
-Frame Worker::preview(const Json& request)
+void Worker::tried(const std::string& name, const Json& params, const std::function<void(const Json&)>& look)
 {
-    const std::string name = request.at("name").get<std::string>();
-    const auto* info = m_session.registry().info(name);
-    if (info == nullptr || !info->modifiesDocument || !name.starts_with("feature."))
-        throw std::runtime_error("No preview of " + name);
     struct Before {
-        std::string geometry;
         bool visible = false;
         std::shared_ptr<const core::TriangleSet> selection;
     };
     model::Document& document = m_session.document();
     std::map<model::PartId, Before> before;
     for (const model::Part& part : document.parts())
-        before[part.id] = {digestOf(part), part.visible, part.selection};
-    const auto failing = [this] {
-        std::map<cad::FeatureId, std::string> out;
-        const cad::Design& design = m_session.design();
-        for (const cad::Feature& f : design.features())
-            if (design.status(f.id).state == cad::FeatureStatus::State::Error)
-                out[f.id] = f.name;
-        return out;
-    };
-    const auto failed = failing();
-
-    Frame frame;
+        before[part.id] = {part.visible, part.selection};
     const auto takeBack = [&] {
         m_session.cancelPreview();
         // The timeline shows a sketch again that no feature uses any more, and drops the selection of a
@@ -656,9 +640,43 @@ Frame Worker::preview(const Json& request)
             });
     };
     try {
-        commands::CommandResult result = m_session.preview(name, request.value("params", Json::object()));
+        const commands::CommandResult result = m_session.preview(name, params);
         if (!result.ok)
             throw std::runtime_error(result.error);
+        look(result.data);
+    } catch (...) {
+        takeBack();
+        throw;
+    }
+    takeBack();
+}
+
+Frame Worker::preview(const Json& request)
+{
+    const std::string name = request.at("name").get<std::string>();
+    const auto* info = m_session.registry().info(name);
+    if (info == nullptr || !info->modifiesDocument || !name.starts_with("feature."))
+        throw std::runtime_error("No preview of " + name);
+    struct Before {
+        std::string geometry;
+        bool visible = false;
+    };
+    model::Document& document = m_session.document();
+    std::map<model::PartId, Before> before;
+    for (const model::Part& part : document.parts())
+        before[part.id] = {digestOf(part), part.visible};
+    const auto failing = [this] {
+        std::map<cad::FeatureId, std::string> out;
+        const cad::Design& design = m_session.design();
+        for (const cad::Feature& f : design.features())
+            if (design.status(f.id).state == cad::FeatureStatus::State::Error)
+                out[f.id] = f.name;
+        return out;
+    };
+    const auto failed = failing();
+
+    Frame frame;
+    tried(name, request.value("params", Json::object()), [&](const Json& result) {
         Json parts = Json::array();
         static const core::TriangleMesh kEmpty;
         for (const model::Part& part : document.parts()) {
@@ -689,18 +707,34 @@ Frame Worker::preview(const Json& request)
         for (const auto& [id, label] : failing())
             if (!failed.contains(id))
                 broken.push_back(label);
-        const Json report = result.data.value("report", Json::object());
+        const Json report = result.value("report", Json::object());
         Json warnings = report.is_object() ? report.value("warnings", Json::array()) : Json::array();
         frame.header["data"] = {{"parts", std::move(parts)},
                                 {"gone", std::move(gone)},
                                 {"broken", std::move(broken)},
                                 {"warnings", std::move(warnings)}};
-    } catch (...) {
-        takeBack();
-        throw;
-    }
-    takeBack();
+    });
     return frame;
+}
+
+Json Worker::trySketch(const Json& request)
+{
+    const std::string name = request.at("name").get<std::string>();
+    const Json& params = request.at("params");
+    const auto* info = m_session.registry().info(name);
+    if (info == nullptr || !info->modifiesDocument || !name.starts_with("sketch.") || !params.contains("sketch"))
+        throw std::runtime_error("No preview of " + name);
+    Json out;
+    tried(name, params, [&](const Json&) { out = solved(params.at("sketch").get<cad::FeatureId>()); });
+    return out;
+}
+
+Json Worker::solved(cad::FeatureId id)
+{
+    Json out = execute(m_session, "sketch.curves", {{"sketch", id}});
+    return {{"curves", std::move(out.at("curves"))},
+            {"constraints", std::move(out.at("constraints"))},
+            {"degreesOfFreedom", std::move(out.at("degreesOfFreedom"))}};
 }
 
 /// A sketch as it is drawn and picked: its plane, its solved curves and its closed profiles, which are
@@ -708,7 +742,7 @@ Frame Worker::preview(const Json& request)
 Frame Worker::sketch(const Json& request)
 {
     const auto id = request.at("sketch").get<cad::FeatureId>();
-    const Json curves = execute(m_session, "sketch.curves", {{"sketch", id}});
+    Json data = solved(id);
     const cad::SketchResult& sketch = m_session.design().sketches().at(id);
     const geometry::Plane& plane = sketch.plane;
     const bool onFace = m_session.design().feature(id)->params.contains("face");
@@ -722,17 +756,15 @@ Frame Worker::sketch(const Json& request)
         profiles.push_back(std::move(buffer.layout));
         frame.payload += buffer.bytes;
     }
-    frame.header["data"] = {{"id", id},
-                            {"plane",
-                             {{"origin", vec(plane.origin)},
-                              {"normal", vec(plane.normal)},
-                              {"xDir", vec(plane.xDir)},
-                              {"yDir", vec(plane.yDir())}}},
-                            {"curves", curves.at("curves")},
-                            {"degreesOfFreedom", sketch.degreesOfFreedom},
-                            {"constraints", sketch.constraintCount},
-                            {"onFace", onFace},
-                            {"profiles", std::move(profiles)}};
+    data.update({{"id", id},
+                 {"plane",
+                  {{"origin", vec(plane.origin)},
+                   {"normal", vec(plane.normal)},
+                   {"xDir", vec(plane.xDir)},
+                   {"yDir", vec(plane.yDir())}}},
+                 {"onFace", onFace},
+                 {"profiles", std::move(profiles)}});
+    frame.header["data"] = std::move(data);
     return frame;
 }
 
@@ -1093,6 +1125,8 @@ Frame Worker::handle(const Frame& request)
             response = preview(r);
         } else if (op == "sketch") {
             response = sketch(r);
+        } else if (op == "trySketch") {
+            response.header["data"] = trySketch(r);
         } else if (op == "pick") {
             response.header["data"] = reference(r);
         } else if (op == "selection") {
