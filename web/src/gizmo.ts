@@ -22,10 +22,18 @@ const RING = 0.72 * ARROW;
 const AXES = ["x", "y", "z"] as const;
 const unit = (i: number) => new THREE.Vector3().setComponent(i % 3, 1);
 
-function toSegment([x, y]: Point, [ax, ay]: Point, [bx, by]: Point) {
+export function toSegment([x, y]: Point, [ax, ay]: Point, [bx, by]: Point) {
   const [dx, dy] = [bx - ax, by - ay];
   const along = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
   return Math.hypot(x - ax - along * dx, y - ay - along * dy);
+}
+
+/** Where a line passes the line of sight, in mm from `center`; null when it points at the eye. */
+export function alongLine({ origin, direction }: ReturnType<Eye["sight"]>, center: THREE.Vector3, line: THREE.Vector3) {
+  const from = center.clone().sub(origin);
+  const slant = direction.dot(line);
+  const spread = 1 - slant * slant;
+  return spread < 1e-4 ? null : (slant * direction.dot(from) - from.dot(line)) / spread;
 }
 
 export class Gizmo {
@@ -100,14 +108,8 @@ export class Gizmo {
     this.grab = null;
   }
 
-  /** Where the axis passes the line of sight, in mm from the middle. */
   private alongAxis(at: Point) {
-    const { axis, center } = this.grab!;
-    const { origin, direction } = this.eye.sight(...at);
-    const from = center.clone().sub(origin);
-    const slant = direction.getComponent(axis);
-    const spread = 1 - slant * slant;
-    return spread < 1e-4 ? null : (slant * direction.dot(from) - from.getComponent(axis)) / spread;
+    return alongLine(this.eye.sight(...at), this.grab!.center, unit(this.grab!.axis));
   }
 
   /** The angle on the plane of the ring. */

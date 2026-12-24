@@ -33,7 +33,7 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
   overlap. Points are measured on the original scan, also while a preview is shown. A measurement
   disappears with any change of the project. *Keep in view* makes it a dimension: it is drawn in the view, follows its
   parts and is saved with the project. It is no undo step; the panel lists the dimensions and removes them.
-- *Create* makes a box, a cylinder or a sphere, *Modify* a fillet, chamfer or shell or combines bodies. The view shows the
+- *Create* starts a [sketch](#sketches), extrudes and revolves one, or makes a box, a cylinder or a sphere; *Modify* makes a fillet, chamfer or shell or combines bodies. The view shows the
   result while numbers are typed, and a size that does not fit is said at once. *OK* (Enter) is one undo step; *Cancel*
   (Esc) leaves the project as it was. Edges and faces are clicked in the view, and a second click leaves one out again. Fields take
   expressions such as `2 * 3` or `1 in`.
@@ -41,7 +41,7 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
   step of its own; the desktop application does it silently while the dialog is open.
 - The timeline below the view: a double click or Enter edits a feature, F2 renames it, Del deletes it, dragging moves it, and the
   marker rolls back what comes after it. A right click also suppresses. A feature that fails is red and says why.
-  Sketches and the other features are listed and can be edited in the desktop application for now.
+  Features of other kinds are listed and can be edited in the desktop application for now.
 - Section: a plane parallel to XZ, YZ or XY, moved with a slider or a number, hides one half. The curves of the cut, its
   length and its area come from the original geometry. It is filled where its curves are closed, also in a tube without
   ends; the cut of an open scan is only a curve.
@@ -79,6 +79,35 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
 - Unsaved changes are copied within a minute and when the server stops or is updated. After a crash or a restart the
   last save opens and a message offers the copy: *Restore* continues with it as an unsaved change, *Discard* deletes
   it. Until then it is kept, also when the work goes on or is saved.
+
+## Sketches
+
+*Create*, *Sketch* asks for a plane: XY, XZ, YZ, a construction plane, or a click on a flat face of a body, with an offset
+if you type one. The view then looks straight at it and the line tool is ready. A double click on a sketch in the timeline
+opens it again: what was made from it is rolled back until you finish, and comes back however you leave it.
+
+- Tools: line, rectangle (two corners, from the centre, 3 points), circle (centre, 2 points, 3 points), arc (3 points, from the
+  centre, tangent), polygon, slot, ellipse, spline and point. The panel says what the next click is for.
+- Clicks snap to ends, centres and the origin within 10 pixels, or else to a grid that follows the zoom. Lines go on from each
+  other until one meets an existing point. A drag with the left button draws rectangles, circles and polygons too.
+- Type a number while drawing and it goes to the size (width, length, diameter); Tab goes to the next one and Enter draws it
+  towards the pointer. Expressions count, such as `2 * 5` or `0.5 in`.
+- Turning, moving and zooming the view never draw anything, also with one finger, two fingers or a tool of the navigation bar.
+- Every curve is one step of undo. With *Select* (Esc ends a tool) clicks choose curves and Delete removes them.
+- *Extrude* and *Revolve* show the closed areas of the sketch: click those you want, and the solid is shown at once. An
+  extrusion goes one way, both ways, up to a face or a part, or through everything, and its arrow can be dragged; past the
+  sketch it changes the direction. Click a line of the sketch, or choose X, Y or Z, as the axis of a revolution. What starts
+  on a face of a body is joined to it unless you choose something else.
+
+| Key in a sketch | Action |
+|---|---|
+| L, R, C | Line, rectangle, circle |
+| E | Finish and extrude |
+| Enter | Draw with the typed size; end a spline |
+| Esc | Ends the curve, then the tool, then the choice, then the sketch |
+| Delete | Removes the chosen curves |
+
+Constraints, dimensions and moving points come next (CAD-345).
 
 ## Navigation
 

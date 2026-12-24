@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The gateway's API (docs/web/api.md).
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
+import type { Sketch, Vec2 } from "./sketch";
 
 export type Vec3 = [number, number, number];
 export type Bounds = { min: Vec3; max: Vec3; size: Vec3 };
@@ -44,6 +45,25 @@ export type Feature = {
   /** Null when it cannot be edited here. */
   params: Record<string, unknown> | null;
 };
+
+/** What `add_curves` takes; sizes can be expressions. Angles are in degrees, counter-clockwise. */
+export type Curve = { construction?: boolean } & (
+  | { type: "line"; start: Vec2; end: Vec2 }
+  | { type: "rectangle"; corner: Vec2; width: Value; height: Value }
+  | { type: "center_rectangle"; center: Vec2; width: Value; height: Value }
+  | { type: "three_point_rectangle"; start: Vec2; end: Vec2; height: Value }
+  | { type: "circle"; center: Vec2; diameter: Value }
+  | { type: "arc"; start: Vec2; through: Vec2; end: Vec2 }
+  | { type: "center_arc"; center: Vec2; radius: Value; startAngle: number; endAngle: number }
+  | { type: "tangent_arc"; from: { curve: number; point: "start" | "end" }; end: Vec2 }
+  | { type: "polygon"; center: Vec2; radius: Value; sides: number; angle: number }
+  | { type: "slot"; start: Vec2; end: Vec2; width: Value }
+  | { type: "ellipse"; center: Vec2; major_radius: Value; minor_radius: Value; angle: number }
+  | { type: "spline"; points: Vec2[]; closed: boolean }
+  | { type: "point"; at: Vec2 }
+);
+/** A world plane, a construction plane, or a flat face of a body by a point on it. */
+export type SketchOn = "XY" | "XZ" | "YZ" | { plane: number } | { body: number; point: Vec3 };
 
 export type Deviation = { maxDeviation: number; tolerance: number; withinTolerance: boolean };
 
@@ -94,7 +114,12 @@ export type Project = SessionStatus & {
   parts: Part[];
   dimensions: Dimension[];
   /** Features after the marker, which is a number of features, are rolled back. */
-  timeline: { features: Feature[]; marker: number };
+  timeline: {
+    features: Feature[];
+    marker: number;
+    /** The sketch that the timeline is rolled back for. */
+    editing: number | null;
+  };
   /** The part that Isolate shows alone. */
   isolated: number | null;
   history: { canUndo: boolean; canRedo: boolean; undoLabel: string; redoLabel: string };
@@ -156,6 +181,11 @@ export type Command =
   | { action: "remove_dimensions" }
   | { action: "convert_to_body"; part: number }
   | FeatureCommand
+  | { action: "create_sketch"; on: SketchOn; offset?: Value }
+  | { action: "edit_sketch"; sketch: number }
+  | { action: "finish_sketch" }
+  | { action: "add_curves"; sketch: number; curves: Curve[] }
+  | { action: "delete_curves"; sketch: number; curves: number[] }
   | { action: "rename_feature"; id: number; name: string }
   | { action: "suppress_feature"; id: number; suppressed: boolean }
   | { action: "delete_feature"; id: number }
@@ -178,7 +208,7 @@ export type Side = "outside" | "inside" | "both";
 
 /** What a command reports besides the new state; which of these depends on the command. */
 export type CommandResult = {
-  /** The part that a selection was made on, or that was added. */
+  /** The part that a selection was made on, or that was added; of `create_sketch` the feature. */
   id?: number;
   filledHoles?: number;
   skippedHoles?: number;
@@ -466,7 +496,7 @@ export async function fetchSection(id: string, expectedRevision: number, plane: 
 
 /** What a feature would show: the parts that it changes, and those that disappear. */
 export type Preview = {
-  parts: Mesh<MeshLayout & { part: number; geometry: string; color: string }>[];
+  parts: Mesh<MeshLayout & { part: number; geometry: string; color: string; glass: boolean }>[];
   gone: number[];
   /** Later features that could not follow. */
   broken: string[];
@@ -487,6 +517,17 @@ export const pickReference = (
   before: number | null, among: Reference[],
 ): Promise<Picked> =>
   json("POST", `/projects/${id}/pick`, { expectedRevision, origin: ray.origin, direction: ray.direction, section, kind, before, among });
+
+export async function fetchSketch(id: string, sketch: number, revision: number, signal: AbortSignal): Promise<Sketch> {
+  const response = await call("GET", `/projects/${id}/sketches/${sketch}?revision=${revision}`, undefined, signal);
+  type Head = Omit<Sketch, "profiles"> & { profiles: Sketch["profiles"][0]["layout"][] };
+  return decode(new Uint8Array(await response.arrayBuffer()), (layout: Head, mesh) =>
+    ({ ...layout, profiles: layout.profiles.map((profile) => mesh(profile)) }));
+}
+
+/** The value of an expression in mm or degrees. */
+export const evaluate = async (id: string, expectedRevision: number, expression: Value): Promise<number> =>
+  (await json("POST", `/projects/${id}/evaluate`, { expectedRevision, expression })).value;
 
 export type HeatOrder =
   | { kind: "deviation"; part: number; reference: number; tolerance: number }

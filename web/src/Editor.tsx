@@ -32,6 +32,7 @@ import { Measure } from "./Measure";
 import { Move, type Unapplied } from "./Move";
 import { describe, remember, remembered, SCHEMES, type Navigation, type Scheme } from "./navigation";
 import { ScanTools } from "./ScanTools";
+import { DrawSketch, StartSketch } from "./SketchPanel";
 import { newSection, Section, useSection, type SectionAt } from "./Section";
 import { Simulations } from "./Simulations";
 import { PartMenu, type MenuAt } from "./PartMenu";
@@ -53,6 +54,9 @@ const deviation = ({ maxDeviation: d, tolerance }: Deviation) =>
   `${(Number(d.toFixed(2)) <= tolerance) === (d <= tolerance) ? d.toFixed(2) : d.toFixed(3)} mm`;
 
 const running = (task: Task | null | undefined) => task?.state === "running" || task?.state === "stopping";
+
+/** Parts of the timeline that are no bodies. */
+const GLASS: Record<string, string> = { sketch: "Sketch", plane: "Construction plane", axis: "Construction axis" };
 
 /** What a task is doing. */
 const doing = ({ kind, state, file, triangles, done, total }: Task) => {
@@ -90,12 +94,14 @@ export function Editor({ id, leave, onLoggedOut }: {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [connected, setConnected] = useState(true);
   const [files, setFiles] = useState<File[]>([]);
-  const [panel, setPanel] = useState<"tunnel" | "measure" | "section" | "heat" | "scan" | "area" | "move" | "feature" | null>(null);
+  const [panel, setPanel] = useState<"tunnel" | "measure" | "section" | "heat" | "scan" | "area" | "move" | "feature" | "sketch" | null>(null);
   const [cut, setCut] = useState<SectionAt | null>(null);
   const [heat, setHeat] = useState<HeatAt | null>(null);
   const [menu, setMenu] = useState<MenuAt | null>(null);
   /** The feature that is made or edited in its panel; every opening is a new one. */
   const [tool, setTool] = useState<Tool & { opened: number }>({ type: "", opened: 0 });
+  /** The sketch in its panel; null while its plane is chosen. */
+  const [drawing, setDrawing] = useState<number | null>(null);
   const [kinds, setKinds] = useState<(At & { menu: "Create" | "Modify" }) | null>(null);
   const [navigation, setNavigation] = useState(remembered);
   const latest = useRef<Project | null>(null);
@@ -326,6 +332,37 @@ export function Editor({ id, leave, onLoggedOut }: {
     [run],
   );
 
+  const draw = useCallback(
+    async (sketch: number | null) => {
+      const { features, marker, editing } = latest.current!.timeline;
+      // Without anything after it there is nothing to roll back.
+      if (sketch !== null && editing !== sketch && features.findIndex((f) => f.id === sketch) + 1 < marker)
+        if (!(await run({ action: "edit_sketch", sketch }))) return;
+      setDrawing(sketch);
+      setPanel("sketch");
+    },
+    [run],
+  );
+
+  // However the sketch is left, what was made from it comes back.
+  const drawn = useRef<number | null>(null);
+  const [leaving, setLeaving] = useState<number | null>(null);
+  const finishSketch = useCallback(
+    async (sketch: number) => {
+      setLeaving(sketch);
+      await queue.current; // curves that are on their way
+      if (latest.current?.timeline.editing === sketch) await run({ action: "finish_sketch" });
+      setLeaving(null);
+    },
+    [run],
+  );
+  useEffect(() => {
+    const open = panel === "sketch" ? drawing : null;
+    const left = drawn.current;
+    drawn.current = open;
+    if (left !== null && open !== left) void finishSketch(left);
+  }, [panel, drawing, finishSketch]);
+
   const recovery = (action: "restore" | "discard") => {
     clearNotice();
     void change(async (current) =>
@@ -399,8 +436,9 @@ export function Editor({ id, leave, onLoggedOut }: {
     remember(next);
   };
   const { scheme } = navigation;
-  const edit = ({ id, type, name, params }: Feature) =>
-    params ? model({ type, edit: id }) : tell(`“${name}” can be edited in the desktop application, not here yet.`, "warning");
+  const edit = ({ id, type, name, params, status }: Feature) =>
+    type === "sketch" ? (status === "ok" || status === "error" ? void draw(id) : tell(`“${name}” is ${status.replace("_", " ")}. Bring it back first.`, "warning"))
+    : params ? model({ type, edit: id }) : tell(`“${name}” can be edited in the desktop application, not here yet.`, "warning");
   const kindMenu = (menu: "Create" | "Modify", icon: string, title: string) => (
     <button className="tool named" aria-haspopup="menu" title={title}
       onClick={(e) => setKinds({ menu, x: e.currentTarget.getBoundingClientRect().left, y: e.currentTarget.getBoundingClientRect().bottom + 4 })}>
@@ -432,6 +470,10 @@ export function Editor({ id, leave, onLoggedOut }: {
   };
   const hidden = project.parts.filter((p) => !p.visible);
   const isolated = project.parts.find((p) => p.id === project.isolated);
+  /** The sketch that is selected, for a feature that starts from one. */
+  const chosenSketch = part?.kind === "sketch" ? project.timeline.features.find((f) => f.type === "sketch" && f.name === part.name)?.id : undefined;
+  const { editing } = project.timeline;
+  const abandoned = editing !== null && editing !== leaving && !(panel === "sketch" && drawing === editing);
   const menuPart = project.parts.find((p) => p.id === menu?.part);
   const { history } = project;
   return (
@@ -460,7 +502,7 @@ export function Editor({ id, leave, onLoggedOut }: {
         >
           <Icon name="redo" />
         </button>
-        {kindMenu("Create", "box", "Make a solid")}
+        {kindMenu("Create", "box", "Draw a sketch or make a solid")}
         {kindMenu("Modify", "fillet", "Change a body")}
         <button className="tool named" aria-pressed={panel === "measure"} title="Measure (I)" onClick={() => toggle("measure")}>
           <Icon name="measure" /> Measure
@@ -542,7 +584,7 @@ export function Editor({ id, leave, onLoggedOut }: {
               <dt>Size</dt>
               <dd data-testid="size">{part.bounds ? size(part.bounds) : "empty"}</dd>
               <dt>Type</dt>
-              <dd>{part.exact ? "Exact CAD body" : "Mesh"}</dd>
+              <dd>{GLASS[part.kind] ?? (part.exact ? "Exact CAD body" : "Mesh")}</dd>
               {part.fit && (
                 <>
                   <dt title="Largest distance between the surface and the scan it was fitted to">Deviation</dt>
@@ -588,7 +630,18 @@ export function Editor({ id, leave, onLoggedOut }: {
           view={view} onRun={modelled} onDone={close} onClose={close} />
       )}
 
-      <Timeline project={project} editing={panel === "feature" ? tool.edit : undefined} onRun={run} onEdit={edit} />
+      {panel === "sketch" && drawing === null && (
+        <StartSketch project={project} section={section.plane} view={view} onRun={run} onStarted={draw} onClose={close} />
+      )}
+      {panel === "sketch" && drawing !== null && (
+        <DrawSketch key={drawing} project={project} id={drawing} view={view} onRun={run} onClose={close}
+          onExtrude={async () => {
+            await finishSketch(drawing);
+            model({ type: "extrude", sketch: drawing });
+          }} />
+      )}
+
+      <Timeline project={project} editing={panel === "feature" ? tool.edit : panel === "sketch" ? (drawing ?? undefined) : undefined} onRun={run} onEdit={edit} />
 
       <div className="notices">
         {!connected && <p className="notice warning" role="status">Connection lost. Reconnecting…</p>}
@@ -607,6 +660,13 @@ export function Editor({ id, leave, onLoggedOut }: {
               Restore
             </button>
             <button onClick={() => recovery("discard")}>Discard</button>
+          </p>
+        )}
+        {abandoned && (
+          <p className="notice warning" role="status">
+            The timeline is rolled back while “{project.timeline.features.find((f) => f.id === editing)?.name}” is edited, perhaps in another window.
+            <button onClick={() => draw(editing)}>Open the sketch</button>
+            <button onClick={() => run({ action: "finish_sketch" })}>Finish it</button>
           </p>
         )}
         {upload && (
@@ -685,8 +745,9 @@ export function Editor({ id, leave, onLoggedOut }: {
       )}
       {kinds && (
         <Popup at={kinds} label={kinds.menu} onClose={() => setKinds(null)}>
+          {kinds.menu === "Create" && <Item icon="sketch" label="Sketch" onClick={() => (setKinds(null), void draw(null))} />}
           {Object.entries(KINDS).filter(([, kind]) => kind.menu === kinds.menu).map(([type, kind]) => (
-            <Item key={type} icon={type} label={kind.title} onClick={() => (setKinds(null), model({ type }))} />
+            <Item key={type} icon={type} label={kind.title} onClick={() => (setKinds(null), model({ type, sketch: chosenSketch }))} />
           ))}
         </Popup>
       )}
@@ -743,7 +804,7 @@ function PartRow(props: {
       >
         <Icon name={part.visible ? "visible" : "hidden"} />
       </button>
-      <Icon name={part.exact ? "body" : "mesh"} color={part.color} />
+      <Icon name={GLASS[part.kind] ? part.kind : part.exact ? "body" : "mesh"} color={part.color} />
       {props.renaming ? (
         <input
           aria-label="Part name"

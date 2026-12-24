@@ -122,6 +122,7 @@ dd { text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-n
   --body: light-dark(#b5bcc5, #aab1ba);
   --mesh: light-dark(#c6cad0, #b8bcc2);
   --selected: light-dark(#6ea4ff, #78a9ff);
+  --sketch: light-dark(#4f86e8, #7fb0ff);
   --region: #ff9a3c;
   --cut: light-dark(#e8a33d, #d9922a);
   --edge: light-dark(#242a31, #14171b);
@@ -149,6 +150,20 @@ dd { text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-n
 .marks .handle text { fill: var(--axis); font-size: 12px; }
 .marks .handle rect { fill: var(--raised); stroke: var(--text); stroke-width: 1.5; }
 .marks .handle.lit rect { fill: var(--accent); }
+.marks .curve { stroke: light-dark(#1d4ed8, #8fbcff); stroke-opacity: 1; stroke-width: 2; }
+.marks .curve.construction { stroke-dasharray: 6 4; stroke-width: 1.5; }
+.marks .curve.fixed { stroke: var(--text); }
+.marks .curve.new { stroke: var(--region); }
+.marks .curve.lit { stroke: var(--region); stroke-width: 4; }
+.marks .curve.axis-x { stroke: #e5484d; stroke-width: 1; }
+.marks .curve.axis-y { stroke: #30a46c; stroke-width: 1; }
+.marks .on-board { fill: light-dark(#1d4ed8, #8fbcff); stroke: none; }
+.marks .on-board.new, .marks .on-board.grid { fill: var(--region); }
+.marks .on-board.snapped { fill: none; stroke: var(--region); stroke-width: 2; }
+.marks .size { color: var(--region); }
+.marks .size polygon { fill-opacity: 1; stroke: var(--raised); }
+.marks .size line { stroke-width: 3; }
+.marks .size.lit line { stroke-width: 5; }
 .marks text.said { text-anchor: start; }
 .marks text { fill: var(--text); font-size: 13px; font-weight: 600; text-anchor: middle; paint-order: stroke; stroke: var(--raised); stroke-width: 4px; }
 .marks .kept { opacity: 0.85; }
@@ -233,6 +248,7 @@ dd { text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-n
 .panel .choice button { flex: 1; }
 .panel .said { position: sticky; top: -8px; z-index: 1; background: var(--surface); border-bottom: 1px solid var(--border); }
 .panel section > p { padding-top: 6px; }
+.panel .tools { display: flex; flex-wrap: wrap; gap: 2px; padding-top: 8px; }
 .panel .low { align-self: end; }
 .panel form > p { margin: 0; }
 .panel progress { width: 100%; accent-color: var(--accent); }

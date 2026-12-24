@@ -11,7 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from .config import Settings
 from .errors import ApiError
-from .features import Feature, FeatureId, params, patch
+from .features import Feature, FeatureId, Number, params, patch
+from .sketches import Curve, CurveIndex
 from .store import Store
 
 IMPORT_TYPES = {".stl", ".obj", ".ply", ".3mf", ".step", ".stp", ".iges", ".igs", ".brep"}
@@ -309,6 +310,53 @@ class EditFeature(_Action):
     feature: Feature
 
 
+class ConstructionPlane(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    plane: FeatureId
+
+
+class FlatFace(BaseModel):
+    """Of a body, by a point on it."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    body: FeatureId
+    point: Vector
+
+
+class CreateSketch(_Action):
+    """An empty one, at the marker of the timeline."""
+
+    action: Literal["create_sketch"]
+    on: Literal["XY", "XZ", "YZ"] | ConstructionPlane | FlatFace
+    offset: Number | None = None
+    reports = ("id",)
+
+
+class EditSketch(_Action):
+    """Rolls the timeline back to the sketch while it is edited. A save does not store that."""
+
+    action: Literal["edit_sketch"]
+    sketch: FeatureId
+
+
+class FinishSketch(_Action):
+    """Rolls the timeline forward to where it was before `edit_sketch`."""
+
+    action: Literal["finish_sketch"]
+
+
+class AddCurves(_Action):
+    action: Literal["add_curves"]
+    sketch: FeatureId
+    curves: Annotated[list[Curve], Field(min_length=1, max_length=1000)]
+
+
+class DeleteCurves(_Action):
+    action: Literal["delete_curves"]
+    sketch: FeatureId
+    curves: Annotated[list[CurveIndex], Field(min_length=1, max_length=10_000)]
+
+
 class RenameFeature(_Action):
     action: Literal["rename_feature"]
     id: FeatureId
@@ -424,6 +472,11 @@ Action = Annotated[
     | ConvertToBody
     | AddFeature
     | EditFeature
+    | CreateSketch
+    | EditSketch
+    | FinishSketch
+    | AddCurves
+    | DeleteCurves
     | RenameFeature
     | SuppressFeature
     | DeleteFeature
@@ -510,6 +563,19 @@ def to_command(action: _Action, project: str, store: Store, state: dict) -> tupl
             if old is None or old["type"] != action.feature.type:
                 raise ApiError(422, "command_failed", "The feature is not in the timeline any more")
             return "feature.edit", {"id": action.id, "params": patch(action.feature, old["params"])}
+        case CreateSketch():
+            where = action.on if isinstance(action.on, str) else action.on.model_dump()
+            place = {"face": where} if isinstance(action.on, FlatFace) else {"plane": where}
+            return "sketch.create", place | action.model_dump(include={"offset"}, exclude_none=True)
+        case EditSketch():
+            return "sketch.begin_edit", {"id": action.sketch}
+        case FinishSketch():
+            return "sketch.end_edit", {}
+        case AddCurves():
+            curves = [c.model_dump(by_alias=True, exclude_none=True) for c in action.curves]
+            return "sketch.add_curves", {"sketch": action.sketch, "curves": curves}
+        case DeleteCurves():
+            return "sketch.delete_curves", {"sketch": action.sketch, "curves": action.curves}
         case RenameFeature():
             return "feature.rename", {"id": action.id, "name": action.name}
         case SuppressFeature():

@@ -92,6 +92,67 @@ class Combine(_Feature):
     keepTools: bool | None = None
 
 
+_Point = Annotated[
+    list[Annotated[float, Field(ge=-1e9, le=1e9, allow_inf_nan=False)]], Field(min_length=2, max_length=2)
+]
+
+
+class _FromProfiles(_Feature):
+    """The profiles are named by a point inside, in the plane of the sketch, or by their numbers. Without
+    either it is all of them."""
+
+    sketch: FeatureId
+    points: Annotated[list[_Point], Field(min_length=1, max_length=1000)] | None = None
+    profiles: Annotated[list[Annotated[int, Field(ge=0, le=100_000)]], Field(max_length=1000)] | None = None
+    operation: Operation = "new_body"
+    #: That are joined, cut or intersected. Without them it is every body that is touched.
+    bodies: Annotated[list[Body], Field(max_length=1000)] | None = None
+
+
+class ToBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    body: Body
+    faces: Annotated[References, Field(min_length=1, max_length=1000)] | None = None
+
+
+class ToPart(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    part: FeatureId
+
+
+class Extrude(_FromProfiles):
+    distance: Number | None = None
+    extent: Literal["one_side", "symmetric", "two_sides", "to_object", "all", "all_two_sides"] = "one_side"
+    to: ToBody | ToPart | None = None
+    distance2: Number | None = None
+    flip: bool | None = None
+    start_offset: Number | None = None
+    taper: Number | None = None
+
+
+class SketchLine(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    line: Annotated[int, Field(ge=0, le=1_000_000)]
+
+
+class ConstructionAxis(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    feature: FeatureId
+
+
+class FreeAxis(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    origin: Place = [0.0, 0.0, 0.0]
+    direction: Place
+
+
+class Revolve(_FromProfiles):
+    axis: Literal["X", "Y", "Z"] | SketchLine | ConstructionAxis | FreeAxis = "Z"
+    extent: Literal["one_side", "symmetric", "two_sides"] = "one_side"
+    angle: Number = 360.0
+    angle2: Number | None = None
+
+
 #: By the engine's type. Only of these does a browser get the parameters: others may hold paths of the server.
 FEATURES: dict[str, type[_Feature]] = {
     "box": Box,
@@ -101,6 +162,8 @@ FEATURES: dict[str, type[_Feature]] = {
     "chamfer": Chamfer,
     "shell": Shell,
     "combine": Combine,
+    "extrude": Extrude,
+    "revolve": Revolve,
 }
 #: {type, params}
 Feature = Annotated[

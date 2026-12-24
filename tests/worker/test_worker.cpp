@@ -1089,7 +1089,8 @@ TEST_CASE("A broken stream ends the worker", "[worker]")
 TEST_CASE("the state lists the timeline")
 {
     Worker worker;
-    CHECK(state(worker).at("timeline") == Json{{"features", Json::array()}, {"marker", 0}});
+    CHECK(state(worker).at("timeline") ==
+          Json{{"features", Json::array()}, {"marker", 0}, {"savedMarker", 0}, {"editing", nullptr}});
     const auto box = execute(worker, "feature.box", {{"size", {20, 10, "5 + 1"}}}).at("id");
     execute(worker, "feature.fillet", {{"body", box}, {"edges", {0}}, {"radius", 1}, {"name", "Soft"}});
     Json timeline = state(worker).at("timeline");
@@ -1233,6 +1234,64 @@ TEST_CASE("a click names an edge or a face of a body")
     const Json other = pick({{"origin", middle}, {"kind", "edge"}}).at("data");
     CHECK(other.at("part") == scan);
     CHECK(other.at("body").is_null());
+}
+
+TEST_CASE("a sketch comes with its plane, curves and profiles")
+{
+    Worker worker;
+    Json curves = Json::array();
+    curves.push_back({{"type", "rectangle"}, {"corner", {0, 0}}, {"width", 20}, {"height", 10}});
+    curves.push_back({{"type", "circle"}, {"center", {5, 5}}, {"radius", 2}});
+    const auto id = execute(worker, "sketch.create", {{"plane", "XZ"}, {"curves", curves}}).at("id");
+    const Frame shown = ask(worker, {{"id", 1}, {"op", "sketch"}, {"sketch", id}});
+    REQUIRE(shown.header.at("ok") == true);
+    const Json data = shown.header.at("data");
+    CHECK(data.at("plane").at("normal") == Json{0.0, -1.0, 0.0});
+    CHECK(data.at("plane").at("yDir") == Json{0.0, 0.0, 1.0});
+    CHECK(data.at("curves").size() == 5);
+    CHECK(data.at("onFace") == false);
+    REQUIRE(data.at("profiles").size() == 2);
+    std::size_t at = 0;
+    double area = 0.0;
+    for (const Json& profile : data.at("profiles")) {
+        const auto size = profile.at("positionBytes").get<std::size_t>() + profile.at("indexBytes").get<std::size_t>();
+        CHECK_FALSE(decode(profile, shown.payload.substr(at, size)).indices.empty());
+        at += size;
+        area += profile.at("area").get<double>();
+    }
+    CHECK(at == shown.payload.size());
+    CHECK(area == Catch::Approx(200.0));
+    CHECK(ask(worker, {{"id", 1}, {"op", "sketch"}, {"sketch", 99}}).header.at("ok") == false);
+}
+
+TEST_CASE("editing a sketch rolls the timeline back and a save does not store that")
+{
+    Worker worker;
+    const Json square{{"type", "rectangle"}, {"corner", {0, 0}}, {"width", 10}, {"height", 10}};
+    const auto sketch = execute(worker, "sketch.create", {{"plane", "XY"}, {"curves", Json::array({square})}}).at("id");
+    execute(worker, "feature.extrude", {{"sketch", sketch}, {"distance", 5}});
+    execute(worker, "sketch.begin_edit", {{"id", sketch}});
+    Json timeline = state(worker).at("timeline");
+    CHECK(timeline.at("editing") == sketch);
+    CHECK(timeline.at("marker") == 1);
+    CHECK(timeline.at("savedMarker") == 2);
+    execute(worker, "sketch.end_edit");
+    timeline = state(worker).at("timeline");
+    CHECK(timeline.at("editing").is_null());
+    CHECK(timeline.at("marker") == 2);
+}
+
+TEST_CASE("a modelling click goes through sketches")
+{
+    Worker worker;
+    const auto box = execute(worker, "feature.box", {{"size", {20, 10, 5}}}).at("id");
+    const Json square{{"type", "rectangle"}, {"corner", {0, 0}}, {"width", 20}, {"height", 10}};
+    execute(worker, "sketch.create", {{"plane", "XY"}, {"offset", 20}, {"curves", Json::array({square})}});
+    const auto found =
+        ask(worker, {{"id", 1}, {"op", "pick"}, {"origin", {4, 3, 50}}, {"direction", {0, 0, -1}}, {"kind", "face"}});
+    REQUIRE(found.header.at("ok") == true);
+    CHECK(found.header.at("data").at("body") == box);
+    CHECK(found.header.at("data").at("point") == Json{4.0, 3.0, 5.0});
 }
 
 TEST_CASE("Editing a shell picks the opening on the original body", "[worker]")

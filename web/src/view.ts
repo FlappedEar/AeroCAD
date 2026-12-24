@@ -6,10 +6,11 @@
 import * as THREE from "three";
 import { toCreasedNormals } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Bounds, Cut, Heat, Look, Mesh, OnScreen, Plane, Preview, Ray, Vec3 } from "./api";
-import { Gizmo } from "./gizmo";
+import { alongLine, Gizmo, toSegment } from "./gizmo";
 import { heatColors, type HeatKind, type Range } from "./heat";
 import { dragMove, type Move, type Navigation } from "./navigation";
 import { isStill, matrixOf, type Placement } from "./placement";
+import { onPlane, toWorld, type Sketch, type SketchPlane, type Vec2 } from "./sketch";
 
 const ORBIT_PER_PIXEL = THREE.MathUtils.degToRad(0.3);
 const ZOOM_PER_PIXEL = 1.005;
@@ -32,6 +33,8 @@ type Shown = {
   exact: boolean;
   triangles: number;
   color: string;
+  /** A sketch or construction geometry: one can look through it. */
+  glass: boolean;
   /** Whether the project shows it; a preview can cover it. */
   shown: boolean;
   /** How far the drawn surface can be from the original one: about an edge of a reduced mesh. */
@@ -54,7 +57,23 @@ export type Stroke = {
 /** Drawn over the model: points, and a line with its text. */
 export type Line = { from: Vec3; to: Vec3; text: string };
 export type Marks = { points: Vec3[]; line?: Line };
-type Colors = Record<"body" | "mesh" | "selected" | "region" | "edge" | "cut" | "gridMinor" | "gridMajor", THREE.Color>;
+/** A plane that is drawn on: clicks and moves without a drag, and `mm` that a pixel covers there. */
+export type Board = {
+  plane: SketchPlane;
+  /** Whether a drag with the left button stands for two clicks now. */
+  drags: () => boolean;
+  move: (at: Vec2, mm: number) => void;
+  click: (at: Vec2, mm: number) => void;
+};
+/** What is drawn on the board, over the model. */
+export type Drawing = {
+  paths: { points: Vec2[]; kind: string }[];
+  dots: { at: Vec2; kind: string }[];
+  said?: { at: Vec2; text: string };
+};
+/** An arrow for a size: from `base` along `way`, `value` mm long. */
+export type Arrow = { base: Vec3; way: Vec3; value: number; drag: (value: number) => void };
+type Colors = Record<"body" | "mesh" | "sketch" | "selected" | "region" | "edge" | "cut" | "gridMinor" | "gridMajor", THREE.Color>;
 
 export class View {
   onPick: (part: number | null) => void = () => {};
@@ -116,6 +135,12 @@ export class View {
   private cutPick: THREE.Mesh<THREE.BufferGeometry, THREE.Material[]> | null = null;
   private readonly marks = document.createElementNS(SVG, "svg");
   private marked: Marks = { points: [] };
+  private board: Board | null = null;
+  private drawing: Drawing = { paths: [], dots: [] };
+  private profiles: THREE.Group | null = null;
+  private arrow: Arrow | null = null;
+  /** How far beside its end the arrow was grabbed. */
+  private pulled: number | null = null;
   /** Dimensions that stay in the view. */
   private kept: Line[] = [];
 
@@ -151,6 +176,7 @@ export class View {
     for (const id of [...this.selections.keys()]) this.setSelection(id, null);
     this.showCut(null);
     this.showHeat(null);
+    this.showProfiles(null);
     this.clearPreview();
     this.renderer.dispose();
     this.renderer.domElement.remove();
@@ -159,9 +185,9 @@ export class View {
 
   // --- contents -----------------------------------------------------------------------
 
-  setPart(id: number, data: Mesh, color: string) {
+  setPart(id: number, data: Mesh, color: string, glass = false) {
     this.removePart(id);
-    this.parts.set(id, this.make(id, data, color));
+    this.parts.set(id, this.make(id, data, color, glass));
     this.arrange(id);
   }
 
@@ -173,11 +199,12 @@ export class View {
     this.paint();
   }
 
-  private make(id: number, data: Mesh, color: string): Shown {
+  private make(id: number, data: Mesh, color: string, glass: boolean): Shown {
     const { layout } = data;
     const { geometry, material } = surface(data);
     // Moves the surface back a little, so edges on it are not half hidden.
     if (layout.segmentCount) Object.assign(material, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+    if (glass) Object.assign(material, { transparent: true, opacity: 0.25, depthWrite: false });
     const mesh = new THREE.Mesh(geometry, material);
     mesh.position.set(...layout.origin);
 
@@ -195,7 +222,7 @@ export class View {
     this.scene.add(mesh);
     this.pickScene.add(pick);
     return {
-      mesh, edges, pick, exact: layout.exact, triangles: layout.triangleCount, color, shown: true,
+      mesh, edges, pick, exact: layout.exact, triangles: layout.triangleCount, color, glass, shown: true,
       error: layout.reduced ? edgeLength(data) : 0, settled: new THREE.Matrix4(),
     };
   }
@@ -227,8 +254,8 @@ export class View {
     this.clearPreview();
     if (preview) {
       for (const data of preview.parts) {
-        const { part, geometry, color } = data.layout;
-        const shown = this.make(part, data, color);
+        const { part, geometry, color, glass } = data.layout;
+        const shown = this.make(part, data, color, glass);
         shown.mesh.geometry.computeBoundingSphere();
         this.previews.set(part, { ...shown, geometry });
         this.covered.add(part);
@@ -542,6 +569,76 @@ export class View {
     this.requestFrame();
   }
 
+  /** Gives clicks and moves to a sketch, instead of the parts. */
+  setBoard(board: Board | null) {
+    this.board = board;
+    if (!board) this.drawing = { paths: [], dots: [] };
+    this.hover(null);
+    this.showCursor();
+    this.requestFrame();
+  }
+
+  /** Replaces what is drawn on the board. */
+  sketch(drawing: Drawing) {
+    this.drawing = drawing;
+    this.requestFrame();
+  }
+
+  /** Looks straight at a plane, at the parts within the bounds or at its origin. */
+  face({ origin, normal, xDir, yDir }: SketchPlane, bounds: Bounds | null) {
+    const basis = new THREE.Matrix4().makeBasis(...([xDir, yDir, normal].map((v) => new THREE.Vector3(...v)) as [THREE.Vector3, THREE.Vector3, THREE.Vector3]));
+    const { center, radius } = sphere(bounds) ?? new THREE.Sphere(new THREE.Vector3(...origin), Math.min(this.bounds.radius, 100));
+    this.moveTo(new THREE.Quaternion().setFromRotationMatrix(basis), center, (radius / Math.sin(THREE.MathUtils.degToRad(FOV) / 2)) * 1.3);
+  }
+
+  /** The closed areas of a sketch, seen through everything; those that are chosen stand out. */
+  showProfiles(shown: { sketch: Sketch; chosen: number[] } | null) {
+    this.profiles?.traverse((o) => o instanceof THREE.Mesh && (o.geometry.dispose(), o.material.dispose()));
+    this.profiles?.removeFromParent();
+    this.profiles = null;
+    if (shown) {
+      this.profiles = new THREE.Group();
+      for (const [i, { layout, positions, indices }] of shown.sketch.profiles.entries()) {
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+        geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+        const opacity = shown.chosen.includes(i) ? 0.55 : 0.15;
+        const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, transparent: true, opacity, depthTest: false, depthWrite: false });
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.position.set(...layout.origin);
+        mesh.renderOrder = 1;
+        this.profiles.add(mesh);
+      }
+      this.scene.add(this.profiles);
+    }
+    this.host.dataset.profiles = shown ? `${shown.chosen.length} of ${shown.sketch.profiles.length}` : ""; // for browser tests
+    this.paint();
+  }
+
+  /** A handle for a size of the feature that is being made. */
+  showArrow(arrow: Arrow | null) {
+    this.arrow = arrow;
+    if (!arrow) this.pulled = null;
+    this.requestFrame();
+  }
+
+  /** The arrow in the picture: its base and its end, which keeps some length where the size is small. */
+  private arrowAt() {
+    if (!this.arrow) return null;
+    const base = new THREE.Vector3(...this.arrow.base);
+    const way = new THREE.Vector3(...this.arrow.way);
+    const [from, to] = [this.pixel(base), this.pixel(base.clone().addScaledVector(way, this.arrow.value))];
+    return from && to && { base, way, from, to };
+  }
+
+  /** Where the line of sight through a pixel meets the board, and the size of a pixel there. */
+  private onBoard(at: [number, number]): [Vec2, number] | null {
+    const { origin, direction } = this.sight(...at);
+    if (this.orthographic) origin.addScaledVector(direction, this.parallel.near);
+    const point = this.board && onPlane(this.board.plane, origin.toArray(), direction.toArray());
+    return point && [point, this.perPixel(this.depthOf(new THREE.Vector3(...toWorld(this.board!.plane, point))))];
+  }
+
   readColors() {
     // Only a real colour property gives the colour that applies now: a custom one keeps `light-dark(…)`.
     const probe = this.host.appendChild(document.createElement("i"));
@@ -552,6 +649,7 @@ export class View {
     this.colors = {
       body: color("--body"),
       mesh: color("--mesh"),
+      sketch: color("--sketch"),
       selected: color("--selected"),
       region: color("--region"),
       edge: color("--edge"),
@@ -569,11 +667,12 @@ export class View {
       const color = part.mesh.material.color;
       if (id === this.selected) color.copy(this.colors.selected);
       else if (part.color) color.set(part.color);
-      else color.copy(part.exact ? this.colors.body : this.colors.mesh);
+      else color.copy(part.glass ? this.colors.sketch : part.exact ? this.colors.body : this.colors.mesh);
       if (id === this.hovered && id !== this.selected) color.lerp(this.colors.selected, HOVER_TINT);
       if (part.edges) (part.edges.material as THREE.LineBasicMaterial).color.copy(this.colors.edge);
     }
     for (const { mesh } of this.selections.values()) mesh.material.color.copy(this.colors.region);
+    this.profiles?.traverse((o) => o instanceof THREE.Mesh && o.material.color.copy(this.colors.selected));
     const [surface, lines] = (this.cutSurface?.children ?? []) as [THREE.Mesh, THREE.LineSegments] | [];
     if (surface) (surface.material as THREE.MeshBasicMaterial).color.copy(this.colors.cut);
     if (lines) (lines.material as THREE.LineBasicMaterial).color.copy(this.colors.edge);
@@ -646,7 +745,7 @@ export class View {
   }
 
   private showCursor() {
-    this.host.style.cursor = this.left ? "move" : this.stroke ? "crosshair" : this.hovered === null ? "" : "pointer";
+    this.host.style.cursor = this.left ? "move" : this.stroke || this.board ? "crosshair" : this.hovered === null ? "" : "pointer";
   }
 
   /** Turns by quarter turns: `right` shows more of the model's right side, `up` more of its top. */
@@ -687,7 +786,7 @@ export class View {
 
   /** Swings the camera about the model instead of taking the straight way through it. */
   private moveTo(rotation: THREE.Quaternion, target: THREE.Vector3, distance: number) {
-    if (this.path || this.gizmo.dragging) return; // a stroke belongs to the view it began in
+    if (this.path || this.gizmo.dragging || this.pulled !== null) return; // a stroke belongs to the view it began in
     this.halt();
     const { position, quaternion } = this.camera;
     const start = this.aim();
@@ -826,7 +925,7 @@ export class View {
         await this.renderer.readRenderTargetPixelsAsync(this.pickTarget, 0, 0, 1, 1, pixel).catch(() => pixel.fill(0));
         if (this.stop.signal.aborted) return;
         if (!this.over) continue;
-        if (this.left) continue; // the left button does not pick now
+        if (this.left || this.board) continue; // the left button does not pick now
         if (!this.stroke) this.hover(pixel[0] || null);
         else if (this.stroke.kind === "brush") this.showBrush(x, y, pixel[0] ? pixel[1]! : null);
       }
@@ -879,6 +978,12 @@ export class View {
     const options = { signal: this.stop.signal };
     type Drag = { button: number; x: number; y: number; pivot: THREE.Vector3 | null; move: Move | null };
     let drag: Drag | null = null;
+    /** The left button is drawing on the board. */
+    let drawn = false;
+    const board = (what: "move" | "click", at: [number, number]) => {
+      const found = this.onBoard(at);
+      if (found) this.board![what](...found);
+    };
     /** Two fingers: their middle and distance, and the point between them. */
     let pinch: { x: number; y: number; apart: number; pivot: THREE.Vector3 } | null = null;
     const fingers = new Map<number, [number, number]>();
@@ -905,6 +1010,7 @@ export class View {
             pinch = { x, y, apart, pivot: this.pick(x, y).point };
             drag = null;
             this.path = null;
+            this.pulled = null;
             this.gizmo.end();
           }
         }
@@ -912,6 +1018,12 @@ export class View {
         element.setPointerCapture(e.pointerId);
         this.track(null);
         const left = e.button === 0 && !this.left; // for tools
+        drawn = false;
+        const arrow = left && this.arrowAt();
+        if (arrow && toSegment(at(e), arrow.from, arrow.to) <= (touch ? 22 : 9)) {
+          this.halt();
+          this.pulled = this.arrow!.value - (alongLine(this.sight(...at(e)), arrow.base, arrow.way) ?? this.arrow!.value);
+        }
         if (left && this.moving?.handles) {
           const middle = this.middle();
           const handle = this.gizmo.handleAt(middle, at(e), touch ? 22 : 9);
@@ -950,6 +1062,22 @@ export class View {
           if (this.moving) this.onPlace(this.gizmo.drag(at(e), e.shiftKey));
           return;
         }
+        if (drag && this.pulled !== null) {
+          const arrow = this.arrowAt();
+          const along = arrow && alongLine(this.sight(...at(e)), arrow.base, arrow.way);
+          if (along !== null) this.arrow!.drag(Math.round((along + this.pulled) * 1e4) / 1e4);
+          return;
+        }
+        if (this.board && e.pointerType !== "touch" && (!drag || drawn)) return board("move", at(e));
+        if (!drag && this.arrow && !this.left && e.pointerType !== "touch") {
+          const arrow = this.arrowAt();
+          if (arrow && toSegment(at(e), arrow.from, arrow.to) <= 9) {
+            this.track(null);
+            this.host.style.cursor = "grab";
+            return;
+          }
+          this.showCursor();
+        }
         if (!drag && e.pointerType !== "touch" && this.moving?.handles && !this.left) {
           const over = this.gizmo.handleAt(this.middle(), at(e));
           if (over !== this.gizmo.hovered) this.requestFrame();
@@ -972,6 +1100,13 @@ export class View {
         const dy = e.clientY - drag.y;
         if (!drag.pivot) {
           if (Math.hypot(dx, dy) < 4) return;
+          if (this.board?.drags() && drag.button === 0 && !drag.move && !this.left) {
+            if (Math.hypot(dx, dy) < 8) return;
+            const [x, y] = at(e);
+            board("click", [x - dx, y - dy]);
+            drawn = true;
+            return board("move", at(e));
+          }
           drag.move ??= dragMove(this.navigation.scheme, drag.button, e, this.left);
           // Only now: a click must not stop the camera half way to a view.
           if (drag.move) this.halt();
@@ -1000,6 +1135,16 @@ export class View {
           this.gizmo.end();
           return this.requestFrame();
         }
+        if (this.pulled !== null) {
+          this.pulled = null;
+          return this.requestFrame();
+        }
+        if (this.board) {
+          // Whatever has moved the view draws nothing.
+          if (e.button === 0 && (drawn || !pivot)) board("click", at(e));
+          drawn = false;
+          return;
+        }
         if (this.path) return this.finishStroke();
         if (e.button === 0 && !pivot && this.stroke?.kind === "click") {
           this.path = [at(e)];
@@ -1019,6 +1164,7 @@ export class View {
       if (!fingers.size) pinch = null;
       drag = null;
       this.path = null;
+      this.pulled = null;
       this.gizmo.end();
       this.requestFrame();
     };
@@ -1046,7 +1192,7 @@ export class View {
       },
       { ...options, passive: false },
     );
-    element.addEventListener("dblclick", (e) => this.onPoint || this.stroke || this.gizmo.hovered || this.fitPicked(this.pick(...at(e)).part), options);
+    element.addEventListener("dblclick", (e) => this.onPoint || this.stroke || this.board || this.gizmo.hovered || this.fitPicked(this.pick(...at(e)).part), options);
     element.addEventListener("auxclick", (e) => e.button === 1 && e.detail === 2 && this.fit(), options);
     matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => this.readColors(), options);
   }
@@ -1105,7 +1251,7 @@ export class View {
     const { points, line } = this.marked;
     // A part on the move takes its dimensions along only once the server has measured them again.
     const kept = !this.moving || isStill(this.moving.at) ? this.kept : [];
-    if (!points.length && !line && !kept.length && !this.moving && !this.path && !this.brush && !this.marks.childElementCount) return;
+    if (!points.length && !line && !kept.length && !this.moving && !this.board && !this.arrow && !this.path && !this.brush && !this.marks.childElementCount) return;
     const { clientWidth: width, clientHeight: height } = this.host;
     const seen = (p: Vec3) => new THREE.Vector3(...p).applyMatrix4(camera.matrixWorldInverse);
     const pixel = (p: THREE.Vector3) => {
@@ -1121,6 +1267,48 @@ export class View {
     }
     if (this.brush) shapes.push(shape("circle", { cx: this.brush.x, cy: this.brush.y, r: this.brush.radius }));
     if (this.brush) shapes.at(-1)!.classList.add("brush");
+    if (this.board) {
+      const { plane } = this.board;
+      const place = (p: Vec2) => {
+        const at = seen(toWorld(plane, p));
+        return at.z <= limit ? pixel(at) : null;
+      };
+      for (const { points, kind } of this.drawing.paths) {
+        const drawn = shape("polyline", {});
+        // What is behind the eye is left out.
+        drawn.setAttribute("points", points.flatMap((p) => place(p)?.map((v) => v.toFixed(1)).join() ?? []).join(" "));
+        drawn.setAttribute("class", `curve ${kind}`);
+        shapes.push(drawn);
+      }
+      for (const { at, kind } of this.drawing.dots) {
+        const [cx, cy] = place(at) ?? [];
+        if (cx === undefined || cy === undefined) continue;
+        shapes.push(shape("circle", { cx, cy, r: kind === "snapped" ? 6 : 3 }));
+        shapes.at(-1)!.setAttribute("class", `on-board ${kind}`);
+      }
+      const { said } = this.drawing;
+      const [x, y] = (said && place(said.at)) ?? [];
+      if (x !== undefined && y !== undefined) {
+        shapes.push(shape("text", { x: x + 14, y: y - 14 }, said!.text));
+        shapes.at(-1)!.classList.add("said");
+      }
+      const [ox, oy] = place([0, 0]) ?? [NaN, NaN];
+      const mm = this.perPixel(this.depthOf(new THREE.Vector3(...plane.origin)));
+      this.host.dataset.board = [ox, oy, mm].map((v) => v.toFixed(5)).join(" "); // for browser tests
+    }
+    const arrow = this.arrowAt();
+    if (arrow) {
+      const [[x1, y1], [x2, y2]] = [arrow.from, arrow.to];
+      const length = Math.hypot(x2 - x1, y2 - y1);
+      const [ux, uy] = length > 1e-3 ? [(x2 - x1) / length, (y2 - y1) / length] : [0, -1];
+      const head = shape("polygon", {});
+      const corner = (far: number, side: number) => `${(x2 - ux * far - uy * side).toFixed(1)},${(y2 - uy * far + ux * side).toFixed(1)}`;
+      head.setAttribute("points", [corner(-8, 0), corner(6, 8), corner(6, -8)].join(" "));
+      const group = shape("g", {});
+      group.setAttribute("class", this.pulled === null ? "size" : "size lit");
+      group.append(shape("line", { x1, y1, x2, y2 }), head);
+      shapes.push(group);
+    }
     const draw = (line: Line, name = "") => {
       const ends = [seen(line.from), seen(line.to)] as const;
       const [a, b] = ends;

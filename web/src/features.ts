@@ -16,6 +16,9 @@ export type Field = {
   | { type: "choice"; options: Record<string, string> }
   /** Chosen in the view; edges and faces belong to the field `body`. */
   | { type: "edge" | "face" | "bodies"; hint: string }
+  | { type: "sketch" }
+  /** Closed areas of the field `sketch`, as points in them; a line of it, or a world axis; and what an extrusion goes to. */
+  | { type: "profiles" | "axis" | "object"; hint: string }
 );
 export type Kind = { title: string; menu: "Create" | "Modify"; fields: Field[] };
 
@@ -24,7 +27,35 @@ const operation: Field = { key: "operation", type: "choice", label: "Operation",
 const { new_body: _, ...changes } = OPERATIONS;
 const body: Field = { key: "body", type: "body", label: "Body" };
 
+const sketched: Field[] = [
+  { key: "sketch", type: "sketch", label: "Sketch" },
+  { key: "points", type: "profiles", label: "Profiles", hint: "Click closed areas of the sketch" },
+];
+/** Extents with a distance. */
+const measured = ({ extent }: Values) => ["one_side", "symmetric", "two_sides"].includes(extent as string);
+
 export const KINDS: Record<string, Kind> = {
+  extrude: { title: "Extrude", menu: "Create", fields: [
+    ...sketched,
+    { key: "extent", type: "choice", label: "Extent", init: "one_side", options: {
+      one_side: "One side", symmetric: "Symmetric", two_sides: "Two sides", to_object: "To an object", all: "Through all", all_two_sides: "Through all, both ways",
+    } },
+    { key: "distance", type: "number", label: "Distance", init: 10, showIf: (v) => measured(v) },
+    { key: "distance2", type: "number", label: "Distance 2", init: 10, showIf: (v) => v.extent === "two_sides" },
+    { key: "to", type: "object", label: "Object", hint: "Click the face or the part to go to", showIf: (v) => v.extent === "to_object" },
+    { key: "start_offset", type: "number", label: "Start offset (empty: 0)", optional: true },
+    { key: "taper", type: "number", label: "Taper angle (°, empty: 0)", optional: true, showIf: (v) => measured(v) },
+    { key: "flip", type: "flag", label: "Flip the direction" },
+    operation,
+  ] },
+  revolve: { title: "Revolve", menu: "Create", fields: [
+    ...sketched,
+    { key: "axis", type: "axis", label: "Axis", hint: "Click a line of the sketch, or choose an axis" },
+    { key: "extent", type: "choice", label: "Extent", init: "one_side", options: { one_side: "One side", symmetric: "Symmetric", two_sides: "Two sides" } },
+    { key: "angle", type: "number", label: "Angle (°)", init: 360 },
+    { key: "angle2", type: "number", label: "Angle 2 (°)", init: 90, showIf: (v) => v.extent === "two_sides" },
+    operation,
+  ] },
   box: { title: "Box", menu: "Create", fields: [
     { key: "corner", type: "place", label: "Corner", init: [0, 0, 0] },
     { key: "size", type: "place", label: "Size", init: [20, 20, 20] },
@@ -80,7 +111,7 @@ export function featureIcon(type: string) {
     boundary_fill: "combine", align: "move", delete_faces: "delete", draft: "shell", offset_surface: "plane",
     thicken_surface: "thickness",
   };
-  const same = ["sketch", "extrude", "revolve", "torus", "hole", "sweep", "loft", "mirror", "pattern", "pipe", "rib", "coil",
+  const same = ["sketch", "torus", "hole", "sweep", "loft", "mirror", "pattern", "pipe", "rib", "coil",
     "thread", "scale", "plane", "axis", "move"];
   return others[type] ?? (type in KINDS || same.includes(type) ? type : "tool");
 }
@@ -95,7 +126,8 @@ export function startValues(type: string, feature: Feature | undefined, chosen: 
     if (kind === "body" && chosen !== null) values[key] = chosen;
   }
   if (!feature) return values;
-  const { radius, ...params } = feature.params!;
+  const { radius, profiles, ...params } = feature.params!; // profiles by number become points (FeatureDialog.tsx)
+  if (type === "revolve") params.axis ??= "Z";
   // A cylinder can be made with a radius by a command.
   const saved: Values = { ...params };
   if (radius !== undefined) {
@@ -116,6 +148,8 @@ export const missing = (type: string, values: Values): Field | undefined =>
 export function order(type: string, values: Values): FeatureOrder {
   const params: Values = {};
   for (const { key } of shownFields(type, values)) if (!empty(values[key])) params[key] = values[key];
+  // What was set elsewhere and has no field here stays.
+  for (const key of Object.keys(values)) if (!KINDS[type]!.fields.some((f) => f.key === key)) params[key] = values[key];
   return { type, params };
 }
 
