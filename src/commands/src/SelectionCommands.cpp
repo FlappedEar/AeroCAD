@@ -187,6 +187,10 @@ void registerSelectionCommands(CommandRegistry& r)
                 {"minItems", 1},
                 {"items", pointSchema("[x, y, z] in mm.")},
                 {"description", "Stroke points on the surface in mm."}}},
+              {"triangles",
+               {{"type", "array"},
+                {"items", {{"type", "integer"}, {"minimum", 0}}},
+                {"description", "The triangle under each point, when it is known; saves the search for it."}}},
               {"radius", {{"type", "number"}, {"exclusiveMinimum", 0}, {"description", "Brush radius in mm."}}},
               {"connected",
                {{"type", "boolean"}, {"description", "Paint only the surface connected to each point. Default true."}}},
@@ -199,11 +203,21 @@ void registerSelectionCommands(CommandRegistry& r)
             std::shared_ptr<const core::MeshAdjacency> adjacency;
             if (params.value("connected", true))
                 adjacency = core::adjacencyFor(p.mesh);
-            core::TriangleSet stroke;
-            for (const auto& point : params.at("points")) {
-                const core::TriangleSet dab = core::selectBrushDab(*p.mesh, adjacency.get(), toVec(point), radius);
-                stroke = core::combineSelection(stroke, dab, core::SelectionMode::Add);
+            std::vector<core::Vec3> points;
+            for (const auto& point : params.at("points"))
+                points.push_back(toVec(point));
+            core::TriangleSet seeds;
+            if (params.contains("triangles")) {
+                for (const auto& t : params.at("triangles")) {
+                    if (t.get<std::uint64_t>() >= p.mesh->triangleCount())
+                        throw CommandError("Triangle index " + t.dump() + " out of range");
+                    seeds.push_back(t.get<std::uint32_t>());
+                }
+                if (seeds.size() != points.size())
+                    throw CommandError("`triangles` needs one triangle for each point");
             }
+            const core::TriangleSet stroke =
+                core::selectBrushStroke(*p.mesh, adjacency.get(), points, radius, seeds);
             return applySelection(
                 ctx, p,
                 core::combineSelection(currentSelection(p), stroke, parseMode(params, core::SelectionMode::Add)),

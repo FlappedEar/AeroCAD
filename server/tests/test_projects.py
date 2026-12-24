@@ -842,3 +842,74 @@ def test_scan_tools_refuse_what_they_cannot_do(api):
     check = f"/api/v1/projects/{id}/parts"
     assert error(api.http.get(f"{check}/999/check", params={"revision": 1}))[0] == 404
     assert api.get(id) == before
+
+
+def test_an_area_is_selected_on_the_original_mesh(api):
+    before = api.with_scan()
+    id, part = before["id"], before["parts"][0]["id"]
+    assert before["parts"][0]["selection"] is None
+    # From above, 200 mm wide: the middle of the picture is X = Y = 0.
+    view = {
+        "eye": [0.0, 0.0, 500.0],
+        "forward": [0.0, 0.0, -1.0],
+        "up": [0.0, 1.0, 0.0],
+        "fov": 40.0,
+        "aspect": 1.0,
+        "orthographic": True,
+        "height": 200.0,
+    }
+    middle = [[0.5, 0.5]]
+    revision = 1
+
+    def run(action, **fields):
+        nonlocal revision
+        answer = api.ok(api.command(id, revision, action=action, **fields))
+        revision = answer["revision"]
+        return answer["result"], answer["project"]["parts"][0]["selection"]
+
+    def drawn(at=None):
+        url = f"/api/v1/projects/{id}/parts/{part}/selection"
+        return api.http.get(url, params={"revision": revision if at is None else at})
+
+    result, painted = run("select_brush", view=view, path=[[0.5, 0.5], [0.6, 0.5]], radius=8.0)
+    assert result == {"id": part}
+    assert 10 < painted["triangles"] < 1000 and painted["area"] > 200
+    assert read_mesh(drawn())[0]["triangleCount"] == painted["triangles"]
+    assert error(drawn(0)) == (409, "stale_revision")
+
+    square = [[0.4, 0.4], [0.6, 0.4], [0.6, 0.6], [0.4, 0.6]]
+    _, both = run("select_lasso", part=part, view=view, polygon=square, mode="add")
+    assert both["triangles"] > painted["triangles"]
+    _, rest = run("select_brush", view=view, path=[[0.5, 0.5], [0.6, 0.5]], radius=8.0, mode="subtract")
+    assert rest["triangles"] < both["triangles"]
+    _, grown = run("grow_selection", part=part, steps=1)
+    assert grown["triangles"] > rest["triangles"]
+    _, inverted = run("invert_selection", part=part)
+    assert inverted["triangles"] == before["parts"][0]["triangles"] - grown["triangles"]
+
+    api.ok(api.save(id, revision))
+    assert api.get(id)["parts"][0]["selection"] == inverted
+    api.kill_worker(id)
+    assert api.get(id)["parts"][0]["selection"] == inverted  # it is in the saved file
+    revision = api.get(id)["revision"]
+    assert run("clear_selection", part=part)[1] is None
+    _, region = run("select_region", view=view, path=middle, maxAngle=30.0)
+    assert region["triangles"] > painted["triangles"]
+    assert run("undo")[1] is None
+
+    now = api.get(id)
+    beside = view | {"eye": [5000.0, 0.0, 500.0]}
+    missed = api.command(id, revision, action="select_region", view=beside, path=middle)
+    assert error(missed) == (422, "command_failed")
+    for bad in (
+        {"action": "select_region", "view": view, "path": middle * 2},
+        {"action": "select_region", "view": view, "path": middle, "maxAngle": 200.0},
+        {"action": "select_brush", "view": view, "path": middle, "radius": 0.0},
+        {"action": "select_brush", "view": view, "path": middle * 4001, "radius": 1.0},
+        {"action": "select_brush", "view": view | {"fov": 0.0}, "path": middle, "radius": 1.0},
+        {"action": "select_brush", "view": view, "path": middle, "radius": 1.0, "triangles": [1]},
+        {"action": "select_lasso", "part": part, "view": view, "polygon": square[:2]},
+        {"action": "grow_selection", "part": part, "steps": 1000},
+    ):
+        assert error(api.command(id, revision, **bad)) == (422, "invalid_request"), bad
+    assert api.get(id) == now

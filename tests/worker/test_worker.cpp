@@ -592,6 +592,74 @@ TEST_CASE("A section is cut from the original geometry", "[worker]")
     CHECK(cut({0, 0, 0}, {0, 0, 0}).header.at("ok") == false);
 }
 
+TEST_CASE("An area is selected on the original geometry", "[worker]")
+{
+    Worker worker;
+    const std::string models = std::string(AEROCAD_TEST_DATA_DIR) + "/models/";
+    const auto scan = execute(worker, "document.import", {{"path", kScan}}).at("id").get<std::uint64_t>();
+    const auto selection = [&] { return state(worker).at("parts").at(0).at("selection"); };
+    CHECK(selection().is_null());
+
+    // From above, 200 mm wide: the middle of the picture is X = Y = 0.
+    const Json flat{{"eye", {0, 0, 500}}, {"forward", {0, 0, -1}}, {"up", {0, 1, 0}}, {"fov", 40},
+                    {"aspect", 1},        {"orthographic", true},  {"height", 200}};
+    const Json brush{{"view", flat}, {"path", {{0.5, 0.5}, {0.55, 0.5}, {0.6, 0.45}}}, {"radius", 8.0}};
+    execute(worker, "selection.brush", brush);
+    const Json painted = selection();
+    const auto count = painted.at("triangles").get<std::size_t>();
+    CHECK(count > 10);
+    CHECK(count < 1000);
+    CHECK(painted.at("area").get<double>() > 200);
+    const Json triangles = execute(worker, "selection.get", {{"id", scan}, {"includeTriangles", true}}).at("triangles");
+
+    // The picture of it holds the triangles of the scan and is reduced only on request.
+    Frame shown = ask(worker, {{"id", 3}, {"op", "selection"}, {"part", scan}, {"maxTriangles", 0}});
+    REQUIRE(shown.header.at("ok") == true);
+    CHECK(shown.header.at("data").at("triangleCount") == count);
+    CHECK(decode(shown.header.at("data"), shown.payload).indices.size() == count * 3);
+    shown = ask(worker, {{"id", 3}, {"op", "selection"}, {"part", scan}, {"maxTriangles", 20}});
+    CHECK(shown.header.at("data").at("triangleCount").get<std::size_t>() <= 20);
+    CHECK(shown.header.at("data").at("sourceTriangles") == count);
+
+    // A preview does not change what is painted, and the same spot in perspective is the same triangle.
+    execute(worker, "edit.undo");
+    CHECK(selection().is_null());
+    ask(worker, {{"id", 4}, {"op", "mesh"}, {"part", scan}, {"maxTriangles", 500}});
+    execute(worker, "selection.brush", brush);
+    CHECK(selection() == painted);
+    execute(worker, "selection.pick_region", {{"view", flat}, {"path", {{0.5, 0.5}}}, {"maxAngle", 0}});
+    const Json one = selection();
+    Json deep = flat;
+    deep["orthographic"] = false;
+    execute(worker, "selection.pick_region", {{"view", deep}, {"path", {{0.5, 0.5}}}, {"maxAngle", 0}});
+    CHECK(selection() == one);
+
+    // Saved with the project.
+    const fs::path file = fs::temp_directory_path() / ("aerocad-selection-" + std::to_string(getpid()) + ".aerocad");
+    execute(worker, "project.save", {{"path", file.string()}});
+    Worker other;
+    execute(other, "project.open", {{"path", file.string()}});
+    CHECK(state(other).at("parts").at(0).at("selection") == one);
+    fs::remove(file);
+
+    // The part in front is painted, and only it; what a section cuts away is not there.
+    const auto dome =
+        execute(worker, "document.import", {{"path", models + "dome.step"}}).at("id").get<std::uint64_t>();
+    execute(worker, "part.transform", {{"id", dome}, {"translate", {0, 0, 200}}});
+    const auto hits = [&](Json params) { return execute(worker, "selection.pick_region", params).at("id"); };
+    const Json middle{{"view", flat}, {"path", {{0.5, 0.5}}}};
+    CHECK(hits(middle) == dome);
+    Json below = middle;
+    below["section"] = {{"origin", {0, 0, 100}}, {"normal", {0, 0, 1}}};
+    CHECK(hits(below) == scan);
+
+    Json beside = middle;
+    beside["view"]["eye"] = {5000, 0, 500};
+    const Frame missed =
+        ask(worker, {{"id", 5}, {"op", "execute"}, {"name", "selection.pick_region"}, {"params", beside}});
+    CHECK(missed.header.at("error") == "There is no surface at this point");
+}
+
 TEST_CASE("The filled cut of an open mesh is measured where it is drawn", "[worker]")
 {
     // Upright tubes without end faces, 32 quads each; `quads` leaves out the rest of the last one.

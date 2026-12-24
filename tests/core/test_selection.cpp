@@ -119,6 +119,28 @@ TEST_CASE("Connected brush does not go through thin walls", "[core][selection]")
         CHECK(t >= 800); // only triangles of the upper sheet
 }
 
+TEST_CASE("A brush stroke selects what its dabs select", "[core][selection]")
+{
+    MeshBuilder b;
+    addGrid(b, 20, 10.0, 0.0);
+    addGrid(b, 20, 10.0, 0.5, true);
+    const TriangleMesh m = b.take();
+    const MeshAdjacency adj(m);
+    const std::vector<Vec3> points{{2, 5, 0.5}, {3, 5, 0.5}, {4.2, 5.5, 0.5}, {8, 8, 0}, {5, 5, 0.5}};
+    TriangleSet seeds;
+    for (const Vec3& p : points)
+        seeds.push_back(*nearestTriangle(m, p));
+    for (const double radius : {0.01, 1.5, 4.0}) {
+        for (const MeshAdjacency* adjacency : {&adj, static_cast<const MeshAdjacency*>(nullptr)}) {
+            TriangleSet dabs;
+            for (const Vec3& p : points)
+                dabs = combineSelection(dabs, selectBrushDab(m, adjacency, p, radius), SelectionMode::Add);
+            CHECK(selectBrushStroke(m, adjacency, points, radius) == dabs);
+            CHECK(selectBrushStroke(m, adjacency, points, radius, seeds) == dabs);
+        }
+    }
+}
+
 TEST_CASE("Lasso selects visible triangles inside the polygon", "[core][selection]")
 {
     MeshBuilder b;

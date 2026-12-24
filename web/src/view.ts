@@ -5,7 +5,7 @@
 
 import * as THREE from "three";
 import { toCreasedNormals } from "three/addons/utils/BufferGeometryUtils.js";
-import type { Bounds, Cut, Mesh, Plane, Ray, Vec3 } from "./api";
+import type { Bounds, Cut, Look, Mesh, OnScreen, Plane, Ray, Vec3 } from "./api";
 import { dragMove, type Move, type Scheme } from "./navigation";
 
 const ORBIT_PER_PIXEL = THREE.MathUtils.degToRad(0.3);
@@ -29,15 +29,25 @@ type Shown = {
   exact: boolean;
   triangles: number;
   color: string;
+  /** How far the drawn surface can be from the original one: about an edge of a reduced mesh. */
+  error: number;
+};
+type Selection = { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>; lift: { value: number }; error: number; triangles: number };
+/** A tool that draws with the left button; the radius is in mm. */
+export type Stroke = {
+  kind: "click" | "brush" | "lasso";
+  radius: number;
+  done: (path: OnScreen[], view: Look) => void;
 };
 /** Drawn over the model: points, and a line with its text. */
 export type Marks = { points: Vec3[]; line?: { from: Vec3; to: Vec3; text: string } };
-type Colors = Record<"body" | "mesh" | "selected" | "edge" | "cut" | "gridMinor" | "gridMajor", THREE.Color>;
+type Colors = Record<"body" | "mesh" | "selected" | "region" | "edge" | "cut" | "gridMinor" | "gridMajor", THREE.Color>;
 
 export class View {
   onPick: (part: number | null) => void = () => {};
   /** While a tool wants points, clicks go to it instead of selecting parts. */
   onPoint: ((ray: Ray) => void) | null = null;
+  private stroke: Stroke | null = null;
   /** A right click without a drag; the position is in the window. */
   onMenu: (part: number, x: number, y: number) => void = () => {};
   /** Called after every frame with the camera's rotation, for the axis triad. */
@@ -55,6 +65,7 @@ export class View {
   /** The parallel projection shows things as big as the perspective one at this distance. */
   private size = 300;
   private readonly parts = new Map<number, Shown>();
+  private readonly selections = new Map<number, Selection>();
   private grid: THREE.Group | null = null;
   private bounds = new THREE.Sphere(new THREE.Vector3(), 100);
   /** Distance used where the pointer is over nothing. */
@@ -104,6 +115,7 @@ export class View {
     cancelAnimationFrame(this.frame);
     this.halt();
     for (const id of [...this.parts.keys()]) this.removePart(id);
+    for (const id of [...this.selections.keys()]) this.setSelection(id, null);
     this.showCut(null);
     this.renderer.dispose();
     this.renderer.domElement.remove();
@@ -142,7 +154,8 @@ export class View {
     pick.position.copy(mesh.position);
     this.scene.add(mesh);
     this.pickScene.add(pick);
-    this.parts.set(id, { mesh, edges, pick, exact: layout.exact, triangles: layout.triangleCount, color });
+    this.parts.set(id, { mesh, edges, pick, exact: layout.exact, triangles: layout.triangleCount, color, error: layout.reduced ? edgeLength(data) : 0 });
+    this.placeSelection(id);
     this.clipParts();
     this.paint();
   }
@@ -164,6 +177,70 @@ export class View {
     this.requestFrame();
   }
 
+  /** The selected area, drawn over its part. It stays when the part gets another level of detail. */
+  setSelection(id: number, data: Mesh | null) {
+    const old = this.selections.get(id);
+    if (old) {
+      this.selections.delete(id);
+      old.mesh.removeFromParent();
+      old.mesh.geometry.dispose();
+      old.mesh.material.dispose();
+    }
+    if (data) {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.BufferAttribute(data.positions, 3));
+      geometry.setIndex(new THREE.BufferAttribute(data.indices, 1));
+      geometry.computeVertexNormals();
+      const lift = { value: 0 };
+      const mesh = new THREE.Mesh(geometry, regionMaterial(lift));
+      mesh.position.set(...data.layout.origin);
+      mesh.visible = false; // as its part, which may be hidden and not even loaded
+      this.scene.add(mesh);
+      const { triangleCount: triangles, sourceTriangles } = data.layout;
+      this.selections.set(id, { mesh, lift, triangles, error: triangles < sourceTriangles ? edgeLength(data) : 0 });
+      this.placeSelection(id);
+    }
+    this.clipParts();
+    this.paint();
+  }
+
+  private placeSelection(id: number) {
+    const [part, selection] = [this.parts.get(id), this.selections.get(id)];
+    if (!part || !selection) return;
+    selection.mesh.visible = part.mesh.visible;
+    selection.lift.value = Math.max(part.error, selection.error);
+  }
+
+  /** Takes the left button for a tool, or gives it back. A stroke that is being drawn is dropped. */
+  setStroke(stroke: Stroke | null) {
+    this.stroke = stroke;
+    this.path = null;
+    this.brush = null;
+    this.host.style.cursor = stroke ? "crosshair" : "";
+    if (stroke) this.hover(null);
+    this.requestFrame();
+  }
+
+  /** The camera of this moment, for what was drawn on the screen. */
+  private camera3d(): Look {
+    const camera = this.clip();
+    const { position, quaternion } = this.camera;
+    const direction = forward(quaternion);
+    const eye = position.clone();
+    // A parallel view also shows what is beside and behind the eye.
+    if (this.orthographic) eye.addScaledVector(direction, camera.near);
+    const { clientWidth: width, clientHeight: height } = this.host;
+    return {
+      eye: eye.toArray(),
+      forward: direction.toArray(),
+      up: new THREE.Vector3(0, 1, 0).applyQuaternion(quaternion).toArray(),
+      fov: FOV,
+      aspect: width / height,
+      orthographic: this.orthographic,
+      height: this.perPixel(this.orthographic ? this.size : this.depth()) * height,
+    };
+  }
+
   /** Hides everything on the side the normal points to. */
   cut(plane: Plane | null) {
     this.clipping = plane
@@ -175,6 +252,7 @@ export class View {
   private clipParts() {
     for (const { mesh, edges, pick } of this.parts.values())
       for (const o of [mesh, edges, pick]) if (o) (o.material as THREE.Material).clippingPlanes = this.clipping;
+    for (const { mesh } of this.selections.values()) mesh.material.clippingPlanes = this.clipping;
     this.requestFrame();
   }
 
@@ -218,6 +296,7 @@ export class View {
     if (!part || part.mesh.visible === visible) return;
     part.mesh.visible = part.pick.visible = visible;
     if (part.edges) part.edges.visible = visible;
+    this.placeSelection(id);
     this.requestFrame();
   }
 
@@ -232,7 +311,7 @@ export class View {
     if (this.hovered === id) return;
     this.hovered = id;
     this.host.dataset.hovered = id === null ? "" : String(id); // for browser tests
-    this.host.style.cursor = id === null ? "" : "pointer";
+    if (!this.stroke) this.host.style.cursor = id === null ? "" : "pointer";
     this.paint();
   }
 
@@ -265,6 +344,7 @@ export class View {
       body: color("--body"),
       mesh: color("--mesh"),
       selected: color("--selected"),
+      region: color("--region"),
       edge: color("--edge"),
       cut: color("--cut"),
       gridMinor: color("--grid-minor"),
@@ -284,6 +364,7 @@ export class View {
       if (id === this.hovered && id !== this.selected) color.lerp(this.colors.selected, HOVER_TINT);
       if (part.edges) (part.edges.material as THREE.LineBasicMaterial).color.copy(this.colors.edge);
     }
+    for (const { mesh } of this.selections.values()) mesh.material.color.copy(this.colors.region);
     const [surface, lines] = (this.cutSurface?.children ?? []) as [THREE.Mesh, THREE.LineSegments] | [];
     if (surface) (surface.material as THREE.MeshBasicMaterial).color.copy(this.colors.cut);
     if (lines) (lines.material as THREE.LineBasicMaterial).color.copy(this.colors.edge);
@@ -380,6 +461,7 @@ export class View {
 
   /** Swings the camera about the model instead of taking the straight way through it. */
   private moveTo(rotation: THREE.Quaternion, target: THREE.Vector3, distance: number) {
+    if (this.path) return; // a stroke belongs to the view it began in
     this.halt();
     const { position, quaternion } = this.camera;
     const start = this.aim();
@@ -506,7 +588,9 @@ export class View {
         this.drawPick(x, y);
         await this.renderer.readRenderTargetPixelsAsync(this.pickTarget, 0, 0, 1, 1, pixel).catch(() => pixel.fill(0));
         if (this.stop.signal.aborted) return;
-        if (this.over) this.hover(pixel[0] || null);
+        if (!this.over) continue;
+        if (!this.stroke) this.hover(pixel[0] || null);
+        else if (this.stroke.kind === "brush") this.showBrush(x, y, pixel[0] ? pixel[1]! : null);
       }
       busy = false;
     };
@@ -517,6 +601,38 @@ export class View {
       else if (!busy) void run();
     };
   })();
+  /** The circle of the brush, as big as it paints at this depth. */
+  private showBrush(x: number, y: number, depth: number | null) {
+    this.brush = depth === null || !this.stroke ? null : { x, y, radius: this.stroke.radius / this.perPixel(depth) };
+    this.drawMarks(this.clip());
+  }
+  private brush: { x: number; y: number; radius: number } | null = null;
+  /** The stroke that is being drawn, in pixels. */
+  private path: [number, number][] | null = null;
+
+  /** Ends the stroke and hands it over, brush strokes with points close enough to leave no gaps. */
+  private finishStroke() {
+    const [stroke, path] = [this.stroke, this.path];
+    this.path = null;
+    this.drawMarks(this.clip());
+    if (!stroke || !path || (stroke.kind === "lasso" && path.length < 3)) return;
+    let points = path;
+    if (stroke.kind === "brush") {
+      const length = path.slice(1).reduce((sum, [x, y], i) => sum + Math.hypot(x - path[i]![0], y - path[i]![1]), 0);
+      const step = Math.max((this.brush?.radius ?? 8) / 4, length / 2000, 1);
+      points = [path[0]!];
+      for (const [i, [x, y]] of path.slice(1).entries()) {
+        const [fromX, fromY] = path[i]!;
+        const count = Math.ceil(Math.hypot(x - fromX, y - fromY) / step);
+        for (let k = 1; k <= count; ++k) points.push([fromX + ((x - fromX) * k) / count, fromY + ((y - fromY) * k) / count]);
+      }
+    }
+    // Never more than the server takes.
+    const every = Math.ceil(points.length / 4000);
+    const { clientWidth: width, clientHeight: height } = this.host;
+    stroke.done(points.filter((_, i) => i % every === 0).map(([x, y]) => [x / width, y / height]), this.camera3d());
+  }
+
   /** The pointer is over the view and holds no button. */
   private over = false;
 
@@ -550,12 +666,23 @@ export class View {
             this.halt();
             pinch = { x, y, apart, pivot: this.pick(x, y).point };
             drag = null;
+            this.path = null;
           }
         }
         if (drag || fingers.size > 1) return;
         element.setPointerCapture(e.pointerId);
         this.track(null);
         drag = { button: e.button, x: e.clientX, y: e.clientY, pivot: null, move: touch ? "orbit" : null };
+        if (e.button === 0 && this.stroke && this.stroke.kind !== "click") {
+          this.halt(); // the whole path is seen from one place
+          const start = at(e);
+          this.path = [start];
+          if (this.stroke.kind === "brush") {
+            const { part, point } = this.pick(...start);
+            const depth = point.sub(this.camera.position).dot(forward(this.camera.quaternion));
+            this.showBrush(...start, part === null ? null : depth);
+          }
+        }
         if (e.button === 1) e.preventDefault(); // no autoscroll
       },
       options,
@@ -572,6 +699,12 @@ export class View {
           return;
         }
         if (!drag) return e.pointerType === "touch" ? undefined : this.track(at(e));
+        if (this.path) {
+          const [x, y] = at(e);
+          this.path.push([x, y]);
+          if (this.brush) Object.assign(this.brush, { x, y });
+          return this.drawMarks(this.clip());
+        }
         const dx = e.clientX - drag.x;
         const dy = e.clientY - drag.y;
         if (!drag.pivot) {
@@ -599,6 +732,12 @@ export class View {
         if (drag?.button !== e.button) return;
         const { pivot } = drag;
         drag = null;
+        if (this.path) return this.finishStroke();
+        if (e.button === 0 && !pivot && this.stroke?.kind === "click") {
+          this.path = [at(e)];
+          return this.finishStroke();
+        }
+        if (e.button === 0 && this.stroke) return;
         if (pivot || e.button === 1) return;
         if (e.button === 0 && this.onPoint) return this.onPoint(this.ray(...at(e)));
         const { part } = this.pick(...at(e));
@@ -611,13 +750,22 @@ export class View {
       fingers.delete(e.pointerId);
       if (!fingers.size) pinch = null;
       drag = null;
+      this.path = null;
+      this.requestFrame();
+    };
+    const leave = () => {
+      this.track(null);
+      if (this.path || !this.brush) return;
+      this.brush = null;
+      this.drawMarks(this.clip());
     };
     element.addEventListener("pointercancel", cancel, options);
-    element.addEventListener("pointerleave", () => this.track(null), options);
+    element.addEventListener("pointerleave", leave, options);
     element.addEventListener(
       "wheel",
       (e) => {
         e.preventDefault();
+        if (this.path) return;
         const [x, y] = at(e);
         // One pick per gesture: the point under the pointer stays where it is while zooming.
         const same = wheel && Math.hypot(wheel.x - x, wheel.y - y) < 4 && e.timeStamp - wheel.time < 400;
@@ -628,7 +776,7 @@ export class View {
       },
       { ...options, passive: false },
     );
-    element.addEventListener("dblclick", (e) => this.onPoint || this.fitPicked(this.pick(...at(e)).part), options);
+    element.addEventListener("dblclick", (e) => this.onPoint || this.stroke || this.fitPicked(this.pick(...at(e)).part), options);
     element.addEventListener("auxclick", (e) => e.button === 1 && e.detail === 2 && this.fit(), options);
     matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => this.readColors(), options);
   }
@@ -679,7 +827,7 @@ export class View {
   /** In front of the model and always the same size, so a measurement inside a part stays readable. */
   private drawMarks(camera: THREE.Camera & { near: number }) {
     const { points, line } = this.marked;
-    if (!points.length && !line && !this.marks.childElementCount) return;
+    if (!points.length && !line && !this.path && !this.brush && !this.marks.childElementCount) return;
     const { clientWidth: width, clientHeight: height } = this.host;
     const seen = (p: Vec3) => new THREE.Vector3(...p).applyMatrix4(camera.matrixWorldInverse);
     const pixel = (p: THREE.Vector3) => {
@@ -688,6 +836,13 @@ export class View {
     };
     const limit = -camera.near;
     const shapes: SVGElement[] = [];
+    if (this.path) {
+      const drawn = shape(this.brush ? "polyline" : "polygon", this.brush ? { "stroke-width": this.brush.radius * 2 } : {});
+      drawn.setAttribute("points", this.path.concat(this.path.slice(-1)).map((p) => p.join()).join(" "));
+      if (this.brush || this.stroke?.kind === "lasso") shapes.push(drawn);
+    }
+    if (this.brush) shapes.push(shape("circle", { cx: this.brush.x, cy: this.brush.y, r: this.brush.radius }));
+    if (this.brush) shapes.at(-1)!.classList.add("brush");
     if (line) {
       const ends = [seen(line.from), seen(line.to)] as const;
       const [a, b] = ends;
@@ -714,6 +869,9 @@ export class View {
     let triangles = 0;
     for (const p of this.parts.values()) if (p.mesh.visible) triangles += p.triangles;
     this.host.dataset.triangles = String(triangles);
+    let area = 0;
+    for (const s of this.selections.values()) if (s.mesh.visible) area += s.triangles;
+    this.host.dataset.area = String(area);
     this.host.dataset.scale = this.perPixel(this.toMiddle()).toFixed(5);
     this.host.dataset.camera = [...this.camera.position.toArray(), ...this.camera.quaternion.toArray()]
       .map((v) => v.toFixed(4))
@@ -747,6 +905,32 @@ function sphere(bounds: Bounds | null) {
   const result = box.getBoundingSphere(new THREE.Sphere());
   result.radius = Math.max(result.radius, 0.1);
   return result;
+}
+
+/** The mean length of an edge, from a sample. */
+function edgeLength({ positions, indices }: Mesh) {
+  const step = 3 * Math.max(1, Math.floor(indices.length / 3 / 2000));
+  const corner = (i: number) => new THREE.Vector3().fromArray(positions, indices[i]! * 3);
+  let [sum, count] = [0, 0];
+  for (let i = 0; i < indices.length; i += step, ++count) sum += corner(i).distanceTo(corner(i + 1));
+  return count ? sum / count : 0;
+}
+
+/** Drawn where it is, but `lift` mm nearer to the eye: a reduced surface below can lie in front of the original one. */
+function regionMaterial(lift: { value: number }) {
+  const material = new THREE.MeshLambertMaterial({
+    side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+  });
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.lift = lift;
+    shader.vertexShader = `uniform float lift;\n${shader.vertexShader}`.replace(
+      "#include <project_vertex>",
+      `#include <project_vertex>
+      vec4 lifted = projectionMatrix * vec4(mvPosition.xy, mvPosition.z + lift, 1.0);
+      gl_Position.z = lifted.z / lifted.w * gl_Position.w;`,
+    );
+  };
+  return material;
 }
 
 const pickMaterial = (id: number) =>

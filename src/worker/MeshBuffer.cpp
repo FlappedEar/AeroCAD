@@ -158,4 +158,13 @@ std::string geometryDigest(const core::TriangleMesh* mesh, const std::vector<cor
     return digest.text();
 }
 
+std::string selectionDigest(const std::vector<std::uint32_t>& triangles)
+{
+    Digest digest;
+    digest.add(triangles.size());
+    for (const std::uint32_t t : triangles)
+        digest.add(t);
+    return digest.text();
+}
+
 } // namespace aerocad::worker

@@ -14,10 +14,11 @@ explains the rules that a schema cannot express.
 | `GET`, `POST /api/v1/projects` | List, create. |
 | `GET /api/v1/projects/{id}` | Parts, bounds, units, history, revision, save state. |
 | `POST /api/v1/projects/{id}/assets?name=` | Upload a file as the raw request body. |
-| `POST /api/v1/projects/{id}/commands` | One action: `import`, `rename`, `set_visible`, `set_color`, `isolate`, `unisolate`, `duplicate`, `remove`, `undo`, `redo` and the [scan tools](#scan-tools). |
+| `POST /api/v1/projects/{id}/commands` | One action: `import`, `rename`, `set_visible`, `set_color`, `isolate`, `unisolate`, `duplicate`, `remove`, `undo`, `redo` the [scan tools](#scan-tools) and [selecting](#selecting-an-area). |
 | `POST /api/v1/projects/{id}/save` | Durable save. |
 | `GET /api/v1/projects/{id}/parts/{part}/mesh?revision=&lod=` | Binary mesh. |
 | `GET /api/v1/projects/{id}/parts/{part}/check?revision=` | What is wrong with a mesh, see [below](#scan-tools). |
+| `GET /api/v1/projects/{id}/parts/{part}/selection?revision=` | The selected triangles of a part as a mesh, at most 400 000. |
 | `POST /api/v1/projects/{id}/measure` | Measures what one or two clicks hit, see [below](#measuring-and-sections). |
 | `POST /api/v1/projects/{id}/section` | The cut of a plane through the visible parts, see [below](#measuring-and-sections). |
 | `GET`, `POST /api/v1/projects/{id}/simulations` | State of the solver and all runs; start one (`202`). |
@@ -107,6 +108,24 @@ These actions change an imported part and refuse one that the timeline makes. `r
 | `move` | `translate` (mm), `axis` (`x`, `y`, `z`) and `angle` (degrees) about the middle of the part | |
 
 `repair` and `flip_normals` also refuse exact CAD geometry.
+
+## Selecting an area
+
+What is drawn on the screen is sent with the camera it was drawn in: `view` has `eye`, `forward`, `up`, `fov`
+(vertical, degrees), `aspect`, `orthographic` and `height` (of the picture in mm, used by a parallel view). Places in the
+picture are `[x, y]` from 0 to 1, left to right and top to bottom. The engine finds the triangles on the original mesh.
+
+| Action | Fields |
+|---|---|
+| `select_region` | `view`, `path` with one place, `maxAngle`, `maxSeedAngle`, `section` |
+| `select_brush` | `view`, `path` with up to 4000 places, `radius` (mm), `connected`, `section` |
+| `select_lasso` | `part`, `view`, `polygon`, `visibleOnly` |
+| `grow_selection` | `part`, `steps` (fewer than 0 shrinks) |
+| `invert_selection`, `clear_selection` | `part` |
+
+`mode` of the first three is `replace` (default), `add` or `subtract`. Region and brush take the first part that is hit
+and return it as `id`; with `section` they pass through what is cut away. The state of a part has `selection`:
+`triangles`, `area` and a `digest` that changes with it, or `null`.
 
 ## Simulations
 

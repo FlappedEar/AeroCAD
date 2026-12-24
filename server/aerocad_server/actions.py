@@ -27,6 +27,34 @@ Coordinate = Annotated[float, Field(ge=-1e9, le=1e9, allow_inf_nan=False)]
 Vector = Annotated[list[Coordinate], Field(min_length=3, max_length=3)]
 
 
+Degrees = Annotated[float, Field(ge=0, le=180, allow_inf_nan=False)]
+#: In the picture: from 0 to 1, left to right and top to bottom; a stroke may go past the edge.
+OnScreen = Annotated[
+    list[Annotated[float, Field(ge=-10, le=10, allow_inf_nan=False)]], Field(min_length=2, max_length=2)
+]
+
+
+class Plane(BaseModel):
+    """Of a section. The normal points to the half that is cut away."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    origin: Vector
+    normal: Vector
+
+
+class Look(BaseModel):
+    """The camera that something was drawn in."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    eye: Vector
+    forward: Vector
+    up: Vector
+    fov: Annotated[float, Field(ge=1, le=179)]
+    aspect: Annotated[float, Field(gt=0.001, le=1000)]
+    orthographic: bool = False
+    height: Annotated[float, Field(gt=0, le=1e9)]
+
+
 class _Action(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     #: What the browser may see of the engine's answer.
@@ -148,6 +176,60 @@ class Move(_Action):
     angle: Annotated[float, Field(ge=-360, le=360, allow_inf_nan=False)] = 0.0
 
 
+class _Selecting(_Action):
+    mode: Literal["replace", "add", "subtract"] = "replace"
+
+
+class _OnSurface(_Selecting):
+    """What lies under `path` is looked up on the original geometry; the first part that is hit counts."""
+
+    view: Look
+    section: Plane | None = None
+    reports = ("id",)
+
+
+class SelectRegion(_OnSurface):
+    """The smooth surface around a click, up to where it bends more."""
+
+    action: Literal["select_region"]
+    path: Annotated[list[OnScreen], Field(min_length=1, max_length=1)]
+    maxAngle: Degrees = 20.0
+    maxSeedAngle: Degrees = 180.0
+
+
+class SelectBrush(_OnSurface):
+    action: Literal["select_brush"]
+    path: Annotated[list[OnScreen], Field(min_length=1, max_length=4000)]
+    radius: Annotated[float, Field(gt=0, le=1e6, allow_inf_nan=False)]
+    connected: bool = True
+
+
+class SelectLasso(_Selecting):
+    action: Literal["select_lasso"]
+    part: PartId
+    view: Look
+    polygon: Annotated[list[OnScreen], Field(min_length=3, max_length=4000)]
+    visibleOnly: bool = True
+
+
+class GrowSelection(_Action):
+    """By rings of neighbouring triangles; fewer than none shrinks it."""
+
+    action: Literal["grow_selection"]
+    part: PartId
+    steps: Annotated[int, Field(ge=-100, le=100)]
+
+
+class InvertSelection(_Action):
+    action: Literal["invert_selection"]
+    part: PartId
+
+
+class ClearSelection(_Action):
+    action: Literal["clear_selection"]
+    part: PartId
+
+
 class Undo(_Action):
     action: Literal["undo"]
 
@@ -172,6 +254,12 @@ Action = Annotated[
     | Align
     | Place
     | Move
+    | SelectRegion
+    | SelectBrush
+    | SelectLasso
+    | GrowSelection
+    | InvertSelection
+    | ClearSelection
     | Undo
     | Redo,
     Field(discriminator="action"),
@@ -218,6 +306,19 @@ def to_command(action: _Action, project: str, store: Store, state: dict) -> tupl
             axis = [float(a == action.axis) for a in "xyz"]
             fields = {"translate": action.translate, "axis": axis, "angle": action.angle}
             return "part.transform", {"id": action.part, **fields}
+        case SelectRegion():
+            return "selection.pick_region", action.model_dump(exclude={"action"})
+        case SelectBrush():
+            return "selection.brush", action.model_dump(exclude={"action"})
+        case SelectLasso():
+            fields = action.model_dump(include={"view", "polygon", "visibleOnly", "mode"})
+            return "selection.lasso", {"id": action.part, **fields}
+        case GrowSelection():
+            return "selection.grow", {"id": action.part, "steps": action.steps}
+        case InvertSelection():
+            return "selection.invert", {"id": action.part}
+        case ClearSelection():
+            return "selection.clear", {"id": action.part}
         case Undo():
             return "edit.undo", {}
         case Redo():

@@ -16,7 +16,7 @@
 namespace aerocad::worker {
 
 /// Bumped when a request or response changes in a way an older gateway would misread.
-inline constexpr int kProtocolVersion = 3;
+inline constexpr int kProtocolVersion = 4;
 
 /// Answers the gateway's requests on one live Session, in order. Requests:
 ///
@@ -26,6 +26,11 @@ inline constexpr int kProtocolVersion = 3;
 ///   {id, op: "mesh", part, maxTriangles}        one part as a MeshBuffer (0 = full detail)
 ///   {id, op: "measure", picks: [pick, pick?], section?}   inspect.measure of what one or two rays hit
 ///   {id, op: "section", origin, normal}         the cut through the visible parts as a MeshBuffer
+///   {id, op: "selection", part, maxTriangles}   the selected triangles of a part as a MeshBuffer
+///
+/// `selection.pick_region` and `selection.brush` also take `view` (as selection.lasso), `path` (points
+/// in that view, from 0 to 1) and `section` in place of `id` and points: what lies under the path is
+/// looked up on the original geometry.
 ///
 /// Responses repeat `id` and carry `ok` plus `data` or `error`. A failing request leaves the
 /// session usable. Commands that run programs, reach the network, delete files or install
@@ -46,6 +51,18 @@ private:
         std::shared_ptr<const core::TriangleMesh> mesh;
         std::vector<core::Vec3> segments;
         std::string digest;
+    };
+    struct Selected {
+        std::shared_ptr<const core::TriangleSet> triangles;
+        std::shared_ptr<const core::TriangleMesh> mesh;
+        nlohmann::json summary;
+    };
+    /// Where a ray meets the model.
+    struct Hit {
+        const model::Part* part = nullptr;
+        core::Vec3 point;
+        std::uint32_t triangle = 0;
+        bool onCut = false; ///< On the filled cut of a closed part, not on its surface.
     };
     struct Reduced {
         std::weak_ptr<const core::TriangleMesh> source;
@@ -75,12 +92,18 @@ private:
     [[nodiscard]] Frame mesh(const nlohmann::json& request);
     [[nodiscard]] const Cut& cutOf(const model::Part& part, const core::CutPlane& plane);
     [[nodiscard]] Frame section(const core::CutPlane& plane);
+    [[nodiscard]] Frame selection(const nlohmann::json& request);
+    [[nodiscard]] const nlohmann::json& selectionOf(const model::Part& part);
+    [[nodiscard]] nlohmann::json onSurface(const std::string& name, nlohmann::json params);
+    [[nodiscard]] std::optional<Hit> cast(core::Vec3 origin, const core::Vec3& direction,
+                                          const std::optional<core::CutPlane>& cut);
     [[nodiscard]] nlohmann::json pick(const nlohmann::json& ray, const std::optional<core::CutPlane>& cut);
     [[nodiscard]] nlohmann::json measure(const nlohmann::json& picks, const std::optional<core::CutPlane>& cut);
 
     commands::Session m_session;
     std::map<model::PartId, Geometry> m_geometry;
     std::map<model::PartId, Reduced> m_reduced;
+    std::map<model::PartId, Selected> m_selected;
     core::CutPlane m_cutPlane; ///< The plane of m_cuts.
     std::map<model::PartId, Cut> m_cuts;
     std::vector<Isolation> m_isolations; ///< Oldest first; which one counts depends on what was undone.

@@ -16,6 +16,7 @@ import {
   type Project,
 } from "./api";
 import { bytes, number } from "./App";
+import { AreaTools } from "./AreaTools";
 import { Icon } from "./icons";
 import { Measure } from "./Measure";
 import { describe, remember, remembered, SCHEMES, type Navigation, type Scheme } from "./navigation";
@@ -52,7 +53,7 @@ export function Editor({ id, leave, onLoggedOut }: {
   const [connected, setConnected] = useState(true);
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState("");
-  const [panel, setPanel] = useState<"tunnel" | "measure" | "section" | "scan" | null>(null);
+  const [panel, setPanel] = useState<"tunnel" | "measure" | "section" | "scan" | "area" | null>(null);
   const [cut, setCut] = useState<SectionAt | null>(null);
   const [menu, setMenu] = useState<MenuAt | null>(null);
   const [navigation, setNavigation] = useState(remembered);
@@ -348,6 +349,10 @@ export function Editor({ id, leave, onLoggedOut }: {
           onClick={() => toggle("scan")}>
           <Icon name="repair" /> Scan tools
         </button>
+        <button className="tool" aria-pressed={panel === "area"} title="Select an area of a scan"
+          onClick={() => toggle("area")}>
+          <Icon name="brush" /> Select area
+        </button>
         <button className="tool" aria-pressed={panel === "tunnel"} onClick={() => toggle("tunnel")}>
           <Icon name="wind-tunnel" /> Wind tunnel
         </button>
@@ -419,6 +424,9 @@ export function Editor({ id, leave, onLoggedOut }: {
       {panel === "measure" && <Measure project={project} section={section.plane} view={view} onClose={close} />}
       {panel === "scan" && (
         <ScanTools project={project} part={part} section={section.plane} view={view} onRun={run} onClose={close} />
+      )}
+      {panel === "area" && (
+        <AreaTools project={project} part={part} section={section.plane} view={view} onRun={run} onSelect={setSelected} onClose={close} />
       )}
       {panel === "section" && cut && (
         <Section project={project} at={cut} result={section.result} onChange={setCut} onClose={endSection} />
