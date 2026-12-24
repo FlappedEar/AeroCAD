@@ -18,7 +18,7 @@ explains the rules that a schema cannot express.
 | `POST /api/v1/projects/{id}/save` | Durable save. |
 | `GET /api/v1/projects/{id}/parts/{part}/mesh?revision=&lod=` | Binary mesh. |
 | `GET /api/v1/projects/{id}/parts/{part}/check?revision=` | What is wrong with a mesh, see [below](#scan-tools). |
-| `POST /api/v1/projects/{id}/fit`, `…/fit/cancel` | Starts to [fit a surface](#fitting-a-surface) to a scan, or cancels it. |
+| `POST /api/v1/projects/{id}/tasks`, `…/tasks/cancel` | Starts a [task](#tasks): reading an uploaded file, or fitting a surface to a scan. Or cancels it. |
 | `GET /api/v1/projects/{id}/parts/{part}/selection?revision=` | The selected triangles of a part as a mesh, at most 400 000. |
 | `POST /api/v1/projects/{id}/measure` | Measures what one or two clicks hit, see [below](#measuring-and-sections). |
 | `POST /api/v1/projects/{id}/section` | The cut of a plane through the visible parts, see [below](#measuring-and-sections). |
@@ -67,6 +67,9 @@ still show the lost work get a conflict instead of writing over it.
 `copiedAt`. `POST …/recovery` with `action` `restore` or `discard`, `copy` (that revision) and `expectedRevision`
 decides about it. Restoring makes a new, unsaved revision. It is refused with `409 unsaved_changes` while there are
 other unsaved changes. A copy that does not open is reported and stays.
+
+The catalogue records every new revision before it is reported, also the one a finished task makes without a request.
+A copy newer than the catalogue counts as lost work too, so nothing is dropped when that write failed.
 
 ## Meshes
 
@@ -128,9 +131,20 @@ picture are `[x, y]` from 0 to 1, left to right and top to bottom. The engine fi
 and return it as `id`; with `section` they pass through what is cut away. The state of a part has `selection`:
 `triangles`, `area` and a `digest` that changes with it, or `null`.
 
-## Fitting a surface
+## Tasks
 
-A fit takes seconds to minutes, so it is not a command. `POST …/fit` has `expectedRevision`, `requestId` and `fit`:
+What can take seconds to minutes is not a command but a task. The project can be used meanwhile; one task at a time (409
+`task_running`). `POST …/tasks` has `expectedRevision`, `requestId` and `task`. It is answered with 202 at once. The state of
+the project and its events then have `task`: `kind`, `state` (`running`, `stopping`, `finished`, `failed`, `cancelled`),
+`done` of `total`, `message` and `result` with the `id` and `name` of the new part.
+
+When it is done, the server adds the part as one new revision, also when no browser is open. A cancelled or failed task
+changes nothing, and a task does not survive a restart of the server.
+
+**Importing:** `kind` is `import`, `asset` an uploaded file and `units` its unit. `done` is a percentage. When the file cannot be
+read or the import is cancelled, the upload is deleted. (The command `import` does the same without progress, for scripts.)
+
+**Fitting a surface:**
 
 | Field | Meaning |
 |---|---|
@@ -139,13 +153,8 @@ A fit takes seconds to minutes, so it is not a command. `POST …/fit` has `expe
 | `tolerance` | how far the surface may be from the scan, in mm; 0.25 when left out |
 | `creaseAngle` | for `patches`: where neighbouring triangles bend more than this many degrees a patch ends; 30 when left out |
 
-It is answered with 202 at once. The state of the project and its events then have `fit`: `state` (`running`, `stopping`,
-`finished`, `failed`, `cancelled`), `triangles`, `done` of `total` patches, `message`, and `result` with the new part and
-its `maxDeviation`. The project can be used meanwhile, one fit at a time (409 `fit_running`).
-
-When it is ready, the server adds the surface as one new revision, also when no browser is open. It is added only when the
+`triangles` is what is fitted, `done` counts patches, and `result` also has `maxDeviation`. The surface is added only when the
 scan, its selection and the options are still those that were fitted; other changes, such as a new name, do not matter.
-Otherwise the fit is `failed`, and nothing in the project was changed. A fit does not survive a restart of the server.
 
 A part that was fitted has `fit` in its state: `maxDeviation`, `tolerance` and `withinTolerance`. Removing it removes its
 step from the timeline.

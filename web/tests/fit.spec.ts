@@ -1,30 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Fitting a surface: computed beside the other work, shown while it runs, one step when it is done.
 import type { Page } from "@playwright/test";
-import { createWithScan, expect, importFile, newSession, part, save, shown, test } from "./server";
+import { createWithScan, expect, importFile, newSession, part, running, save, shown, test, waves } from "./server";
 
 const viewport = (page: Page) => page.getByTestId("viewport");
 const panel = (page: Page) => page.getByRole("complementary", { name: "Select area" });
-const running = (page: Page) => page.getByRole("status", { name: "Surface fit" });
-
-/** A rough height field of 200 × 200 mm. Fitting patches to 45,000 triangles takes more than a minute. */
-function waves(size: number) {
-  const step = 200 / size;
-  const point = (i: number, j: number) => [
-    i * step - 100, j * step - 100,
-    12 * Math.sin((i * step) / 9) * Math.cos((j * step) / 11) + ((i * 7919 + j * 104729) % 97) / 400,
-  ];
-  const buffer = Buffer.alloc(84 + 100 * size * size);
-  buffer.writeUInt32LE(2 * size * size, 80);
-  let at = 84;
-  for (let i = 0; i < size; ++i)
-    for (let j = 0; j < size; ++j)
-      for (const [b, c] of [[point(i + 1, j), point(i + 1, j + 1)], [point(i + 1, j + 1), point(i, j + 1)]]) {
-        [...point(i, j), ...b!, ...c!].forEach((v, k) => buffer.writeFloatLE(v, at + 12 + 4 * k));
-        at += 50;
-      }
-  return { name: "waves.stl", mimeType: "model/stl", buffer };
-}
 
 test("a smooth surface follows the selected area, and undo takes it back", async ({ app }) => {
   await createWithScan(app, "Fit");

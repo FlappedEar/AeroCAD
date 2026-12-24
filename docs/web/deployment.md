@@ -38,7 +38,9 @@ deploy/web/ship <server> --address <address of the server> --watch http://<anoth
    when only one of these was to change. Only a first installation is taken down.
 7. Report whether watched addresses and other permanent containers are as before.
 
-Save open projects first: an update, a rollback and `set-password` restart the server, and unsaved changes end with it.
+Save open projects first: an update, a rollback and `set-password` restart the server. Unsaved
+changes are copied and offered again. After an update from `8e521ff` too, which drops the copy of a fit or an import
+when it is only restarted (CAD-329).
 
 Only one run of the tool works at a time. One that finds the installation changed since it started stops before it
 changes anything.
@@ -123,7 +125,15 @@ reopening in a new browser, 60 frames per second. The server sends the whole mes
 with 0.5 MB/s the first picture takes 10 to 13 s and full detail about two minutes. These are figures from before the
 [mesh buffers were compressed](client.md#loading-time).
 
-Not checked on the server: a restart or crash while somebody works, and a rollback.
+2026-12-24 on the server, from `0aa162b` to `8e521ff`: all 5 saved projects opened in the new version before it was
+started, 12 other containers untouched, the application restarted during a simulation (see [Solver](solver.md)). In a new test project with a model of the
+repository: import and surface fit as background tasks, verified save.
+
+Later that day, from `8e521ff` to `90c43dc`: all 6 saved projects opened before the start and 12 other containers
+untouched. A backup of these projects, one with a scan of 3.2 million triangles, was stored on another device, checked,
+restored into a new folder and opened there.
+
+Not checked on the server: a crash while somebody works, and a rollback.
 
 2026-12-23, in a local Linux virtual machine (arm64, the amd64 image emulated):
 

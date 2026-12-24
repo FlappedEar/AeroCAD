@@ -104,8 +104,8 @@ export function AreaTools({ project, part, section, view, onRun, onFit, onSelect
   }, [tool, onClose]);
 
   const chosen = subject?.selection;
-  const fitting = project.fit?.state === "running" || project.fit?.state === "stopping";
-  const ready = !!subject && !subject.exact && !fitting && within(tolerance, 1e-4, 1e3);
+  const working = project.task?.state === "running" || project.task?.state === "stopping";
+  const ready = !!subject && !subject.exact && !working && within(tolerance, 1e-4, 1e3);
   const large = (chosen?.triangles ?? 0) > MOST;
   const change = (text: string, command: (id: number) => Command, needs = true) => (
     <button type="button" disabled={!subject || (needs && !chosen)} onClick={() => run(command(subject!.id))}>{text}</button>

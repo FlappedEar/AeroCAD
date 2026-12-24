@@ -32,10 +32,10 @@ Every request may carry an `id`, which the response repeats. Responses have `ok`
 | `measure` | `picks`: one or two rays (`origin`, `direction`, `tolerance`, `pick`); `section` or null | `inspect.measure` of the first visible surface each ray hits |
 | `section` | `origin`, `normal` | curves of the cut and their closed surface as a mesh buffer, `parts` with length, area and number of surface triangles, which follow each other in the order of `parts` |
 | `selection` | `part`, `maxTriangles` | the selected triangles of a part as a mesh buffer, reduced when there are more |
-| `fit` | `name` (`surface.fit_selection` or `surface.fit_regions`), `params` | starts to compute the surface; `triangles` that it is fitted to |
-| `fitStatus` | | `running`, `done` of `total` patches |
-| `fitCancel` | | the computation stops at the next point where it looks |
-| `fitApply` | | runs the command with the computed surface |
+| `begin` | `name` (`document.import`, `surface.fit_selection` or `surface.fit_regions`), `params` | starts to read the file or to compute the surface; `triangles` that it is fitted to |
+| `poll` | | `running`, `done` of `total` (percent or patches) |
+| `cancel` | | the work stops at the next point where it looks |
+| `finish` | | runs the command with what was read or computed |
 | `mesh` | `part`, `maxTriangles` (0 = full) | layout in `data`, buffer in the payload |
 
 `execute` refuses commands that run programs, use the network, delete files or install software (see
@@ -47,8 +47,8 @@ starts.
 browser sends them ([API](api.md#selecting-an-area)). The worker looks up the points on the original mesh and hands the
 triangles under them to the engine, so a stroke does not search a big scan again for every point.
 
-A surface is computed on a thread of its own from the scan as it was, as the desktop application does, and requests are
-answered meanwhile. `fitApply` then compares the scan, the selection and the options with those that were fitted. When they
+A file is read and a surface computed on a thread of its own, as the desktop application does, and requests are
+answered meanwhile. After a fit `finish` compares the scan, the selection and the options with those that were fitted. When they
 are the same, the command takes the result and is one step of the history; otherwise it is refused and nothing changes.
 
 The worker also remembers which part is isolated, by the same rules as the desktop application's window, and

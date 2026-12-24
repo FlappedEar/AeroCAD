@@ -144,11 +144,35 @@ export async function createWithScan(page: Page, name: string) {
   await shown(page, 9375);
 }
 
-export async function importFile(page: Page, file: string | { name: string; mimeType: string; buffer: Buffer }) {
+type Upload = string | { name: string; mimeType: string; buffer: Buffer };
+
+export async function importFile(page: Page, file: Upload | Upload[]) {
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Import" }).click();
-  await (await chooser).setFiles(file);
+  await (await chooser).setFiles(file as string);
   await page.getByRole("dialog").getByRole("button", { name: "Import" }).click();
+}
+
+/** The bar of an upload, an import or a surface fit. */
+export const running = (page: Page) => page.getByRole("status", { name: "Task" });
+
+/** A rough height field of 200 × 200 mm. Fitting patches to 45,000 triangles takes more than a minute. */
+export function waves(size: number) {
+  const step = 200 / size;
+  const point = (i: number, j: number) => [
+    i * step - 100, j * step - 100,
+    12 * Math.sin((i * step) / 9) * Math.cos((j * step) / 11) + ((i * 7919 + j * 104729) % 97) / 400,
+  ];
+  const buffer = Buffer.alloc(84 + 100 * size * size);
+  buffer.writeUInt32LE(2 * size * size, 80);
+  let at = 84;
+  for (let i = 0; i < size; ++i)
+    for (let j = 0; j < size; ++j)
+      for (const [b, c] of [[point(i + 1, j), point(i + 1, j + 1)], [point(i + 1, j + 1), point(i, j + 1)]]) {
+        [...point(i, j), ...b!, ...c!].forEach((v, k) => buffer.writeFloatLE(v, at + 12 + 4 * k));
+        at += 50;
+      }
+  return { name: "waves.stl", mimeType: "model/stl", buffer };
 }
 
 export const part = (page: Page) => page.getByTestId("part").locator(".name");

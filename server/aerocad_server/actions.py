@@ -230,29 +230,45 @@ class ClearSelection(_Action):
     part: PartId
 
 
-class FitSurface(BaseModel):
-    """Not an action like the others: it takes seconds to minutes (Sessions.fit)."""
+class _Task(BaseModel):
+    """Takes seconds to minutes, so it runs beside the actions (Sessions.begin)."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
-    reports: ClassVar[tuple[str, ...]] = (
-        "maxDeviation",
-        "tolerance",
-        "withinTolerance",
-        "faces",
-        "solid",
-        "freeEdges",
-    )
-    #: One smooth surface on the selected area, or patches between the sharp edges of it (or of all) sewn together.
+
+
+class ImportFile(_Task):
+    kind: Literal["import"]
+    asset: Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{20}$")]
+    units: Units = "mm"
+
+
+class FitSurface(_Task):
+    #: One smooth surface on the selected area, or patches between the sharp edges of it (or of all)
+    #: sewn together.
     kind: Literal["smooth", "patches"]
     part: PartId
     tolerance: Annotated[float, Field(ge=1e-4, le=1e3, allow_inf_nan=False)] = 0.25
     creaseAngle: Annotated[float, Field(ge=1, le=180, allow_inf_nan=False)] = 30.0
 
-    def command(self) -> tuple[str, dict]:
-        params = {"id": self.part, "tolerance": self.tolerance}
-        if self.kind == "smooth":
-            return "surface.fit_selection", params
-        return "surface.fit_regions", {**params, "creaseAngle": self.creaseAngle}
+
+Task = Annotated[ImportFile | FitSurface, Field(discriminator="kind")]
+#: What the browser may see of the engine's report on a fit.
+FIT_REPORT = ("maxDeviation", "tolerance", "withinTolerance", "faces", "solid", "freeEdges")
+
+
+def to_task(task: _Task, project: str, store: Store) -> tuple[str, dict, dict]:
+    """The command, its parameters, and what the browser shows while it runs."""
+    match task:
+        case ImportFile():
+            path = store.asset_path(project, task.asset)
+            return "document.import", {"path": str(path), "units": task.units}, {"file": path.name}
+        case FitSurface(kind="smooth"):
+            params = {"id": task.part, "tolerance": task.tolerance}
+            return "surface.fit_selection", params, {"part": task.part}
+        case FitSurface():
+            params = {"id": task.part, "tolerance": task.tolerance, "creaseAngle": task.creaseAngle}
+            return "surface.fit_regions", params, {"part": task.part}
+    raise ApiError(400, "unknown_task", "Unknown task")
 
 
 class Undo(_Action):

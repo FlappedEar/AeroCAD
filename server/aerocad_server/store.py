@@ -315,6 +315,11 @@ class Store:
         )
         return {"id": asset, "name": name, "bytes": size, "sha256": digest}
 
+    def drop_asset(self, asset: str) -> None:
+        """An upload that became no part of its project."""
+        self.db.execute("DELETE FROM assets WHERE id = ?", (asset,))
+        shutil.rmtree(self.root / "assets" / asset, ignore_errors=True)
+
     def asset_path(self, project: str, asset: str) -> Path:
         row = self.db.execute(
             "SELECT name FROM assets WHERE id = ? AND project = ?", (asset, project)

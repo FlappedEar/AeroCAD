@@ -7,6 +7,7 @@
 #include "aerocad/cad/Design.hpp"
 #include "aerocad/core/MeshSelection.hpp"
 #include "aerocad/core/MeshSimplify.hpp"
+#include "aerocad/core/Path.hpp"
 #include "aerocad/geometry/Inspect.hpp"
 #include "aerocad/project/ProjectFile.hpp"
 
@@ -106,90 +107,112 @@ Worker::Worker() : m_session(commands::Session::RemoteRuns::Leave)
 
 Worker::~Worker()
 {
-    endFit();
+    endTask();
 }
 
-void Worker::endFit()
+void Worker::endTask()
 {
-    if (!m_fit)
+    if (!m_task)
         return;
-    m_fit->cancel = true;
-    m_fit->thread.join();
-    m_fit.reset();
+    m_task->cancel = true;
+    m_task->thread.join();
+    m_task.reset();
 }
 
-/// `triangles` is 0 when there is nothing to compute ahead: `fitApply` then says why.
-Json Worker::startFit(const std::string& name, const Json& params)
+/// `triangles` is what a surface is fitted to. It is 0 when there is nothing to compute ahead: `finish`
+/// then says why.
+Json Worker::begin(const std::string& name, const Json& params)
 {
-    if (m_fit && m_fit->running)
-        throw std::runtime_error("Another surface is being fitted");
-    if (name != "surface.fit_selection" && name != "surface.fit_regions")
-        throw std::runtime_error("Not a surface fit: " + name);
-    endFit();
-    auto prepared = commands::prepareFit(m_session.document(), m_session.design(), name, params);
-    auto fit = std::make_unique<Fit>();
-    fit->command = name;
-    fit->params = params;
-    fit->running = prepared.has_value();
-    if (prepared)
-        fit->prepared = std::move(*prepared);
-    fit->thread = std::thread([f = fit.get()] {
-        if (!f->prepared.run)
-            return;
-        try {
-            f->result = f->prepared.run(
-                [f](int done, int total) {
-                    f->done = done;
-                    f->total = total;
+    if (m_task && m_task->running)
+        throw std::runtime_error("Another task is running");
+    const bool import = name == "document.import";
+    if (!import && name != "surface.fit_selection" && name != "surface.fit_regions")
+        throw std::runtime_error("Not a task: " + name);
+    endTask();
+    auto task = std::make_unique<Task>();
+    task->command = name;
+    task->params = params;
+    std::size_t triangles = 0;
+    if (import) {
+        task->work = [path = core::pathFromUtf8(params.at("path").get<std::string>())](Task& t) {
+            t.total = 100;
+            io::ImportOptions options;
+            options.progress = [&t](double fraction) {
+                t.done = static_cast<int>(fraction * 100.0);
+                return !t.cancel;
+            };
+            t.imported = io::importFile(path, options);
+        };
+    } else if (auto fit = commands::prepareFit(m_session.document(), m_session.design(), name, params)) {
+        triangles = fit->triangles;
+        task->fitKey = std::move(fit->key);
+        task->work = [run = std::move(fit->run)](Task& t) {
+            t.fitted = run(
+                [&t](int done, int total) {
+                    t.done = done;
+                    t.total = total;
                 },
-                [f] { return f->cancel.load(); });
+                [&t] { return t.cancel.load(); });
+        };
+    }
+    task->thread = std::thread([&t = *task] {
+        try {
+            if (t.work)
+                t.work(t);
         } catch (const std::bad_alloc&) {
-            f->error = "Not enough memory for this operation";
+            t.error = "Not enough memory for this operation";
         } catch (const std::exception& e) {
-            f->error = e.what();
+            t.error = e.what();
         } catch (...) { // Open CASCADE failures
-            f->error = "The surface fit failed";
+            t.error = "The operation failed";
         }
-        f->running = false;
+        t.running = false;
     });
-    m_fit = std::move(fit);
-    return {{"triangles", m_fit->prepared.triangles}};
+    m_task = std::move(task);
+    return {{"triangles", triangles}};
 }
 
-Json Worker::fitStatus() const
+Json Worker::poll() const
 {
-    if (!m_fit)
-        throw std::runtime_error("No surface is being fitted");
-    return {{"running", m_fit->running.load()}, {"done", m_fit->done.load()}, {"total", m_fit->total.load()}};
+    if (!m_task)
+        throw std::runtime_error("No task is running");
+    return {{"running", m_task->running.load()}, {"done", m_task->done.load()}, {"total", m_task->total.load()}};
 }
 
 /// Runs the command with the result that was computed for it, so it is one ordinary step of the
-/// history. It never fits again here: that would keep every other request waiting.
-Json Worker::applyFit()
+/// history. It never computes again here: that would keep every other request waiting.
+Json Worker::finish()
 {
-    if (!m_fit)
-        throw std::runtime_error("No surface is being fitted");
-    if (m_fit->running)
-        throw std::runtime_error("The surface is still being fitted");
-    m_fit->thread.join();
-    const auto fit = std::move(m_fit);
-    if (fit->cancel) // also when it came after the last time the fit looked
-        throw std::runtime_error("The surface fit was cancelled");
-    if (!fit->error.empty())
-        throw std::runtime_error(fit->error);
-    if (fit->result) {
-        const auto now = commands::prepareFit(m_session.document(), m_session.design(), fit->command, fit->params);
-        if (!now || now->key != fit->prepared.key)
+    if (!m_task)
+        throw std::runtime_error("No task is running");
+    if (m_task->running)
+        throw std::runtime_error("The task is still running");
+    m_task->thread.join();
+    const auto task = std::move(m_task);
+    if (task->cancel) // also when it came after the last time the work looked
+        throw std::runtime_error("Cancelled");
+    if (!task->error.empty())
+        throw std::runtime_error(task->error);
+    const std::string path = task->params.value("path", "");
+    if (task->fitted) {
+        const auto now = commands::prepareFit(m_session.document(), m_session.design(), task->command, task->params);
+        if (!now || now->key != task->fitKey)
             throw std::runtime_error("The scan or its selection was changed while the surface was fitted, "
                                      "so the surface was not added");
-        m_session.fitStage().put(fit->prepared.key, std::move(*fit->result));
+        m_session.fitStage().put(task->fitKey, std::move(*task->fitted));
+    } else if (task->imported) {
+        m_session.importStage().put(path, std::move(*task->imported));
     }
-    try {
-        Json data = run(fit->command, fit->params);
+    const auto unstage = [this] {
         m_session.fitStage().clear();
+        m_session.importStage().clear();
+    };
+    try {
+        Json data = run(task->command, task->params);
+        unstage();
         return data;
     } catch (...) {
-        m_session.fitStage().clear();
+        unstage();
         throw;
     }
 }
@@ -642,15 +665,15 @@ Frame Worker::handle(const Frame& request)
             response = section(toPlane(r));
         } else if (op == "selection") {
             response = selection(r);
-        } else if (op == "fit") {
-            response.header["data"] = startFit(r.at("name").get<std::string>(), r.at("params"));
-        } else if (op == "fitStatus") {
-            response.header["data"] = fitStatus();
-        } else if (op == "fitCancel") {
-            if (m_fit)
-                m_fit->cancel = true;
-        } else if (op == "fitApply") {
-            response.header["data"] = applyFit();
+        } else if (op == "begin") {
+            response.header["data"] = begin(r.at("name").get<std::string>(), r.at("params"));
+        } else if (op == "poll") {
+            response.header["data"] = poll();
+        } else if (op == "cancel") {
+            if (m_task)
+                m_task->cancel = true;
+        } else if (op == "finish") {
+            response.header["data"] = finish();
         } else if (op == "prepareRun") {
             // Only writes the OpenFOAM case. The solver service decides when it runs.
             Json params = r.value("params", Json::object());

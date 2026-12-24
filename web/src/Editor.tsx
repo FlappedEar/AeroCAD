@@ -1,28 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { useCallback, useEffect, useRef, useState, type DragEvent, type FormEvent, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type DragEvent, type RefObject } from "react";
 import {
   ApiError,
-  cancelFit,
+  cancelTask,
   getProject,
   listen,
   recover,
   runCommand,
   saveProject,
-  startFit,
-  UNITS,
-  uploadFile,
+  startTask,
   type Bounds,
   type Command,
   type CommandResult,
   type Deviation,
-  type Fit,
   type FitOrder,
   type Part,
   type Project,
+  type Task,
+  type TaskOrder,
 } from "./api";
-import { bytes, number } from "./App";
+import { number } from "./App";
 import { AreaTools } from "./AreaTools";
 import { Icon } from "./icons";
+import { ACCEPT, ImportDialog, useImport } from "./Import";
 import { Measure } from "./Measure";
 import { describe, remember, remembered, SCHEMES, type Navigation, type Scheme } from "./navigation";
 import { ScanTools } from "./ScanTools";
@@ -32,9 +32,6 @@ import { PartMenu, type MenuAt } from "./PartMenu";
 import type { View } from "./view";
 import { Viewport } from "./Viewport";
 
-const ACCEPT = ".stl,.obj,.ply,.3mf,.step,.stp,.iges,.igs,.brep";
-/** These files carry no unit. */
-const UNITLESS = /\.(stl|obj|ply|brep)$/i;
 const MAC = navigator.platform.startsWith("Mac");
 const keys = (key: string) => (MAC ? `⌘${key}` : `Ctrl+${key}`);
 
@@ -47,12 +44,28 @@ const size = ({ size: [x, y, z] }: Bounds) => `${length(x)} × ${length(y)} × $
 const deviation = ({ maxDeviation: d, tolerance }: Deviation) =>
   `${(Number(d.toFixed(2)) <= tolerance) === (d <= tolerance) ? d.toFixed(2) : d.toFixed(3)} mm`;
 
-const fitted = ({ kind, result }: Fit) => {
-  const r = result!;
-  const shape = kind === "patches" ? `${r.faces} ${r.faces === 1 ? "patch" : "patches"}, ${r.solid ? "a closed solid" : `open, ${r.freeEdges} free edges`}. At` : "At";
-  const verdict = `${r.withinTolerance ? "within" : "more than"} the tolerance of ${r.tolerance} mm`;
-  const warnings = r.withinTolerance ? [] : r.warnings;
-  return [`Fitted “${r.name}”: ${shape} most ${deviation(r)} from the scan (${verdict}).`, ...warnings].join(" ");
+const running = (task: Task | null | undefined) => task?.state === "running" || task?.state === "stopping";
+
+/** What a task is doing. */
+const doing = ({ kind, state, file, triangles, done, total }: Task) => {
+  if (state === "stopping") return "Cancelling…";
+  if (kind === "import") return `Reading ${file}: ${done}%`;
+  const steps = total > 1 ? ` ${done} of ${total}` : "";
+  return `Fitting ${kind === "smooth" ? "a surface" : "patches"} to ${number(triangles)} triangles…${steps}`;
+};
+
+/** How a task has ended. */
+const outcome = ({ kind, state, file, message, result }: Task): Notice => {
+  const what = kind === "import" ? `The import of ${file}` : "The surface fit";
+  if (state === "cancelled") return { text: `${what} was cancelled.`, kind: "done" };
+  if (state === "failed") return { text: `${what} failed: ${message}`, kind: "error" };
+  const { name, warnings, faces, solid, freeEdges, ...rest } = result!;
+  if (kind === "import") return { text: [`Imported “${name}”.`, ...warnings].join(" "), kind: warnings.length ? "warning" : "done" };
+  const fit = rest as Deviation;
+  const patches = `${faces} ${faces === 1 ? "patch" : "patches"}, ${solid ? "a closed solid" : `open, ${freeEdges} free edges`}. `;
+  const verdict = `${fit.withinTolerance ? "within" : "more than"} the tolerance of ${fit.tolerance} mm`;
+  const text = `Fitted “${name}”: ${kind === "patches" ? patches : ""}At most ${deviation(fit)} from the scan (${verdict}).`;
+  return fit.withinTolerance ? { text, kind: "done" } : { text: [text, ...warnings].join(" "), kind: "warning" };
 };
 
 /** The field in which a part is being renamed. */
@@ -68,8 +81,7 @@ export function Editor({ id, leave, onLoggedOut }: {
   const [renaming, setRenaming] = useState<number | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [connected, setConnected] = useState(true);
-  const [file, setFile] = useState<File | null>(null);
-  const [busy, setBusy] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
   const [panel, setPanel] = useState<"tunnel" | "measure" | "section" | "scan" | "area" | null>(null);
   const [cut, setCut] = useState<SectionAt | null>(null);
   const [menu, setMenu] = useState<MenuAt | null>(null);
@@ -81,8 +93,9 @@ export function Editor({ id, leave, onLoggedOut }: {
   const undecided = useRef<Notice | null>(null);
   const naming = useRef<Promise<unknown> | null>(null);
   const view = useRef<View | null>(null);
-  const watched = useRef(""); // the surface fit that this page has seen running
-  const ordered = useRef(""); // and the one that was started here
+  /** The task that this page has started, and one of somebody else (or from before a reload) that it saw. */
+  const ours = useRef<{ id: string; ended: (task: Task | null) => void } | null>(null);
+  const watched = useRef("");
 
   const section = useSection(project, cut, view);
 
@@ -134,7 +147,6 @@ export function Editor({ id, leave, onLoggedOut }: {
       let report: CommandResult | null = null;
       await change(async (current) => {
         const { project, result } = await runCommand(id, current.revision, command);
-        if (result.warnings?.length) setNotice({ text: result.warnings.join(" "), kind: "warning" });
         report = result;
         return project;
       });
@@ -143,36 +155,70 @@ export function Editor({ id, leave, onLoggedOut }: {
     [id, change, clearNotice],
   );
 
-  const fit = useCallback(
-    (order: FitOrder) => {
-      clearNotice();
-      return change(async (current) => {
-        ordered.current = (await startFit(id, current.revision, order)).id;
-        return latest.current ?? current; // events may have told more since
+  /** Runs a task to its end. Null when the server was restarted and has forgotten it. */
+  const work = useCallback(
+    async (order: TaskOrder) => {
+      let failure: unknown;
+      let end = Promise.resolve<Task | null>(null);
+      await change(async (current) => {
+        try {
+          const begun = await startTask(id, current.revision, order);
+          const now = latest.current ?? current;
+          // The events can have overtaken the answer.
+          const known = now.task?.id === begun.id ? now.task : begun;
+          if (running(known)) end = new Promise((ended) => (ours.current = { id: begun.id, ended }));
+          else end = Promise.resolve(known);
+          return { ...now, task: known };
+        } catch (e) {
+          failure = e;
+          return getProject(id);
+        }
       });
+      if (failure) throw failure;
+      return end;
     },
-    [id, change, clearNotice],
+    [id, change],
   );
 
-  const now = project?.fit;
+  const task = project?.task;
   useEffect(() => {
-    if (!now) return;
-    if (now.state === "running" || now.state === "stopping") return void (watched.current = now.id);
-    const [seen, own] = [watched.current === now.id || ordered.current === now.id, ordered.current === now.id];
-    watched.current = ordered.current = "";
-    if (now.state === "failed") return setNotice({ text: `No surface was fitted: ${now.message}`, kind: "error" });
-    if (!seen) return;
-    if (now.state === "cancelled") return setNotice({ text: "The surface fit was cancelled.", kind: "done" });
-    if (own) {
-      setSelected(now.result!.id);
-      // As in the desktop application: the scan would cover the surface.
-      if (now.kind === "smooth") {
-        void run({ action: "clear_selection", part: now.part });
-        void run({ action: "set_visible", part: now.part, visible: false });
-      }
+    if (!project) return;
+    const own = ours.current;
+    if (own && (own.id !== task?.id || !running(task))) {
+      ours.current = null;
+      watched.current = "";
+      return own.ended(own.id === task?.id ? task : null);
     }
-    setNotice({ text: fitted(now), kind: now.result!.withinTolerance ? "done" : "warning" });
-  }, [now?.id, now?.state]);
+    if (!task || own) return;
+    if (running(task)) return void (watched.current = task.id);
+    if (watched.current === task.id || task.state === "failed") setNotice(outcome(task));
+    watched.current = "";
+  }, [!project, task?.id, task?.state]);
+
+  const fit = useCallback(
+    async (order: FitOrder) => {
+      clearNotice();
+      try {
+        const ended = await work(order);
+        if (!ended) return setNotice({ text: "The surface fit was lost: the server was restarted.", kind: "error" });
+        if (ended.state === "finished") {
+          setSelected(ended.result!.id);
+          // As in the desktop application: the scan would cover the surface.
+          if (order.kind === "smooth") {
+            await run({ action: "clear_selection", part: order.part });
+            await run({ action: "set_visible", part: order.part, visible: false });
+          }
+        }
+        setNotice(outcome(ended));
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [work, run, fail, clearNotice],
+  );
+
+  const tell = useCallback((text: string, kind: Notice["kind"]) => setNotice({ text, kind }), []);
+  const { upload, queued, start: importFiles } = useImport(id, work, tell);
 
   /** `from` is the name the user saw when they began to type. When somebody else has given the part
    *  another name since, that one stays until the user decides. */
@@ -251,22 +297,6 @@ export function Editor({ id, leave, onLoggedOut }: {
     );
   };
 
-  const importFile = async (chosen: File, units: string) => {
-    setFile(null);
-    clearNotice();
-    try {
-      const asset = await uploadFile(id, chosen, (share) =>
-        setBusy(share < 1 ? `Uploading ${chosen.name}: ${Math.round(share * 100)}%` : `Reading ${chosen.name}…`),
-      );
-      setBusy(`Reading ${chosen.name}…`);
-      await run({ action: "import", asset: asset.id, units });
-    } catch (e) {
-      fail(e);
-    } finally {
-      setBusy("");
-    }
-  };
-
   useEffect(() => {
     void reload();
     return listen(
@@ -286,11 +316,11 @@ export function Editor({ id, leave, onLoggedOut }: {
     if (project) document.title = `${project.dirty ? "• " : ""}${project.name} - AeroCAD`;
     const warn = (e: BeforeUnloadEvent) => {
       const name = draft();
-      if (project?.dirty || undecided.current || (name && name.value !== name.defaultValue)) e.preventDefault();
+      if (project?.dirty || queued || undecided.current || (name && name.value !== name.defaultValue)) e.preventDefault();
     };
     addEventListener("beforeunload", warn);
     return () => removeEventListener("beforeunload", warn);
-  }, [project]);
+  }, [project, queued]);
 
   const part = project?.parts.find((p) => p.id === selected);
 
@@ -337,16 +367,20 @@ export function Editor({ id, leave, onLoggedOut }: {
     setCut(null);
     if (panel === "section") setPanel(null);
   };
+  const busy = queued || running(task);
+  const choose = (chosen: FileList | null) => {
+    if (!chosen?.length) return;
+    if (busy) return setNotice({ text: "Wait until the running task has ended, or cancel it.", kind: "warning" });
+    setFiles([...chosen]);
+  };
   const drop = (e: DragEvent) => {
     e.preventDefault();
-    const dropped = e.dataTransfer.files[0];
-    if (dropped) setFile(dropped);
+    choose(e.dataTransfer.files);
   };
   const dismiss = () => {
     undecided.current = null;
     setNotice(null);
   };
-  const fitting = now?.state === "running" || now?.state === "stopping";
   const hidden = project.parts.filter((p) => !p.visible);
   const isolated = project.parts.find((p) => p.id === project.isolated);
   const menuPart = project.parts.find((p) => p.id === menu?.part);
@@ -356,7 +390,7 @@ export function Editor({ id, leave, onLoggedOut }: {
       <header className="toolbar">
         <a href="#/" className="tool" title="All projects"><Icon name="timeline-back" /></a>
         <h1>{project.name}</h1>
-        <button className="tool" onClick={() => picker.current!.click()} disabled={!!busy}>
+        <button className="tool" onClick={() => picker.current!.click()} disabled={busy}>
           <Icon name="import" /> Import
         </button>
         <button
@@ -510,13 +544,18 @@ export function Editor({ id, leave, onLoggedOut }: {
             <button onClick={() => recovery("discard")}>Discard</button>
           </p>
         )}
-        {busy && <p className="notice" role="status">{busy}</p>}
-        {now && fitting && (
-          <p className="notice" role="status" aria-label="Surface fit">
-            {now.state === "stopping" ? "Cancelling the fit…" : `Fitting ${now.kind === "smooth" ? "a surface" : "patches"} to ${number(now.triangles)} triangles…`}
-            {now.total > 1 && ` ${now.done} of ${now.total}`}
-            <progress max={now.total > 1 ? now.total : undefined} value={now.total > 1 ? now.done : undefined} />
-            <button disabled={now.state === "stopping"} onClick={() => cancelFit(id).catch(fail)}>Cancel</button>
+        {upload && (
+          <p className="notice" role="status" aria-label="Task">
+            Uploading {upload.name}{upload.place}: {Math.round(upload.share * 100)}%
+            <progress value={upload.share} />
+            <button onClick={upload.cancel}>Cancel</button>
+          </p>
+        )}
+        {task && running(task) && (
+          <p className="notice" role="status" aria-label="Task">
+            {doing(task)}
+            <progress max={task.total > 1 ? task.total : undefined} value={task.total > 1 ? task.done : undefined} />
+            <button disabled={task.state === "stopping"} onClick={() => cancelTask(id).catch(fail)}>Cancel</button>
           </p>
         )}
         {notice && (
@@ -556,11 +595,12 @@ export function Editor({ id, leave, onLoggedOut }: {
       <input
         ref={picker}
         type="file"
+        multiple
         accept={ACCEPT}
         hidden
         data-testid="file"
         onChange={(e) => {
-          setFile(e.target.files?.[0] ?? null);
+          choose(e.target.files);
           e.target.value = "";
         }}
       />
@@ -569,7 +609,14 @@ export function Editor({ id, leave, onLoggedOut }: {
           onRename={() => setRenaming(menuPart.id)} onFit={() => view.current?.fit(menuPart.bounds)}
           onClose={() => setMenu(null)} />
       )}
-      {file && <ImportDialog file={file} onImport={importFile} onCancel={() => setFile(null)} />}
+      {files.length > 0 && (
+        <ImportDialog files={files} onCancel={() => setFiles([])}
+          onImport={(chosen, units) => {
+            setFiles([]);
+            clearNotice();
+            void importFiles(chosen, units);
+          }} />
+      )}
     </div>
   );
 }
@@ -647,35 +694,5 @@ function PartRow(props: {
         </button>
       )}
     </li>
-  );
-}
-
-function ImportDialog(props: { file: File; onImport: (file: File, units: string) => void; onCancel: () => void }) {
-  const { file } = props;
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => dialog.current!.showModal(), []);
-  const submit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    props.onImport(file, String(new FormData(e.currentTarget).get("units") ?? "mm"));
-  };
-  return (
-    <dialog ref={dialog} onClose={props.onCancel} aria-label="Import">
-      <form onSubmit={submit}>
-        <h2>Import {file.name}</h2>
-        <p className="muted">{bytes(file.size)}</p>
-        {UNITLESS.test(file.name) && (
-          <label>
-            Unit of the file (it does not say)
-            <select name="units" defaultValue="mm">
-              {Object.entries(UNITS).map(([unit, name]) => <option key={unit} value={unit}>{name}</option>)}
-            </select>
-          </label>
-        )}
-        <div className="row end">
-          <button type="button" onClick={props.onCancel}>Cancel</button>
-          <button className="primary" autoFocus>Import</button>
-        </div>
-      </form>
-    </dialog>
   );
 }
