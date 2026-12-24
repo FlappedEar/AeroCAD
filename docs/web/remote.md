@@ -26,6 +26,13 @@ the result. Wait for `status: passed`. Ctrl-C leaves the log viewer. Only `cance
 A disconnected SSH client can reconnect with the same commands. A host reboot interrupts running
 work. Submit a fresh job after inspecting the logs.
 
+On the next queue sweep, the controller reconciles unfinished receipts with the user systemd
+manager. A stopped, failed or collected service with no main PID is marked failed after cleanup.
+A reboot also ends transient units. An unreachable manager, a job still being submitted, an active
+or changing unit, or a changed receipt is left alone. Status reads never trigger cleanup. The sweep
+uses job-specific labels, tags and scratch paths. It preserves logs, artifacts and shared release
+tags for inspection. Check the recorded reason before resubmitting.
+
 | Command before the SHA | Coverage |
 |---|---|
 | `quick` | Native release, compiled frontend, worker self-test, bundle, Linux gateway pytest including release, integration and solver-script tests |

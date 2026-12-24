@@ -97,6 +97,116 @@ class Lab(unittest.TestCase):
         self.assertTrue(other.exists())
         self.assertFalse(self.job.log.exists())
 
+    def test_dead_units_are_reaped_once_without_shared_images(self):
+        for state, load, code in (
+            ("inactive", "not-found", 4),
+            ("failed", "loaded", 0),
+            ("inactive", "loaded", 0),
+        ):
+            with self.subTest(state=state, load=load):
+                self.job.update(status="running", boot="current")
+                reply = lab.sp.CompletedProcess(
+                    [], code, f"ActiveState={state}\nLoadState={load}\nMainPID=0\n"
+                )
+                with (
+                    patch.object(lab, "boot_id", return_value="current"),
+                    patch.object(lab.sp, "run", return_value=reply) as query,
+                    patch.object(lab.Job, "cleanup", autospec=True) as cleanup,
+                ):
+                    lab.expire()
+                    lab.expire()
+                    cleanup.assert_called_once()
+                    self.assertFalse(cleanup.call_args.args[0].images)
+                    self.assertIn(self.job.unit + ".service", query.call_args.args[0])
+                    self.assertEqual(lab.Job(KEY).state["status"], "failed")
+                    self.assertTrue(self.job.out.exists())
+
+    def test_unknown_or_live_unit_never_authorizes_cleanup(self):
+        for state, pid, code in (
+            ("active", 0, 0),
+            ("activating", 0, 0),
+            ("deactivating", 0, 0),
+            ("reloading", 0, 0),
+            ("inactive", 99, 0),
+            ("failed", 0, 1),
+            ("", 0, 0),
+            ("inactive", 0, 4),
+        ):
+            self.job.update(status="preparing", boot="current")
+            reply = lab.sp.CompletedProcess(
+                [], code, f"LoadState=loaded\nMainPID={pid}\nActiveState={state}\n"
+            )
+            with (
+                self.subTest(state=state, pid=pid, code=code),
+                patch.object(lab, "boot_id", return_value="current"),
+                patch.object(lab.sp, "run", return_value=reply),
+                patch.object(lab.Job, "cleanup") as cleanup,
+            ):
+                lab.expire()
+                cleanup.assert_not_called()
+                self.assertEqual(lab.Job(KEY).state["status"], "preparing")
+
+    def test_completion_during_probe_and_unreachable_manager(self):
+        def completed(*args, **kwargs):
+            self.job.update(status="passed")
+            return lab.sp.CompletedProcess([], 0, "LoadState=not-found\nActiveState=inactive\nMainPID=0\n")
+
+        with (
+            patch.object(lab, "boot_id", return_value="current"),
+            patch.object(lab.Job, "cleanup") as cleanup,
+        ):
+            self.job.update(status="running", boot="current")
+            with patch.object(lab.sp, "run", side_effect=lab.sp.TimeoutExpired("systemctl", 5)):
+                lab.expire()
+            self.assertEqual(lab.Job(KEY).state["status"], "running")
+            with patch.object(lab.sp, "run", side_effect=completed):
+                lab.expire()
+            cleanup.assert_not_called()
+            self.assertEqual(lab.Job(KEY).state["status"], "passed")
+
+    def test_submitting_or_mismatched_job_is_left_alone(self):
+        self.job.update(status="queued", boot="current")
+        with (
+            patch.object(lab, "boot_id", return_value="current"),
+            patch.object(lab.sp, "run") as query,
+            patch.object(lab.Job, "cleanup") as cleanup,
+        ):
+            with self.job.log.open("a") as handle:
+                lab.fcntl.flock(handle, lab.fcntl.LOCK_EX)
+                lab.expire()
+            self.job.update(job=KEY[:-1] + "a")
+            lab.expire()
+            query.assert_not_called()
+            cleanup.assert_not_called()
+
+    def test_reboot_and_same_boot_cleanup_use_only_job_labels(self):
+        self.job.update(status="queued", boot="previous")
+        self.job.work.mkdir(parents=True)
+        other = lab.Job(KEY[:-1] + "a")
+        other.work.mkdir()
+        with (
+            patch.object(lab, "boot_id", return_value="current"),
+            patch.object(
+                lab,
+                "read",
+                side_effect=[
+                    "",
+                    "",
+                    "",
+                    f"{self.job.project}:units {other.project}:units aerocad-web:{SHA}",
+                ],
+            ) as read,
+            patch.object(lab, "run") as run,
+        ):
+            lab.expire()
+            self.assertEqual(lab.Job(KEY).state["status"], "failed")
+            self.assertTrue(other.work.exists())
+            self.assertFalse(self.job.work.exists())
+            run.assert_called_once_with("docker", "image", "rm", "--no-prune", self.job.project + ":units")
+            self.assertIn("label=aerolab=" + KEY, read.call_args_list[0].args)
+            for call in read.call_args_list[1:3]:
+                self.assertIn("label=com.docker.compose.project=" + self.job.project, call.args)
+
     def test_failure_retains_the_step_and_log(self):
         with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(ValueError), self.job.step("unit"):
             raise ValueError()

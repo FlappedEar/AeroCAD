@@ -106,7 +106,13 @@ class Job:
         write(self.path, self.state)
 
     def submit(self, args):
-        self.log.touch(exist_ok=False)
+        # Do not let a concurrent expiry see a queued record before systemd has
+        # registered its unit. Submission must not wait on the build queue.
+        with self.log.open("x") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            self.launch(args)
+
+    def launch(self, args):
         self.update(
             job=self.key,
             commit=args.commit,
@@ -116,7 +122,7 @@ class Job:
             previous=args.previous,
             controller=SELF.name,
             status="queued",
-            boot=Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
+            boot=boot_id(),
             tests={},
             artifacts=str(self.out),
         )
@@ -446,28 +452,91 @@ def measure(job, field="resources"):
         job.update(**{field: usage})
 
 
+def boot_id():
+    return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+
+
+def unit_stopped(job):
+    """Treat an unreachable manager or an incomplete reply as unknown, never as dead."""
+    try:
+        reply = sp.run(
+            [
+                "systemctl",
+                "--user",
+                "show",
+                "--property=LoadState,ActiveState,MainPID",
+                job.unit + ".service",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        fields = dict(line.split("=", 1) for line in reply.stdout.splitlines())
+    except (OSError, ValueError, sp.TimeoutExpired):
+        return False
+    if fields.get("MainPID") != "0":
+        return False
+    pair = fields.get("LoadState"), fields.get("ActiveState")
+    if pair == ("not-found", "inactive"):
+        return reply.returncode in (0, 4)
+    return reply.returncode == 0 and pair in {
+        ("loaded", "inactive"),
+        ("loaded", "failed"),
+    }
+
+
+def reconcile(job):
+    # The log exists before publication of the receipt. Lock it against launch.
+    if not job.log.is_file() or job.log.is_symlink():
+        return
+    with job.log.open("r") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        boot = job.state.get("boot")
+        if not boot or job.state.get("status") not in {
+            "queued",
+            "preparing",
+            "running",
+        }:
+            return
+        reboot = boot != boot_id()
+        if not reboot and not unit_stopped(job):
+            return
+        # A normal exit could have written a final receipt during systemctl show.
+        if Job(job.key).state != job.state:
+            return
+        # A reloaded Job owns no release tags. Never reconstruct them from its SHA.
+        job.cleanup()
+        job.update(status="failed", reason="Host reboot" if reboot else "Controller stopped")
+
+
 def expire():
     # Run only with the queue lock held. Never infer ownership from a directory alone.
     finished = 0
     for path in sorted((BASE / "logs").glob("*.json"), reverse=True):
-        if not re.fullmatch(JOB, path.stem):
+        if not re.fullmatch(JOB, path.stem) or path.is_symlink() or not path.is_file():
             continue
         job = Job(path.stem)
+        if job.state.get("job") != job.key:
+            continue
         if job.state.get("status") not in {"passed", "failed", "cancelled"}:
-            if (
-                not job.state.get("boot")
-                or job.state["boot"] == Path("/proc/sys/kernel/random/boot_id").read_text().strip()
-            ):
-                continue
-            # A transient user unit cannot survive a reboot. Scope cleanup to
-            # its own labels and directory, never a SHA shared by a new job.
-            job.cleanup()
-            job.update(status="failed", reason="Host reboot")
+            reconcile(job)
             continue
         age = (time.time() - path.stat().st_mtime) / 86400
         finished += 1
         if (age > 7 or finished > 24) and job.out.exists():
-            run("rootlesskit", "--net=host", "rm", "-rf", "--one-file-system", "--", job.out)
+            run(
+                "rootlesskit",
+                "--net=host",
+                "rm",
+                "-rf",
+                "--one-file-system",
+                "--",
+                job.out,
+            )
         if age > 30:
             job.log.unlink(missing_ok=True)
             path.unlink()
