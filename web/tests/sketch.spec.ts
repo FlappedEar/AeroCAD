@@ -642,6 +642,10 @@ test("the modify tools change the curves and show it before", async ({ app }) =>
 
   // The corner is shown rounded before the click; its radius is a dimension afterwards.
   await bar(app, "Modify", "Fillet").click();
+  await sketch.getByLabel("Radius (mm)").fill("2 + 3");
+  await bar(app, "Modify", "Chamfer").click();
+  await bar(app, "Modify", "Fillet").click();
+  await expect(sketch.getByLabel("Radius (mm)")).toHaveValue("2 + 3");
   await app.mouse.move(...(await pixel(app, 40, 30)));
   await expect(fresh).not.toHaveCount(0);
   await click(app, [40, 30]);
