@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What each kind of sketch tool does with the pointer, the keys and its fields. The panel (SketchPanel.tsx)
 // keeps the sketch and draws it; a tool adds what it is about to change.
-import { useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import {
   ApiError, evaluate, pickReference, sketchPiece, trySketch,
   type Command, type CommandResult, type Plane, type Project, type Ray, type SketchChange, type Value,
@@ -106,6 +106,12 @@ function useAttempt({ project, id }: Bench, order: Order | null) {
 function useValues({ project }: Bench) {
   const known = useRef(new Map<string, number>());
   const [, learned] = useState(0);
+  const learn = useCallback(async (text: string) => {
+    const given = typed(text);
+    if (typeof given === "number" || given === "" || known.current.has(given)) return;
+    known.current.set(given, await evaluate(project.id, project.revision, given));
+    learned((n) => n + 1);
+  }, [project.id, project.revision]);
   return {
     size(text = ""): Size | null {
       const given: Value = typed(text);
@@ -113,12 +119,7 @@ function useValues({ project }: Bench) {
       const mm = typeof given === "number" ? given : known.current.get(given);
       return mm === undefined ? null : { given, mm };
     },
-    async learn(text: string) {
-      const given = typed(text);
-      if (typeof given === "number" || given === "" || known.current.has(given)) return;
-      known.current.set(given, await evaluate(project.id, project.revision, given));
-      learned((n) => n + 1);
-    },
+    learn,
   };
 }
 
@@ -499,6 +500,9 @@ export function Corner({ bench, tool }: { bench: Bench; tool: CornerTool }) {
   const [over, setOver] = useState<ReturnType<typeof cornerAt>>(null);
   const [message, setMessage] = useState("");
   const values = useValues(bench);
+  const { learn } = values;
+  // Switching tools keeps the text but starts a fresh expression cache.
+  useEffect(() => { void learn(text).catch(() => {}); }, [learn, text]);
   useEffect(() => setOver(null), [sketch]);
   const order = (corner: typeof over): Order | null => {
     const size = values.size(text)?.mm ?? 0;
@@ -527,7 +531,6 @@ export function Corner({ bench, tool }: { bench: Bench; tool: CornerTool }) {
           memory.set(tool, e.target.value);
           setText(e.target.value);
           setMessage("");
-          values.learn(e.target.value).catch(() => {});
         }} />
       </label>
     </Tool>

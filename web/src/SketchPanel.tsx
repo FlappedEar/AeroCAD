@@ -64,12 +64,14 @@ export function StartSketch({ project, section, view, onRun, onStarted, onClose 
   const [angle, setAngle] = useState("0");
   const [message, setMessage] = useState("");
   const busy = useRef(false);
+  const request = useRef(0);
   const start = async (on: SketchOn) => {
     if (busy.current) return;
+    const token = ++request.current;
     busy.current = true;
     const made = await onRun({ action: "create_sketch", on, ...(offset.trim() && { offset: typed(offset) }) });
     busy.current = false;
-    if (made?.id !== undefined) onStarted(made.id);
+    if (token === request.current && made?.id !== undefined) onStarted(made.id);
   };
   const turned = Number(angle.replace(",", "."));
   const fin = across && { across, angle: Math.min(90, Math.max(-90, turned || 0)) };
@@ -79,20 +81,28 @@ export function StartSketch({ project, section, view, onRun, onStarted, onClose 
     const scene = view.current;
     if (!scene) return;
     scene.onPoint = async (ray: Ray) => {
+      if (busy.current) return;
+      const token = ++request.current;
       const { project, section, start, fin } = now.current;
+      const current = () => token === request.current && project.id === now.current.project.id
+        && project.revision === now.current.project.revision;
       setMessage("");
       try {
         const { body, part, point, plane, flat } = await pickReference(project.id, project.revision, ray, section, "sketch", null, []);
+        if (!current()) return;
         if (plane !== undefined) return void start({ plane });
         if (fin) return void start({ part, point, ...fin });
         if (body !== null && flat) return void start({ body, point });
         // A closed body has no one side, so it is the one that is seen.
         void start({ part, point, ...(body !== null && { facing: ray.direction.map((v) => -v) as Vec3 }) });
       } catch (e) {
-        setMessage((e as Error).message);
+        if (current()) setMessage((e as Error).message);
       }
     };
-    return () => void (scene.onPoint = null);
+    return () => {
+      ++request.current;
+      scene.onPoint = null;
+    };
   }, [view]);
   useKeys((e) => e.key === "Escape" && (onClose(), true));
   const planes = project.timeline.features.filter((f) => f.type === "plane" && f.status === "ok");
@@ -193,7 +203,7 @@ export function DrawSketch({ project, id, section, view, onRun, onExtrude, onClo
   // Once, when the sketch is opened.
   useEffect(() => {
     if (plane === "null") return;
-    const part = project.parts.find((p) => p.kind === "sketch" && p.name === feature?.name);
+    const part = project.parts.find((p) => p.sketch === id);
     let bounds = part?.bounds ?? null;
     if (sketch?.over && !sketch.curves.length && project.bounds) {
       // Around the click, or all of it: what is drawn has to follow the shape there.

@@ -64,6 +64,7 @@ def _public_part(part: dict) -> dict:
         "unlikelySize": part["unlikelySize"],
         # Features name a body by this number.
         "body": part["featureId"] if part["kind"] == "body" else None,
+        "sketch": part["featureId"] if part["kind"] == "sketch" else None,
         "file": Path(part["source"]).name if part["source"].startswith("/") else "",
     }
 

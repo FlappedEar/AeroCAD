@@ -4,24 +4,28 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { turnByFace, type Command, type CommandResult, type FaceTarget, type Part, type Plane, type Project, type Vec3 } from "./api";
 import { Icon } from "./icons";
-import { fromDegrees, fromTurn, isStill, STILL, toDegrees, toTurn, unplaced, type Placement } from "./placement";
+import { fromDegrees, fromTurn, isStill, STILL, toDegrees, toFeature, toTurn, unplaced, type Placement } from "./placement";
 import type { View } from "./view";
 
 /** What the editor asks before it saves or is left. */
-export type Unapplied = { waiting: () => boolean; apply: () => void };
+export type Unapplied = { waiting: () => boolean; apply: () => Promise<boolean>; cancel: () => void };
 
 const AXES = ["X", "Y", "Z"];
+/** Imported parts and bodies of the timeline; not sketches and construction geometry. */
+export const movable = (part: Part) => part.kind === "imported" || part.body !== null;
+
 const FACES: Record<FaceTarget, { name: string; hint: string }> = {
   down: { name: "Lay on face", hint: "Click a face of the part: it is laid on the ground with that face" },
   front: { name: "Face front", hint: "Click a face of the part: it turns to the front, where the air of the wind tunnel comes from" },
 };
 
-export function Move({ project, part, section, view, unapplied, onRun, onClose }: {
+export function Move({ project, part, section, view, unapplied, onPending, onRun, onClose }: {
   project: Project;
   part: Part | undefined;
   section: Plane | null;
   view: RefObject<View | null>;
   unapplied: RefObject<Unapplied | null>;
+  onPending: (pending: boolean) => void;
   onRun: (command: Command) => Promise<CommandResult | null>;
   onClose: () => void;
 }) {
@@ -29,7 +33,7 @@ export function Move({ project, part, section, view, unapplied, onRun, onClose }
   const [picking, setPicking] = useState<FaceTarget | null>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const target = part?.kind === "imported" && part.visible && part.bounds ? part : undefined;
+  const target = part && movable(part) && part.visible && part.bounds ? part : undefined;
   const id = target?.id;
   const geometry = target?.geometry;
   const center = target && (target.bounds!.min.map((v, i) => (v + target.bounds!.max[i]!) / 2) as Vec3);
@@ -39,23 +43,27 @@ export function Move({ project, part, section, view, unapplied, onRun, onClose }
   const place = useCallback((next: Placement) => {
     now.current.placement = next;
     setPlacement(next);
+    onPending(!isStill(next)); // update the toolbar in the same render as the fields
     setMessage("");
-  }, []);
+  }, [onPending]);
 
   /** One step of the project. The old mesh stays where it was put until the new one is there. */
   const apply = useCallback(
     async (part: number, geometry: string, pivot: Vec3) => {
       const { placement, project } = now.current;
-      if (isStill(placement)) return;
+      if (isStill(placement)) return true;
       place(STILL);
-      if (project.parts.find((p) => p.id === part)?.geometry !== geometry) return;
+      const old = project.parts.find((p) => p.id === part);
+      if (old?.geometry !== geometry) return false;
       const scene = view.current;
       scene?.settle(part, placement, pivot);
       setBusy(true);
-      const done = await onRun({ action: "move", part, ...toTurn(placement) });
+      const done = await onRun(old.body === null ? { action: "move", part, ...toTurn(placement) }
+        : { action: "add_feature", feature: toFeature(old.body, placement, pivot) });
       setBusy(false);
       if (!done) scene?.unsettle(part);
       else if (placement.scale !== 1) scene?.fit();
+      return !!done;
     },
     [view, onRun, place],
   );
@@ -66,7 +74,11 @@ export function Move({ project, part, section, view, unapplied, onRun, onClose }
     // Cleanup runs after the next selection has replaced now.current.center.
     const pivot = now.current.center;
     if (id === undefined || geometry === undefined || !pivot) return;
-    unapplied.current = { waiting: () => !isStill(now.current.placement), apply: () => void run.current(id, geometry, pivot) };
+    unapplied.current = {
+      waiting: () => !isStill(now.current.placement),
+      apply: () => run.current(id, geometry, pivot),
+      cancel: () => place(STILL),
+    };
     // Another part, or the tool is left: applied, as in the desktop application.
     return () => {
       unapplied.current = null;
@@ -136,6 +148,7 @@ export function Move({ project, part, section, view, unapplied, onRun, onClose }
 
   const degrees = toDegrees(placement.rotation);
   const still = isStill(placement);
+  useEffect(() => () => onPending(false), [onPending]);
   const change = (values: Vec3, i: number, value: number) => values.map((v, k) => (k === i ? value : v)) as Vec3;
   return (
     <aside className="panel" aria-label="Move">
@@ -145,8 +158,8 @@ export function Move({ project, part, section, view, unapplied, onRun, onClose }
       </header>
       <p className="muted">
         {target ? `${target.name}. Drag the arrows, the rings or the square in the middle, with Shift in whole steps, or type values.`
-          : !part ? "Select an imported part in the list or in the view."
-          : part.kind !== "imported" ? `${part.name} is made by the timeline and cannot be moved here.`
+          : !part ? "Select a part in the list or in the view."
+          : !movable(part) ? `${part.name} cannot be moved. Edit it in the timeline instead.`
           : `${part.name} is hidden.`}
       </p>
       {target && (
@@ -182,7 +195,7 @@ export function Move({ project, part, section, view, unapplied, onRun, onClose }
       )}
       <p className="muted note">
         Turned about the middle of the part: X first, then Y, then Z. Done makes it one step that Undo takes back. Selecting
-        another part, saving or closing this panel applies it as well.
+        another part, saving or closing this panel applies it as well. A body of the timeline gets a feature, which can be edited.
       </p>
     </aside>
   );

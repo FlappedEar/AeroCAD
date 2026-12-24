@@ -322,3 +322,46 @@ test("user parameters drive the features that use them", async ({ app }) => {
   await app.keyboard.press("ControlOrMeta+z");
   await expect(timeline(app).locator('[data-status="ok"]')).toHaveText("Box1");
 });
+
+test("Save waits for a focused parameter and refuses a circular definition", async ({ app, server }) => {
+  await create(app, "Parameter save");
+  await run(app, { action: "set_parameter", name: "width", expression: "12" }, add("box", { size: ["width", 20, 10] }));
+  await expect(chip(app, "Box1")).toBeVisible();
+  await save(app);
+  await open(app, "Modify", "Parameters");
+  const width = app.getByLabel("Expression of width");
+  await width.fill("width + 1");
+  await width.press("ControlOrMeta+s");
+  await expect(app.getByRole("alert")).toContainText("refers to itself");
+  await expect(width).toHaveValue("width + 1");
+  await expect(app.getByTestId("save-state")).toHaveText("Unsaved changes");
+  await width.fill("37");
+  await save(app);
+  await server.restart();
+  await app.reload();
+  await part(app).click();
+  await expect(app.getByTestId("size")).toHaveText("37 × 20 × 10 mm");
+  await open(app, "Modify", "Parameters");
+  await expect(width).toHaveValue("37");
+});
+
+test("a renamed sketch is still selected by its part, even with a newer sketch", async ({ app }) => {
+  await create(app, "Names");
+  // Fix both profiles independently of camera fit and snapping.
+  await run(app,
+    { action: "create_sketch", on: "XY" },
+    { action: "add_curves", sketch: 1, curves: [{ type: "circle", center: [0, 0], diameter: 30 }] },
+    { action: "create_sketch", on: "XZ" },
+    { action: "add_curves", sketch: 2, curves: [{ type: "circle", center: [0, 0], diameter: 10 }] },
+  );
+  await expect(chip(app, "Sketch2")).toBeVisible();
+  await chip(app, "Sketch1").focus();
+  await app.keyboard.press("F2");
+  await app.keyboard.type("Rib outline");
+  await app.keyboard.press("Enter");
+  await expect(chip(app, "Rib outline")).toBeVisible();
+  await part(app).filter({ hasText: "Sketch1" }).click();
+  await open(app, "Create", "Extrude");
+  await expect(panel(app, "Extrude").getByLabel(/^Sketch/)).toHaveValue("1");
+  await expect.poll(async () => Number(await previewed(app))).toBeGreaterThan(0);
+});

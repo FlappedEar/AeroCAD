@@ -35,7 +35,7 @@ import { ScanTools } from "./ScanTools";
 import { DrawSketch, StartSketch } from "./SketchPanel";
 import { newSection, Section, useSection, type SectionAt } from "./Section";
 import { Simulations } from "./Simulations";
-import { Parameters } from "./Parameters";
+import { Parameters, type RegisterEdit } from "./Parameters";
 import { PartMenu, type MenuAt } from "./PartMenu";
 import { Item, Popup, type At } from "./Popup";
 import { Timeline } from "./Timeline";
@@ -119,6 +119,23 @@ export function Editor({ id, leave, onLoggedOut }: {
   const watched = useRef("");
   /** A move that is shown, but is no step of the project yet. */
   const unapplied = useRef<Unapplied | null>(null);
+
+  const [moving, setMoving] = useState(false);
+  const edits = useRef(new Map<string, () => Promise<boolean>>());
+  const [editingParameter, setEditingParameter] = useState(false);
+  const register = useCallback<RegisterEdit>((name, commit) => {
+    if (commit) edits.current.set(name, commit);
+    else edits.current.delete(name);
+    setEditingParameter(edits.current.size > 0);
+  }, []);
+  const commitEdits = useCallback(async () => {
+    for (const commit of [...edits.current.values()]) if (!(await commit())) return false;
+    const move = unapplied.current;
+    if (!move?.waiting()) return true;
+    if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
+    return move.apply();
+  }, []);
+  const pending = moving || editingParameter;
 
   const section = useSection(project, cut, view);
   const heated = useHeat(project, heat, view);
@@ -293,18 +310,18 @@ export function Editor({ id, leave, onLoggedOut }: {
       // Leaving the page keeps the project open on the server, so a typed name goes there.
       draft()?.blur();
       await naming.current;
-      return !insist("Not left yet");
+      return !insist("Not left yet") && await commitEdits();
     };
     return () => void (leave.current = null);
-  }, [leave, insist]);
+  }, [leave, insist, commitEdits]);
 
-  const save = useCallback(() => {
+  const save = useCallback(async () => {
     // A name that is still being typed belongs to what the user wants to save.
     draft()?.blur();
     clearNotice();
-    unapplied.current?.apply();
+    if (!(await commitEdits())) return false;
     return change(async (current) => (insist("Not saved yet") ? current : saveProject(id, current.revision)));
-  }, [id, change, clearNotice, insist]);
+  }, [id, change, clearNotice, insist, commitEdits]);
 
   const isolate = useCallback(
     (part: number) => {
@@ -387,14 +404,14 @@ export function Editor({ id, leave, onLoggedOut }: {
   }, [id, reload, show]);
 
   useEffect(() => {
-    if (project) document.title = `${project.dirty ? "• " : ""}${project.name} - AeroCAD`;
+    if (project) document.title = `${project.dirty || pending ? "• " : ""}${project.name} - AeroCAD`;
     const warn = (e: BeforeUnloadEvent) => {
       const name = draft();
-      if (project?.dirty || queued || undecided.current || unapplied.current?.waiting() || (name && name.value !== name.defaultValue)) e.preventDefault();
+      if (project?.dirty || queued || undecided.current || pending || unapplied.current?.waiting() || (name && name.value !== name.defaultValue)) e.preventDefault();
     };
     addEventListener("beforeunload", warn);
     return () => removeEventListener("beforeunload", warn);
-  }, [project, queued]);
+  }, [project, queued, pending]);
 
   const part = project?.parts.find((p) => p.id === selected);
 
@@ -406,7 +423,7 @@ export function Editor({ id, leave, onLoggedOut }: {
       const key = e.key.toLowerCase();
       if (command && key === "s") void save();
       else if (typing) return;
-      else if (command && ((key === "z" && e.shiftKey) || key === "y")) void run({ action: "redo" });
+      else if (command && ((key === "z" && e.shiftKey) || key === "y")) { if (!moving) void run({ action: "redo" }); }
       else if (command && key === "z") void run({ action: "undo" });
       else if (command || e.altKey) return;
       else if (e.key === "F6") view.current?.fit();
@@ -421,7 +438,7 @@ export function Editor({ id, leave, onLoggedOut }: {
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [part, run, save]);
+  }, [part, run, save, moving]);
 
   if (!project)
     return (
@@ -474,7 +491,7 @@ export function Editor({ id, leave, onLoggedOut }: {
   const hidden = project.parts.filter((p) => !p.visible);
   const isolated = project.parts.find((p) => p.id === project.isolated);
   /** The sketch that is selected, for a feature that starts from one. */
-  const chosenSketch = part?.kind === "sketch" ? project.timeline.features.find((f) => f.type === "sketch" && f.name === part.name)?.id : undefined;
+  const chosenSketch = part?.sketch ?? undefined;
   const { editing } = project.timeline;
   const abandoned = editing !== null && editing !== leaving && !(panel === "sketch" && drawing === editing);
   const menuPart = project.parts.find((p) => p.id === menu?.part);
@@ -490,9 +507,9 @@ export function Editor({ id, leave, onLoggedOut }: {
         <button
           className="tool"
           aria-label="Undo"
-          title={`Undo ${history.undoLabel} (${keys("Z")})`}
-          disabled={!history.canUndo}
-          onClick={() => run({ action: "undo" })}
+          title={`Undo ${moving ? "preview" : history.undoLabel} (${keys("Z")})`}
+          disabled={!moving && !history.canUndo}
+          onClick={() => unapplied.current?.waiting() ? unapplied.current.cancel() : run({ action: "undo" })}
         >
           <Icon name="undo" />
         </button>
@@ -500,7 +517,7 @@ export function Editor({ id, leave, onLoggedOut }: {
           className="tool"
           aria-label="Redo"
           title={`Redo ${history.redoLabel} (${MAC ? "⇧⌘Z" : "Ctrl+Y"})`}
-          disabled={!history.canRedo}
+          disabled={moving || !history.canRedo}
           onClick={() => run({ action: "redo" })}
         >
           <Icon name="redo" />
@@ -538,11 +555,11 @@ export function Editor({ id, leave, onLoggedOut }: {
           <Icon name="wind-tunnel" /> Wind tunnel
         </button>
         <span className="spacer" />
-        <SaveState project={project} />
+        <SaveState project={project} pending={pending} />
         <button
           className="primary"
           title={`Save (${keys("S")})`}
-          disabled={project.saving || (!project.dirty && project.savedRevision !== null && renaming === null)}
+          disabled={project.saving || (!pending && !project.dirty && project.savedRevision !== null && renaming === null)}
           // The name field keeps the focus until the click, or this button would be disabled in between.
           onMouseDown={(e) => e.preventDefault()}
           onClick={save}
@@ -616,7 +633,7 @@ export function Editor({ id, leave, onLoggedOut }: {
         <ScanTools project={project} part={part} section={section.plane} view={view} onRun={run} onClose={close} />
       )}
       {panel === "move" && (
-        <Move project={project} part={part} section={section.plane} view={view} unapplied={unapplied} onRun={run} onClose={close} />
+        <Move project={project} part={part} section={section.plane} view={view} unapplied={unapplied} onPending={setMoving} onRun={run} onClose={close} />
       )}
       {panel === "area" && (
         <AreaTools project={project} part={part} section={section.plane} view={view} onRun={run} onFit={fit} onSelect={setSelected} onClose={close} />
@@ -634,7 +651,7 @@ export function Editor({ id, leave, onLoggedOut }: {
           view={view} onRun={modelled} onDone={close} onClose={close} />
       )}
 
-      {panel === "parameters" && <Parameters parameters={project.timeline.parameters} onRun={run} onClose={close} />}
+      {panel === "parameters" && <Parameters register={register} parameters={project.timeline.parameters} onRun={run} onClose={close} />}
 
       {panel === "sketch" && drawing === null && (
         <StartSketch project={project} section={section.plane} view={view} onRun={run} onStarted={draw} onClose={close} />
@@ -770,12 +787,12 @@ export function Editor({ id, leave, onLoggedOut }: {
   );
 }
 
-function SaveState({ project }: { project: Project }) {
+function SaveState({ project, pending }: { project: Project; pending: boolean }) {
   const [text, kind] = project.saving
     ? ["Saving…", "muted"]
     : project.saveError
       ? ["Not saved", "error"]
-      : project.dirty
+      : project.dirty || pending
         ? ["Unsaved changes", "warning"]
         : project.savedAt
           ? [`Saved ${new Date(project.savedAt * 1000).toLocaleTimeString()}`, "success"]

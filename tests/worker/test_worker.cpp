@@ -1370,6 +1370,28 @@ TEST_CASE("a click says what a sketch can lie on")
     CHECK(plane.contains("plane"));
 }
 
+TEST_CASE("a fin guide clips long section segments at its radius", "[worker]")
+{
+    TempDir dir;
+    const auto path = dir.path / "square.stl";
+    std::ofstream(path) << "solid square\n"
+                          "facet normal 0 0 1\nouter loop\nvertex -100 -100 0\nvertex 100 -100 0\nvertex 100 100 0\n"
+                          "endloop\nendfacet\n"
+                          "facet normal 0 0 1\nouter loop\nvertex -100 -100 0\nvertex 100 100 0\nvertex -100 100 0\n"
+                          "endloop\nendfacet\nendsolid square\n";
+    Worker worker;
+    const auto scan = execute(worker, "document.import", {{"path", path.string()}, {"units", "mm"}}).at("id");
+    const Json surface{{"part", scan}, {"point", {0, 0, 0}}, {"across", true}};
+    const auto id = execute(worker, "sketch.create", {{"surface", surface}}).at("id");
+    const Json lines = ask(worker, {{"id", 1}, {"op", "sketch"}, {"sketch", id}}).header.at("data").at("surface");
+    REQUIRE(lines.size() == 1);
+    const auto& line = lines.front();
+    REQUIRE(line.size() >= 2);
+    const double radius = 0.3 * std::hypot(200.0, 200.0);
+    const double first = line.front()[1], last = line.back()[1];
+    CHECK(std::abs(std::abs(first - last) - 2 * radius) < 1e-6);
+}
+
 TEST_CASE("a sketch across a scan comes with the line of the scan")
 {
     Worker worker;

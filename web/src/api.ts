@@ -27,6 +27,8 @@ export type Part = {
   unlikelySize: boolean;
   /** The number that features know a body of the timeline by. */
   body: number | null;
+  /** Stable even if the sketch or its part is renamed independently. */
+  sketch: number | null;
   file: string;
 };
 

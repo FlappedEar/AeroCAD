@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // User parameters, as in the desktop application (ParametersDialog.qml): names for sizes that features and
 // sketches use in their expressions. Every change is one step, and what uses a parameter follows it.
-import { useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import type { Command, CommandResult, Parameter } from "./api";
 import { Icon } from "./icons";
 
 const NAME = "[A-Za-z_][A-Za-z0-9_]*";
 
-export function Parameters({ parameters, onRun, onClose }: {
+export type RegisterEdit = (name: string, commit: (() => Promise<boolean>) | null) => void;
+
+export function Parameters({ parameters, onRun, onClose, register }: {
   parameters: Parameter[];
+  register: RegisterEdit;
   onRun: (command: Command) => Promise<CommandResult | null>;
   onClose: () => void;
 }) {
@@ -38,7 +41,7 @@ export function Parameters({ parameters, onRun, onClose }: {
       </header>
       {!parameters.length && <p className="muted">None yet. A parameter is a name for a size, such as width. Features and dimensions can use it: width / 2.</p>}
       <ul className="parameters">
-        {parameters.map((p) => <Row key={p.name} parameter={p} onRun={onRun} />)}
+        {parameters.map((p) => <Row key={p.name} parameter={p} onRun={onRun} register={register} />)}
       </ul>
       <form onSubmit={add} aria-label="New parameter">
         <label>Name<input name="name" required maxLength={100} pattern={NAME} title="Letters, digits and _, no digit first" placeholder="width"
@@ -52,14 +55,31 @@ export function Parameters({ parameters, onRun, onClose }: {
   );
 }
 
-function Row({ parameter, onRun }: { parameter: Parameter; onRun: (command: Command) => Promise<CommandResult | null> }) {
+function Row({ parameter, onRun, register }: { parameter: Parameter; register: RegisterEdit; onRun: (command: Command) => Promise<CommandResult | null> }) {
   const { name, expression, comment, value, error } = parameter;
   const [draft, setDraft] = useState<string | null>(null);
-  const keep = async () => {
+  // Blur and Save can arrive together. Commit a draft only once and never
+  // clear newer typing when the server answers the previous request.
+  const sending = useRef<{ draft: string; done: Promise<boolean> } | null>(null);
+  const keep = useCallback(async () => {
     const next = draft?.trim();
-    // What was refused stays, so that it can be corrected.
-    if (!next || next === expression || (await onRun({ action: "set_parameter", name, expression: next }))) setDraft(null);
-  };
+    if (!next || next === expression) {
+      setDraft(null);
+      return true;
+    }
+    if (sending.current?.draft === next) return sending.current.done;
+    const done = onRun({ action: "set_parameter", name, expression: next }).then(Boolean);
+    sending.current = { draft: next, done };
+    const accepted = await done;
+    if (sending.current?.done === done) sending.current = null;
+    if (accepted) setDraft((current) => current === draft ? null : current);
+    return accepted;
+  }, [draft, name, expression, onRun]);
+  useEffect(() => {
+    if (draft === null || draft === expression) return;
+    register(name, keep);
+    return () => register(name, null);
+  }, [name, draft, expression, keep, register]);
   return (
     <li>
       <strong title={comment || undefined}>{name}</strong>
