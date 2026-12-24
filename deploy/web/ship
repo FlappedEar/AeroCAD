@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copies the bundle of the current commit to a server and installs or updates staging there.
+#   deploy/web/ship <ssh host> [--watch URL ...]
+# sudo asks for the password of the server in this terminal; the first run also asks for a new
+# password for the AeroCAD page.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+host=${1:?usage: deploy/web/ship <ssh host> [--watch URL ...]}
+shift
+commit=$(git rev-parse HEAD)
+bundle=build/bundle/$commit
+[ -f "$bundle/manifest.json" ] || { echo "No bundle for $commit. Run deploy/web/bundle first" >&2; exit 1; }
+ssh "$host" mkdir -p "aerocad-bundles/$commit"
+rsync -a --partial --progress "$bundle/" "$host:aerocad-bundles/$commit/"
+ssh -t "$host" sudo python3 "aerocad-bundles/$commit/aerocad_release.py" deploy-staging "aerocad-bundles/$commit" "$@"

@@ -108,7 +108,8 @@ const json = async (method: string, path: string, body?: unknown) => (await call
 
 export const login = (password: string) => json("POST", "/login", { password });
 export const logout = () => json("POST", "/logout");
-export const listProjects = async (): Promise<ProjectEntry[]> => (await json("GET", "/projects")).projects;
+/** `login` says whether this server asks for a password at all. */
+export const listProjects = (): Promise<{ projects: ProjectEntry[]; login: boolean }> => json("GET", "/projects");
 export const createProject = (name: string): Promise<Project> => json("POST", "/projects", { name });
 export const getProject = (id: string): Promise<Project> => json("GET", `/projects/${id}`);
 export const saveProject = (id: string, expectedRevision: number): Promise<Project> =>

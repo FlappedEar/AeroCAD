@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import asyncio
+import contextlib
 import errno
 import json
 import os
 import sqlite3
 import struct
 import subprocess
+import sys
 import threading
 from dataclasses import replace
 from pathlib import Path
@@ -13,7 +15,7 @@ from pathlib import Path
 import pytest
 from conftest import SCAN
 
-from aerocad_server import selftest
+from aerocad_server import selftest, verify
 from aerocad_server.errors import ApiError
 from aerocad_server.sessions import Sessions
 from aerocad_server.store import Store
@@ -477,3 +479,44 @@ def test_only_listed_actions_are_accepted(api, command):
 def test_selftest(settings):
     result = asyncio.run(selftest.run(settings, SCAN))
     assert result["ok"] and result["triangles"] > 0
+
+
+def test_verify_finds_damage_in_a_copy_of_the_data(start, settings):
+    api = start()
+    id = api.with_scan()["id"]
+    api.ok(api.save(id, 1))
+    api.create("Never saved")
+    start.stop(api)
+    result = asyncio.run(verify.verify(settings, settings.data))
+    assert result == {"ok": True, "projects": 2, "opened": 1, "files": 2, "problems": []}
+    file = next((settings.data / "projects" / id).iterdir())
+    os.truncate(file, 100)
+    result = asyncio.run(verify.verify(settings, settings.data))
+    assert not result["ok"] and len(result["problems"]) == 2, "wrong checksum, and it does not open"
+
+
+def test_verify_finds_a_save_the_catalogue_lost(start, settings):
+    api = start()
+    kept, lost = api.with_scan("Kept")["id"], api.with_scan("Lost")["id"]
+    api.create("Never saved")
+    for id in (kept, lost):
+        api.ok(api.save(id, 1))
+    start.stop(api)
+    environment = {
+        "PATH": os.environ["PATH"],
+        "AEROCAD_WORKER": str(settings.worker),
+        "AEROCAD_LOGIN": "0",
+        "PYTHONPATH": str(Path(verify.__file__).parents[1]),
+    }
+
+    def check():
+        command = [sys.executable, "-m", "aerocad_server.verify", str(settings.data)]
+        done = subprocess.run(command, check=False, capture_output=True, text=True, env=environment)
+        return done.returncode, json.loads(done.stdout)
+
+    assert check() == (0, {"ok": True, "projects": 3, "opened": 2, "files": 4, "problems": []})
+    with contextlib.closing(sqlite3.connect(settings.data / "catalogue.sqlite")) as db, db:
+        db.execute("DELETE FROM revisions WHERE project = ?", (lost,))
+    code, result = check()
+    assert code == 1 and result["opened"] == 1
+    assert result["problems"] == [f"project {lost}: its last save, revision 1, is not in the catalogue"]

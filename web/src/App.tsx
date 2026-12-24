@@ -65,6 +65,7 @@ function Login({ onDone }: { onDone: () => void }) {
 
 function Projects({ onLoggedOut }: { onLoggedOut: () => void }) {
   const [projects, setProjects] = useState<ProjectEntry[] | null>(null);
+  const [canLogOut, setCanLogOut] = useState(false);
   const [error, setError] = useState("");
   const fail = useCallback(
     (e: unknown) => {
@@ -75,7 +76,10 @@ function Projects({ onLoggedOut }: { onLoggedOut: () => void }) {
   );
   useEffect(() => {
     document.title = "AeroCAD";
-    listProjects().then(setProjects, fail);
+    listProjects().then((answer) => {
+      setProjects(answer.projects);
+      setCanLogOut(answer.login);
+    }, fail);
   }, [fail]);
 
   const create = async (e: FormEvent<HTMLFormElement>) => {
@@ -91,7 +95,7 @@ function Projects({ onLoggedOut }: { onLoggedOut: () => void }) {
     <main className="card wide">
       <header>
         <h1>AeroCAD</h1>
-        <button onClick={() => logout().then(onLoggedOut, fail)}>Log out</button>
+        {canLogOut && <button onClick={() => logout().then(onLoggedOut, fail)}>Log out</button>}
       </header>
       <form className="row" onSubmit={create}>
         <input name="name" aria-label="Name of the new project" placeholder="Name of the new project" required maxLength={200} />

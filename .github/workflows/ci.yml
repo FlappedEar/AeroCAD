@@ -115,7 +115,7 @@ jobs:
         working-directory: server
         run: |
           pip install -e ".[test]"
-          ruff check . && ruff format --check .
+          ruff check . ../deploy/web/aerocad_release.py && ruff format --check . ../deploy/web/aerocad_release.py
           python -m pytest
       - uses: actions/setup-node@v5
         with:

@@ -121,6 +121,9 @@ class Store:
         for project, file in known:
             if not (self.root / "projects" / project / file).is_file():
                 log.error("Missing revision file %s of project %s", file, project)
+        # A backup may have left out the empty folder of a project without a save.
+        for r in self.db.execute("SELECT id FROM projects"):
+            (self.root / "projects" / r["id"]).mkdir(exist_ok=True)
         assets = {r["id"] for r in self.db.execute("SELECT id FROM assets")}
         for path in (self.root / "assets").iterdir():
             if path.name not in assets:

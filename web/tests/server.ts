@@ -107,6 +107,8 @@ export const test = base.extend<{ app: Page }, { server: Server }>({
     { scope: "worker" },
   ],
   app: async ({ browser, server }, use) => {
+    // Unsaved projects of other tests count towards the limit of open projects.
+    if (server.external) await server.restart();
     const page = await newSession(browser, server);
     const errors: Error[] = [];
     page.on("pageerror", (e) => errors.push(e));
@@ -120,8 +122,13 @@ export const test = base.extend<{ app: Page }, { server: Server }>({
 export async function newSession(browser: Browser, server: Server) {
   const page = await (await browser.newContext({ baseURL: server.url })).newPage();
   await page.goto("/");
-  await page.getByLabel("Password").fill(server.password);
-  await page.keyboard.press("Enter");
+  const password = page.getByLabel("Password");
+  // An installed server may work without a login.
+  await expect(password.or(page.getByLabel("Name of the new project"))).toBeVisible();
+  if (await password.isVisible()) {
+    await password.fill(server.password);
+    await page.keyboard.press("Enter");
+  }
   await expect(page.getByLabel("Name of the new project")).toBeVisible();
   return page;
 }
