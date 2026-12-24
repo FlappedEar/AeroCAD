@@ -55,6 +55,7 @@ USER root
 COPY --from=engine /etc/ssl/certs /etc/ssl/certs
 RUN apt-get update && apt-get install -y --no-install-recommends procps perl
 RUN /app/venv/bin/pip install --no-cache-dir pytest httpx
+COPY web/tests/box.brep /check/web/tests/box.brep
 COPY server/tests /check/server/tests
 COPY tests/data/models /check/tests/data/models
 COPY deploy/web/aerocad_release.py deploy/web/solver.sh /check/deploy/web/

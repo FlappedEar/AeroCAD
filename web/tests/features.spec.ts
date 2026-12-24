@@ -214,3 +214,36 @@ test("features are renamed, suppressed, moved, rolled back and deleted", async (
   await app.keyboard.press("ControlOrMeta+z");
   await expect.poll(names).toEqual(["Ball", "Box1"]);
 });
+
+test("a cylinder made with a radius and no explicit centre can be edited", async ({ app }) => {
+  await create(app, "Cylinder defaults");
+  await open(app, "Create", "Cylinder");
+  const dialog = panel(app, "Cylinder");
+  await dialog.getByLabel("Diameter", { exact: true }).fill("10");
+  await dialog.getByRole("button", { name: "OK" }).click();
+  await expect(chip(app, "Cylinder1")).toBeVisible();
+
+  await save(app);
+  // The gateway creates cylinders by diameter. Simulate reopening the equivalent
+  // timeline written by the engine's feature.cylinder command with a radius.
+  let delivered = false;
+  await app.route("**/projects/*", async (route) => {
+    const response = await route.fetch();
+    const project = await response.json();
+    project.timeline.features[0].params = { radius: 5, height: 20 };
+    delivered = true;
+    await route.fulfill({ response, json: project });
+  }, { times: 1 });
+  await app.reload();
+  await expect(chip(app, "Cylinder1")).toBeVisible();
+  expect(delivered).toBe(true);
+  await chip(app, "Cylinder1").dblclick();
+  await expect(dialog.getByLabel("Diameter", { exact: true })).toHaveValue("10");
+  await expect(dialog.getByLabel("Base centre X")).toHaveValue("0");
+  await expect(dialog.getByLabel("Operation")).toHaveValue("new_body");
+  await dialog.getByLabel("Height", { exact: true }).fill("24");
+  await dialog.getByRole("button", { name: "OK" }).click();
+  await expect(dialog).toBeHidden();
+  await chip(app, "Cylinder1").dblclick();
+  await expect(dialog.getByLabel("Height", { exact: true })).toHaveValue("24");
+});
