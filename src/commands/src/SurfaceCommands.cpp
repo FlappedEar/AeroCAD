@@ -690,11 +690,11 @@ cad::FeatureEvaluator::Output finOnSurface(const model::Document& doc, const cad
     if (rootFillet < 0.0)
         throw CommandError("rootFillet must not be negative");
     const double tolerance = params.value("tolerance", geometry::SurfaceFitOptions{}.tolerance);
-    const double copies = params.contains("count") ? d.evaluate(params.at("count")) : 1.0;
+    const double requestedCount = params.contains("count") ? d.evaluate(params.at("count")) : 1.0;
     const double spacing = params.contains("spacing") ? d.evaluate(params.at("spacing")) : 40.0;
-    if (!(copies >= 1 && copies <= 20) || std::floor(copies) != copies)
+    if (!(requestedCount >= 1 && requestedCount <= 20) || std::floor(requestedCount) != requestedCount)
         throw CommandError("count must be an integer from 1 to 20");
-    const int count = static_cast<int>(copies);
+    const int count = static_cast<int>(requestedCount);
 
     // The scan the fins stand on (a fitted surface remembers its scan), to set each
     // fin's root on the skin.
