@@ -362,6 +362,6 @@ test("a renamed sketch is still selected by its part, even with a newer sketch",
   await expect(chip(app, "Rib outline")).toBeVisible();
   await part(app).filter({ hasText: "Sketch1" }).click();
   await open(app, "Create", "Extrude");
-  await expect(panel(app, "Extrude").getByLabel("Sketch", { exact: true })).toHaveValue("1");
+  await expect(panel(app, "Extrude").getByLabel(/^Sketch/)).toHaveValue("1");
   await expect.poll(async () => Number(await previewed(app))).toBeGreaterThan(0);
 });
