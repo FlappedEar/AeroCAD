@@ -179,7 +179,7 @@ test("a big scan is shown reduced, says so, and can be shown in full", async ({ 
     await route.continue();
   });
   await importFile(app, { name: "sheet.stl", mimeType: "model/stl", buffer: stl });
-  await expect(app.getByTestId("reduced")).toContainText("of 460,800 triangles");
+  await expect(app.getByTestId("reduced")).toContainText("of 460,800 triangles", { timeout: 30_000 }); // 23 MB are sent and read
   await app.getByRole("button", { name: "Show full detail" }).click({ trial: true });
   await part(app).click();
   await expect(app.getByTestId("triangles")).toHaveText("460,800");
