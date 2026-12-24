@@ -7,6 +7,8 @@
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
+#include <type_traits>
+#include <utility>
 
 namespace aerocad::worker {
 
@@ -40,13 +42,13 @@ template <typename Encode> std::size_t append(std::string& out, std::size_t boun
     return size;
 }
 
-std::size_t appendPoints(std::string& out, const std::vector<Point>& points)
+template <typename Vertex> std::size_t appendVertices(std::string& out, const std::vector<Vertex>& vertices)
 {
-    if (points.empty())
+    if (vertices.empty())
         return 0;
-    return append(out, meshopt_encodeVertexBufferBound(points.size(), sizeof(Point)),
+    return append(out, meshopt_encodeVertexBufferBound(vertices.size(), sizeof(Vertex)),
                   [&](unsigned char* to, std::size_t capacity) {
-                      return meshopt_encodeVertexBuffer(to, capacity, points.data(), points.size(), sizeof(Point));
+                      return meshopt_encodeVertexBuffer(to, capacity, vertices.data(), vertices.size(), sizeof(Vertex));
                   });
 }
 
@@ -94,7 +96,7 @@ private:
 } // namespace
 
 MeshBuffer packMesh(const core::TriangleMesh& mesh, const std::vector<core::Vec3>& segments,
-                    std::vector<std::size_t> groups)
+                    std::vector<std::size_t> groups, const std::vector<float>* values)
 {
     if (groups.empty())
         groups.push_back(mesh.triangleCount());
@@ -105,6 +107,7 @@ MeshBuffer packMesh(const core::TriangleMesh& mesh, const std::vector<core::Vec3
     const core::Vec3 origin = box.isEmpty() ? core::Vec3{} : box.center();
 
     std::vector<Point> positions = relative(mesh.vertices(), origin);
+    std::vector<float> ofVertices = values != nullptr ? *values : std::vector<float>{};
     std::vector<std::uint32_t> indices(mesh.triangleCount() * 3);
     if (!indices.empty()) {
         // Neighbours next to each other: a scan gets 2 times smaller than in its own order. The
@@ -118,12 +121,24 @@ MeshBuffer packMesh(const core::TriangleMesh& mesh, const std::vector<core::Vec3
             start += triangles;
         }
         assert(start == mesh.triangleCount());
-        std::vector<Point> ordered(positions.size());
-        ordered.resize(meshopt_optimizeVertexFetch(ordered.data(), indices.data(), indices.size(), positions.data(),
-                                                   positions.size(), sizeof(Point)));
-        positions = std::move(ordered);
+        std::vector<std::uint32_t> moved(positions.size());
+        const std::size_t used =
+            meshopt_optimizeVertexFetchRemap(moved.data(), indices.data(), indices.size(), positions.size());
+        for (std::uint32_t& index : indices)
+            index = moved[index];
+        const auto reorder = [&](auto& of) {
+            std::remove_reference_t<decltype(of)> ordered(used);
+            for (std::size_t i = 0; i < of.size(); ++i)
+                if (moved[i] < used) // others belong to no triangle
+                    ordered[moved[i]] = of[i];
+            of = std::move(ordered);
+        };
+        reorder(positions);
+        if (values != nullptr)
+            reorder(ofVertices);
     } else {
         positions.clear();
+        ofVertices.clear();
     }
 
     MeshBuffer out;
@@ -133,9 +148,11 @@ MeshBuffer packMesh(const core::TriangleMesh& mesh, const std::vector<core::Vec3
                   {"origin", {origin.x, origin.y, origin.z}},
                   {"units", "mm"},
                   {"upAxis", "Z"}};
-    out.layout["positionBytes"] = appendPoints(out.bytes, positions);
+    out.layout["positionBytes"] = appendVertices(out.bytes, positions);
     out.layout["indexBytes"] = appendTriangles(out.bytes, indices, positions.size());
-    out.layout["segmentBytes"] = appendPoints(out.bytes, relative(segments, origin));
+    out.layout["segmentBytes"] = appendVertices(out.bytes, relative(segments, origin));
+    if (values != nullptr)
+        out.layout["valueBytes"] = appendVertices(out.bytes, ofVertices);
     return out;
 }
 

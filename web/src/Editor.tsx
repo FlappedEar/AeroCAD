@@ -21,6 +21,7 @@ import {
 } from "./api";
 import { number } from "./App";
 import { AreaTools } from "./AreaTools";
+import { HeatMap, useHeat, type HeatAt } from "./HeatMap";
 import { Icon } from "./icons";
 import { ACCEPT, ImportDialog, useImport } from "./Import";
 import { Measure } from "./Measure";
@@ -83,8 +84,9 @@ export function Editor({ id, leave, onLoggedOut }: {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [connected, setConnected] = useState(true);
   const [files, setFiles] = useState<File[]>([]);
-  const [panel, setPanel] = useState<"tunnel" | "measure" | "section" | "scan" | "area" | "move" | null>(null);
+  const [panel, setPanel] = useState<"tunnel" | "measure" | "section" | "heat" | "scan" | "area" | "move" | null>(null);
   const [cut, setCut] = useState<SectionAt | null>(null);
+  const [heat, setHeat] = useState<HeatAt | null>(null);
   const [menu, setMenu] = useState<MenuAt | null>(null);
   const [navigation, setNavigation] = useState(remembered);
   const latest = useRef<Project | null>(null);
@@ -101,6 +103,7 @@ export function Editor({ id, leave, onLoggedOut }: {
   const unapplied = useRef<Unapplied | null>(null);
 
   const section = useSection(project, cut, view);
+  const heated = useHeat(project, heat, view);
 
   const show = useCallback((next: Project) => {
     // Answers can overtake each other; an older state never replaces a newer one.
@@ -372,6 +375,10 @@ export function Editor({ id, leave, onLoggedOut }: {
     setCut(null);
     if (panel === "section") setPanel(null);
   };
+  const endHeat = () => {
+    setHeat(null);
+    if (panel === "heat") setPanel(null);
+  };
   const busy = queued || running(task);
   const choose = (chosen: FileList | null) => {
     if (!chosen?.length) return;
@@ -395,7 +402,7 @@ export function Editor({ id, leave, onLoggedOut }: {
       <header className="toolbar">
         <a href="#/" className="tool" title="All projects"><Icon name="timeline-back" /></a>
         <h1>{project.name}</h1>
-        <button className="tool" onClick={() => picker.current!.click()} disabled={busy}>
+        <button className="tool named" title="Import a scan or a CAD file" onClick={() => picker.current!.click()} disabled={busy}>
           <Icon name="import" /> Import
         </button>
         <button
@@ -424,10 +431,10 @@ export function Editor({ id, leave, onLoggedOut }: {
           onClick={() => navigate({ orthographic: !orthographic })}>
           <Icon name={orthographic ? "ortho" : "perspective"} />
         </button>
-        <button className="tool" aria-pressed={panel === "measure"} title="Measure (I)" onClick={() => toggle("measure")}>
+        <button className="tool named" aria-pressed={panel === "measure"} title="Measure (I)" onClick={() => toggle("measure")}>
           <Icon name="measure" /> Measure
         </button>
-        <button className="tool" aria-pressed={!!cut} title="Section view" disabled={!project.bounds && !cut}
+        <button className="tool named" aria-pressed={!!cut} title="Section view" disabled={!project.bounds && !cut}
           onClick={() => {
             if (panel === "section") return endSection();
             if (!cut) setCut(newSection(project));
@@ -435,18 +442,22 @@ export function Editor({ id, leave, onLoggedOut }: {
           }}>
           <Icon name="section" /> Section
         </button>
-        <button className="tool" aria-pressed={panel === "scan"} title="Check, repair, scale and orient a scan"
+        <button className="tool named" aria-pressed={panel === "heat" || !!heat} title="Colour a part by its deviation or wall thickness"
+          onClick={() => (panel === "heat" ? endHeat() : setPanel("heat"))}>
+          <Icon name="deviation" /> Heat map
+        </button>
+        <button className="tool named" aria-pressed={panel === "scan"} title="Check, repair, scale and orient a scan"
           onClick={() => toggle("scan")}>
           <Icon name="repair" /> Scan tools
         </button>
-        <button className="tool" aria-pressed={panel === "move"} title="Move, turn and scale a part (M)" onClick={() => toggle("move")}>
+        <button className="tool named" aria-pressed={panel === "move"} title="Move, turn and scale a part (M)" onClick={() => toggle("move")}>
           <Icon name="move" /> Move
         </button>
-        <button className="tool" aria-pressed={panel === "area"} title="Select an area of a scan"
+        <button className="tool named" aria-pressed={panel === "area"} title="Select an area of a scan"
           onClick={() => toggle("area")}>
           <Icon name="brush" /> Select area
         </button>
-        <button className="tool" aria-pressed={panel === "tunnel"} onClick={() => toggle("tunnel")}>
+        <button className="tool named" aria-pressed={panel === "tunnel"} title="Wind tunnel" onClick={() => toggle("tunnel")}>
           <Icon name="wind-tunnel" /> Wind tunnel
         </button>
         <span className="spacer" />
@@ -516,13 +527,14 @@ export function Editor({ id, leave, onLoggedOut }: {
       </aside>
 
       <Viewport project={project} selected={selected} onSelect={setSelected} view={view} navigation={navigation}
+        heat={heat && { kind: heat.kind, result: heated }}
         onMenu={(at) => {
           setSelected(at.part);
           setMenu(at);
         }}
         onError={(text) => setNotice({ text, kind: "error" })} />
       {panel === "tunnel" && <Simulations project={project} part={part} onClose={close} onError={fail} />}
-      {panel === "measure" && <Measure project={project} section={section.plane} view={view} onClose={close} />}
+      {panel === "measure" && <Measure project={project} section={section.plane} view={view} onRun={run} onClose={close} />}
       {panel === "scan" && (
         <ScanTools project={project} part={part} section={section.plane} view={view} onRun={run} onClose={close} />
       )}
@@ -534,6 +546,10 @@ export function Editor({ id, leave, onLoggedOut }: {
       )}
       {panel === "section" && cut && (
         <Section project={project} at={cut} result={section.result} onChange={setCut} onClose={endSection} />
+      )}
+
+      {panel === "heat" && (
+        <HeatMap project={project} selected={selected} at={heat} result={heated} onChange={setHeat} onClose={endHeat} />
       )}
 
       <div className="notices">

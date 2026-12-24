@@ -55,6 +55,16 @@ class Look(BaseModel):
     height: Annotated[float, Field(gt=0, le=1e9)]
 
 
+class Pick(BaseModel):
+    """A click: the ray from the eye through the pixel. The engine finds what it hits."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    origin: Vector
+    direction: Vector
+    pick: Literal["auto", "point", "body"] = "auto"
+    tolerance: Annotated[float, Field(gt=0, le=1e6)]
+
+
 class _Action(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     #: What the browser may see of the engine's answer.
@@ -257,6 +267,27 @@ class ThickenSurface(_Action):
     reports = ("id",)
 
 
+class KeepDimension(_Action):
+    """A measurement stays in the view and follows its parts. As in the desktop application this is
+    saved with the project, but it is no step of the history."""
+
+    action: Literal["keep_dimension"]
+    picks: Annotated[list[Pick], Field(min_length=1, max_length=2)]
+    section: Plane | None = None
+    show: Literal["distance", "angle", "thickness", "radius", "length"]
+
+
+class RemoveDimension(_Action):
+    action: Literal["remove_dimension"]
+    dimension: PartId
+
+
+class RemoveDimensions(_Action):
+    """All of them."""
+
+    action: Literal["remove_dimensions"]
+
+
 class _Task(BaseModel):
     """Takes seconds to minutes, so it runs beside the actions (Sessions.begin)."""
 
@@ -334,6 +365,9 @@ Action = Annotated[
     | ClearSelection
     | OffsetSurface
     | ThickenSurface
+    | KeepDimension
+    | RemoveDimension
+    | RemoveDimensions
     | Undo
     | Redo,
     Field(discriminator="action"),
@@ -400,6 +434,12 @@ def to_command(action: _Action, project: str, store: Store, state: dict) -> tupl
             return "surface.offset", {"id": action.part, "distance": action.distance}
         case ThickenSurface():
             return "surface.thicken", {"id": action.part, "thickness": action.thickness, "side": action.side}
+        case KeepDimension():
+            return "inspect.add_dimension", action.model_dump(include={"picks", "section", "show"})
+        case RemoveDimension():
+            return "inspect.remove_dimension", {"id": action.dimension}
+        case RemoveDimensions():
+            return "inspect.remove_dimension", {"all": True}
         case Undo():
             return "edit.undo", {}
         case Redo():

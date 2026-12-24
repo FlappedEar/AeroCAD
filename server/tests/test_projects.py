@@ -660,6 +660,84 @@ def test_a_section_shows_curves_and_changes_nothing(api):
     assert error(cut(origin=[0.0, 0.0])) == (422, "invalid_request")
 
 
+def test_a_dimension_is_kept_with_the_project(start, settings):
+    api = start(settings)
+    before = api.with_scan()
+    id = before["id"]
+    assert before["dimensions"] == []
+
+    def pick(x, y, **more):
+        return {"origin": [x, y, 500.0], "direction": [0.0, 0.0, -1.0], "tolerance": 0.5, **more}
+
+    def keep(*picks, revision, show="distance"):
+        return api.command(id, revision, action="keep_dimension", picks=list(picks), section=None, show=show)
+
+    kept = api.ok(keep(pick(0.0, 0.0), pick(20.0, 5.0), revision=1))["project"]
+    [dimension] = kept["dimensions"]
+    assert dimension["unit"] == "mm" and dimension["value"] > 20 and dimension["pointB"][:2] == [20, 5]
+    assert set(dimension) == {"id", "show", "value", "unit", "pointA", "pointB"}
+    # A change of the project that waits to be saved, but no step to undo.
+    assert kept["revision"] == 2 and kept["dirty"] and kept["history"] == before["history"]
+
+    for refused in (
+        keep(pick(0.0, 0.0), revision=2, show="thickness"),  # an open scan
+        keep(pick(5000.0, 0.0), revision=2, show="length"),
+        api.command(id, 2, action="remove_dimension", dimension=99),
+    ):
+        assert error(refused) == (422, "command_failed")
+    for bad in (
+        keep(revision=2),
+        keep(pick(0.0, 0.0), revision=2, show="volume"),
+        keep(pick(0.0, 0.0, part=1), revision=2),
+        api.command(id, 2, action="remove_dimension"),
+    ):
+        assert error(bad) == (422, "invalid_request")
+    assert api.get(id) == kept
+
+    # It moves with the part, keeps its value there, and is in the saved file.
+    part = before["parts"][0]["id"]
+    api.ok(api.command(id, 2, action="set_visible", part=part, visible=False))
+    api.ok(api.save(id, 3))
+    start.stop(api)
+    api = start(settings)
+    saved = api.get(id)
+    assert [d["value"] for d in saved["dimensions"]] == [dimension["value"]]
+    api.ok(api.command(id, 3, action="remove", part=part))
+    gone = api.get(id)["dimensions"][0]
+    assert gone["error"] and "value" not in gone
+    left = api.ok(api.command(id, 4, action="remove_dimensions"))["project"]
+    assert left["dimensions"] == []
+
+
+def test_a_heat_map_changes_nothing(api):
+    id = api.with_scan()["id"]
+    part = api.get(id)["parts"][0]["id"]
+    api.ok(api.command(id, 1, action="duplicate", part=part))
+    copy = api.get(id)["parts"][1]["id"]
+    turn = {"axis": [0.0, 0.0, 1.0], "angle": 0.0, "scale": 1.0}
+    api.ok(api.command(id, 2, action="move", part=copy, translate=[0.0, 0.0, -2.0], **turn))
+    before = api.get(id)
+
+    def heat(kind, revision=3, of=part, **fields):
+        return api.http.post(
+            f"/api/v1/projects/{id}/parts/{of}/{kind}", json={"expectedRevision": revision, **fields}
+        )
+
+    layout, data = read_mesh(heat("deviation", reference=copy, tolerance=1.0))
+    assert layout["part"] == part and layout["valueBytes"] > 0
+    assert len(data) == sum(layout[k] for k in ("positionBytes", "indexBytes", "segmentBytes", "valueBytes"))
+    assert -2.001 < layout["stats"]["min"] <= layout["stats"]["max"] < 2.001
+    assert 0 <= layout["withinTolerance"] < 100
+    assert api.get(id) == before
+
+    assert error(heat("deviation", reference=part, tolerance=1.0)) == (422, "command_failed")
+    assert error(heat("deviation", reference=99, tolerance=1.0)) == (422, "command_failed")
+    assert error(heat("thickness")) == (422, "command_failed")  # an open scan
+    assert error(heat("thickness", revision=2)) == (409, "stale_revision")
+    assert error(heat("deviation", reference=copy, tolerance=0.0)) == (422, "invalid_request")
+    assert error(heat("deviation", tolerance=1.0)) == (422, "invalid_request")
+
+
 def test_events_tell_other_tabs(api):
     state = api.with_scan()
     id = state["id"]

@@ -5,8 +5,9 @@
 
 import * as THREE from "three";
 import { toCreasedNormals } from "three/addons/utils/BufferGeometryUtils.js";
-import type { Bounds, Cut, Look, Mesh, OnScreen, Plane, Ray, Vec3 } from "./api";
+import type { Bounds, Cut, Heat, Look, Mesh, OnScreen, Plane, Ray, Vec3 } from "./api";
 import { Gizmo } from "./gizmo";
+import { heatColors, type HeatKind, type Range } from "./heat";
 import { dragMove, type Move, type Scheme } from "./navigation";
 import { isStill, matrixOf, type Placement } from "./placement";
 
@@ -49,7 +50,8 @@ export type Stroke = {
   done: (path: OnScreen[], view: Look) => void;
 };
 /** Drawn over the model: points, and a line with its text. */
-export type Marks = { points: Vec3[]; line?: { from: Vec3; to: Vec3; text: string } };
+export type Line = { from: Vec3; to: Vec3; text: string };
+export type Marks = { points: Vec3[]; line?: Line };
 type Colors = Record<"body" | "mesh" | "selected" | "region" | "edge" | "cut" | "gridMinor" | "gridMajor", THREE.Color>;
 
 export class View {
@@ -83,6 +85,8 @@ export class View {
   private size = 300;
   private readonly parts = new Map<number, Shown>();
   private readonly selections = new Map<number, Selection>();
+  /** Drawn in place of its part. */
+  private heat: { part: number; mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>; values: Float32Array; error: number; settled: THREE.Matrix4 } | null = null;
   private grid: THREE.Group | null = null;
   private bounds = new THREE.Sphere(new THREE.Vector3(), 100);
   /** Distance used where the pointer is over nothing. */
@@ -102,6 +106,8 @@ export class View {
   private cutPick: THREE.Mesh<THREE.BufferGeometry, THREE.Material[]> | null = null;
   private readonly marks = document.createElementNS(SVG, "svg");
   private marked: Marks = { points: [] };
+  /** Dimensions that stay in the view. */
+  private kept: Line[] = [];
 
   constructor(private readonly host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -134,6 +140,7 @@ export class View {
     for (const id of [...this.parts.keys()]) this.removePart(id);
     for (const id of [...this.selections.keys()]) this.setSelection(id, null);
     this.showCut(null);
+    this.showHeat(null);
     this.renderer.dispose();
     this.renderer.domElement.remove();
     this.marks.remove();
@@ -144,15 +151,7 @@ export class View {
   setPart(id: number, data: Mesh, color: string) {
     this.removePart(id);
     const { layout } = data;
-    let geometry = new THREE.BufferGeometry();
-    geometry.setAttribute("position", new THREE.BufferAttribute(data.positions, 3));
-    geometry.setIndex(new THREE.BufferAttribute(data.indices, 1));
-    const flat = !layout.exact && layout.sourceTriangles <= FLAT_LIMIT;
-    if (layout.exact) geometry = toCreasedNormals(geometry, Math.PI / 6);
-    else if (!flat) geometry.computeVertexNormals();
-
-    // Scans are open surfaces, so both sides are drawn.
-    const material = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, flatShading: flat });
+    const { geometry, material } = surface(data);
     // Moves the surface back a little, so edges on it are not half hidden.
     if (layout.segmentCount) Object.assign(material, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
     const mesh = new THREE.Mesh(geometry, material);
@@ -224,10 +223,56 @@ export class View {
   }
 
   private placeSelection(id: number) {
-    const [part, selection] = [this.parts.get(id), this.selections.get(id)];
-    if (!part || !selection) return;
+    const [part, selection, heat] = [this.parts.get(id), this.selections.get(id), this.heat];
+    if (!part) return;
+    // The heat map takes the place of the surface, and the part keeps its edges.
+    const hot = heat?.part === id;
+    part.mesh.material.visible = !hot;
+    if (hot) heat.mesh.visible = part.mesh.visible;
+    if (!selection) return;
     selection.mesh.visible = part.mesh.visible;
-    selection.lift.value = Math.max(part.error, selection.error);
+    selection.lift.value = Math.max(hot ? heat.error : part.error, selection.error);
+  }
+
+  /** Draws a part with colours in place of its own one. They come with `colorHeat`. */
+  showHeat(data: Heat | null) {
+    const old = this.heat;
+    if (!old && !data) return;
+    this.heat = null;
+    if (old) {
+      old.mesh.removeFromParent();
+      old.mesh.geometry.dispose();
+      old.mesh.material.dispose();
+      this.placeSelection(old.part);
+    }
+    if (data) {
+      const { layout, values } = data;
+      const plain = new THREE.BufferGeometry();
+      plain.setAttribute("value", new THREE.BufferAttribute(values, 1));
+      const { geometry, material } = surface(data, plain);
+      Object.assign(material, { vertexColors: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.position.set(...layout.origin);
+      mesh.visible = false; // as its part, which may not be loaded yet
+      this.scene.add(mesh);
+      const error = layout.triangleCount < layout.sourceTriangles ? edgeLength(data) : 0;
+      this.heat = { part: layout.part, mesh, values: geometry.getAttribute("value").array as Float32Array, error, settled: new THREE.Matrix4() };
+      this.placeSelection(layout.part);
+      this.putAll();
+    }
+    this.host.dataset.heat = data ? String(data.layout.triangleCount) : ""; // for browser tests
+    this.clipParts();
+  }
+
+  colorHeat(kind: HeatKind, range: Range) {
+    if (!this.heat) return;
+    this.heat.mesh.geometry.setAttribute("color", new THREE.BufferAttribute(heatColors(this.heat.values, kind, range), 3));
+    this.requestFrame();
+  }
+
+  /** What moves with a part, besides the part. */
+  private onto(part: number) {
+    return [this.parts.get(part), this.selections.get(part), this.heat?.part === part ? this.heat : undefined];
   }
 
   /** Shows a part where the Move tool has put it, with handles to go on. Null ends the tool. */
@@ -240,13 +285,14 @@ export class View {
   /** The placement is on its way to the server. The mesh stays there until the new one arrives. */
   settle(part: number, at: Placement, center: Vec3) {
     const matrix = matrixOf(at, new THREE.Vector3(...center));
-    for (const shown of [this.parts.get(part), this.selections.get(part)]) shown?.settled.premultiply(matrix);
+    for (const shown of this.onto(part)) shown?.settled.premultiply(matrix);
+    this.kept = []; // they come again with the new state of the project
     this.putAll();
   }
 
   /** The server has refused it. */
   unsettle(part: number) {
-    for (const shown of [this.parts.get(part), this.selections.get(part)]) shown?.settled.identity();
+    for (const shown of this.onto(part)) shown?.settled.identity();
     this.putAll();
   }
 
@@ -265,6 +311,7 @@ export class View {
     };
     for (const [id, { mesh, edges, pick, settled }] of this.parts) put(id, settled, mesh, edges, pick);
     for (const [id, { mesh, settled }] of this.selections) put(id, settled, mesh);
+    if (this.heat) put(this.heat.part, this.heat.settled, this.heat.mesh);
     // The cut belongs to where the parts were.
     const still = !moving || isStill(moving.at);
     if (this.cutSurface) this.cutSurface.visible = still;
@@ -319,6 +366,7 @@ export class View {
     for (const { mesh, edges, pick } of this.parts.values())
       for (const o of [mesh, edges, pick]) if (o) (o.material as THREE.Material).clippingPlanes = this.clipping;
     for (const { mesh } of this.selections.values()) mesh.material.clippingPlanes = this.clipping;
+    if (this.heat) this.heat.mesh.material.clippingPlanes = this.clipping;
     this.requestFrame();
   }
 
@@ -397,6 +445,12 @@ export class View {
   /** Replaces what is drawn over the model. */
   mark(marks: Marks) {
     this.marked = marks;
+    this.requestFrame();
+  }
+
+  /** Dimensions that are drawn until others replace them. */
+  keep(lines: Line[]) {
+    this.kept = lines;
     this.requestFrame();
   }
 
@@ -936,7 +990,9 @@ export class View {
   /** In front of the model and always the same size, so a measurement inside a part stays readable. */
   private drawMarks(camera: THREE.Camera & { near: number }) {
     const { points, line } = this.marked;
-    if (!points.length && !line && !this.moving && !this.path && !this.brush && !this.marks.childElementCount) return;
+    // A part on the move takes its dimensions along only once the server has measured them again.
+    const kept = !this.moving || isStill(this.moving.at) ? this.kept : [];
+    if (!points.length && !line && !kept.length && !this.moving && !this.path && !this.brush && !this.marks.childElementCount) return;
     const { clientWidth: width, clientHeight: height } = this.host;
     const seen = (p: Vec3) => new THREE.Vector3(...p).applyMatrix4(camera.matrixWorldInverse);
     const pixel = (p: THREE.Vector3) => {
@@ -952,7 +1008,7 @@ export class View {
     }
     if (this.brush) shapes.push(shape("circle", { cx: this.brush.x, cy: this.brush.y, r: this.brush.radius }));
     if (this.brush) shapes.at(-1)!.classList.add("brush");
-    if (line) {
+    const draw = (line: Line, name = "") => {
       const ends = [seen(line.from), seen(line.to)] as const;
       const [a, b] = ends;
       if (a.z <= limit || b.z <= limit) {
@@ -960,11 +1016,14 @@ export class View {
         for (const [end, other] of [[a, b], [b, a]] as const)
           if (end.z > limit) end.lerp(other, (end.z - limit) / (end.z - other.z));
         const [[x1, y1], [x2, y2]] = [pixel(a), pixel(b)];
-        shapes.push(shape("line", { x1, y1, x2, y2 }));
-        shapes.push(shape("text", { x: (x1 + x2) / 2, y: (y1 + y2) / 2 - 8 }, line.text));
+        const drawn = [shape("line", { x1, y1, x2, y2 }), shape("text", { x: (x1 + x2) / 2, y: (y1 + y2) / 2 - 8 }, line.text)];
+        if (name) for (const s of drawn) s.classList.add(name);
+        shapes.push(...drawn);
       }
-    }
-    for (const p of points.map(seen))
+    };
+    for (const l of kept) draw(l, "kept");
+    if (line) draw(line);
+    for (const p of [...kept.flatMap(({ from, to }) => [from, to]), ...points].map(seen))
       if (p.z <= limit) shapes.push(shape("circle", { cx: pixel(p)[0], cy: pixel(p)[1], r: 4 }));
     if (this.moving?.handles) shapes.push(...this.gizmo.shapes(this.middle()));
     this.marks.replaceChildren(...shapes);
@@ -996,6 +1055,17 @@ function shape(name: string, attributes: Record<string, number>, text = "") {
   for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value.toFixed(1));
   element.textContent = text;
   return element;
+}
+
+/** What a part is drawn with. `geometry` can bring more attributes. */
+function surface({ layout, positions, indices }: Mesh, geometry = new THREE.BufferGeometry()) {
+  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+  const flat = !layout.exact && layout.sourceTriangles <= FLAT_LIMIT;
+  if (layout.exact) geometry = toCreasedNormals(geometry, Math.PI / 6);
+  else if (!flat) geometry.computeVertexNormals();
+  // Scans are open surfaces, so both sides are drawn.
+  return { geometry, material: new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, flatShading: flat }) };
 }
 
 /** The rotation of a camera that looks at the model from a direction, upright. */

@@ -26,11 +26,12 @@ Every request may carry an `id`, which the response repeats. Responses have `ok`
 | `op` | Fields | Answer |
 |---|---|---|
 | `hello` | | protocol, build stamp, project format, units, up axis |
-| `state` | | `project.info`, parts with a `geometry` digest and `selection` (`triangles`, `area`, `digest`) and `fit` (`maxDeviation`, `tolerance`, `withinTolerance`) or null and `unlikelySize`, bounds, undo history, `isolation` (`id`, `hidden`) or null |
+| `state` | | `project.info`, parts with a `geometry` digest and `selection` (`triangles`, `area`, `digest`) and `fit` (`maxDeviation`, `tolerance`, `withinTolerance`) or null and `unlikelySize`, bounds, undo history, `dimensions` as `inspect.dimensions` measures them, `isolation` (`id`, `hidden`) or null |
 | `execute` | `name`, `params`, optional `then` | result of the engine command. `then` lists more commands (`name`, `params`); all of them become one step of the history, and when one fails none is kept |
 | `prepareRun` | `params` of `simulation.run` | writes the OpenFOAM case into `AEROCAD_CFD_DIR` and starts nothing |
 | `measure` | `picks`: one or two rays (`origin`, `direction`, `tolerance`, `pick`); `section` or null | `inspect.measure` of the first visible surface each ray hits |
 | `face` | `part`, `origin`, `direction`, `section` or null, `mode` and what else `part.face_orientation` takes | the result of that command for the face that the ray hits on this part |
+| `heat` | `name` (`inspect.deviation` or `inspect.thickness`), `params`, `maxTriangles` | the part as a mesh buffer with a value per vertex, and the statistics of that command |
 | `section` | `origin`, `normal` | curves of the cut and their closed surface as a mesh buffer, `parts` with length, area and number of surface triangles, which follow each other in the order of `parts` |
 | `selection` | `part`, `maxTriangles` | the selected triangles of a part as a mesh buffer, reduced when there are more |
 | `begin` | `name` (`document.import`, `surface.fit_selection` or `surface.fit_regions`), `params` | starts to read the file or to compute the surface; `triangles` that it is fitted to |
@@ -48,6 +49,9 @@ starts.
 browser sends them ([API](api.md#selecting-an-area)). The worker looks up the points on the original mesh and hands the
 triangles under them to the engine, so a stroke does not search a big scan again for every point.
 
+`inspect.add_dimension` takes `picks` and `section` like `measure` in place of `a` and `b`. The kept dimensions are measured
+again only when a part they belong to has changed.
+
 A file is read and a surface computed on a thread of its own, as the desktop application does, and requests are
 answered meanwhile. After a fit `finish` compares the scan, the selection and the options with those that were fitted. When they
 are the same, the command takes the result and is one step of the history; otherwise it is refused and nothing changes.
@@ -57,13 +61,14 @@ The worker also remembers which part is isolated, by the same rules as the deskt
 
 ## Mesh buffers
 
-Three blocks without padding; the layout has their sizes:
+Three blocks without padding, or four for a heat map; the layout has their sizes:
 
 | Block | Size | Decoded |
 |---|---|---|
 | Positions | `positionBytes` | `vertexCount` × 3 float32 |
 | Triangles | `indexBytes` | `triangleCount` × 3 uint32 |
 | Line ends | `segmentBytes` | `segmentCount` × 2 × 3 float32 |
+| Values (heat map only) | `valueBytes` | `vertexCount` float32, NaN = no value |
 
 Positions are relative to `origin` (double precision, mm, Z up), so detail survives float32 for parts far from the
 document origin.

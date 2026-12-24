@@ -40,6 +40,7 @@ CHECKS = (
 )
 
 
+DIMENSION = ("id", "show", "value", "unit", "pointA", "pointB", "error")
 PLACEMENT = ("translate", "axis", "angle", "scale")
 
 
@@ -70,7 +71,7 @@ def _identity(state: dict) -> list:
         [p["id"], p["name"], p["kind"], p["visible"], p["color"]]
         + ([p["triangles"], p["geometry"], p["selection"]] if p["kind"] == "imported" else [])
         for p in state["parts"]
-    ]
+    ] + [[d["show"], d["a"], d.get("b")] for d in state["dimensions"]]
 
 
 class Session:
@@ -360,6 +361,10 @@ class Sessions:
             "upAxis": "Z",
             "bounds": s.state["bounds"],
             "parts": [_public_part(p) for p in s.state["parts"]],
+            "dimensions": [
+                {k: self.public(d[k]) if k == "error" else d[k] for k in DIMENSION if k in d}
+                for d in s.state["dimensions"]
+            ],
             "isolated": s.state["isolation"] and s.state["isolation"]["id"],
             "history": history,
             "viewers": len(s.listeners),
@@ -411,7 +416,7 @@ class Sessions:
             raise self.lost(s, e) from e
         message = self.public(str(failed))
         # state["project"] is left out: a refused import marks the document as modified.
-        if failed and all(state[k] == before[k] for k in ("parts", "history", "bounds")):
+        if failed and all(state[k] == before[k] for k in ("parts", "history", "bounds", "dimensions")):
             raise ApiError(422, "command_failed", message)
         # A command can fail after changing the document (the timeline could not follow a
         # source change). That is a new revision too, or other tabs would miss it.
@@ -622,6 +627,10 @@ class Sessions:
 
     async def measure(self, project: str, picks: list[dict], section: dict | None, expected: int) -> dict:
         return (await self._look(project, expected, "measure", picks=picks, section=section))[0]
+
+    async def heat(self, project: str, name: str, params: dict, expected: int) -> tuple[dict, bytes]:
+        """A part with a value at every vertex, to draw instead of the part."""
+        return await self._look(project, expected, "heat", name=name, params=params, maxTriangles=LEVELS[2])
 
     async def face(self, project: str, part: int, fields: dict, expected: int) -> dict:
         """The placement that lays the clicked face on the ground, or turns it to the front."""

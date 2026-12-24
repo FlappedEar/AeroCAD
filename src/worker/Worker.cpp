@@ -259,6 +259,15 @@ Json Worker::run(const std::string& name, Json params)
     }
     if ((name == "selection.pick_region" || name == "selection.brush") && params.contains("path"))
         params = onSurface(name, std::move(params));
+    if (name == "inspect.add_dimension" && params.contains("picks")) {
+        const Json section = params.value("section", Json());
+        const auto cut = section.is_null() ? std::nullopt : std::optional(toPlane(section));
+        const Json picks = params.at("picks");
+        Json of{{"show", params.at("show")}, {"a", pick(picks.at(0), cut)}};
+        if (picks.size() > 1)
+            of["b"] = pick(picks.at(1), cut);
+        params = std::move(of);
+    }
     const Isolation* before = isolation();
     const std::uint64_t ending = before != nullptr ? before->step : 0;
     Json data = execute(m_session, name, params);
@@ -393,6 +402,27 @@ Json Worker::fitOf(const model::Part& part) const
     return out;
 }
 
+/// The dimensions kept in the view with their values now. Measured again only when a part they
+/// belong to has changed: this is asked for after every command.
+const Json& Worker::dimensions()
+{
+    std::string measured;
+    for (const auto& d : m_session.inspect().dimensions()) {
+        measured += std::to_string(d.id) + d.show;
+        for (const Json* of : {&d.a, &d.b}) {
+            measured += of->dump();
+            const auto id = of->is_object() ? of->value("part", model::PartId{0}) : model::PartId{0};
+            if (const model::Part* part = m_session.document().part(id))
+                measured += digestOf(*part);
+        }
+    }
+    if (measured != m_measured) {
+        m_dimensions = execute(m_session, "inspect.dimensions").at("dimensions");
+        m_measured = std::move(measured);
+    }
+    return m_dimensions;
+}
+
 Json Worker::state()
 {
     const Json info = execute(m_session, "project.info");
@@ -407,7 +437,7 @@ Json Worker::state()
         kept.insert(m_geometry.extract(id));
     }
     m_geometry = std::move(kept); // removed parts must not keep their meshes alive
-    std::erase_if(m_reduced, [this](const auto& entry) { return !m_geometry.contains(entry.first); });
+    std::erase_if(m_reduced, [this](const auto& entry) { return !m_geometry.contains(entry.first.first); });
     std::erase_if(m_selected, [this](const auto& entry) { return !m_geometry.contains(entry.first); });
     Json isolated = nullptr;
     if (const Isolation* on = isolation())
@@ -415,8 +445,21 @@ Json Worker::state()
     return {{"project", info},
             {"isolation", std::move(isolated)},
             {"parts", std::move(parts)},
+            {"dimensions", dimensions()},
             {"bounds", execute(m_session, "document.bounds").at("bounds")},
             {"history", execute(m_session, "edit.history")}};
+}
+
+/// The mesh of a part to draw, with at most `budget` triangles (0 = all). Exact (B-rep) parts keep
+/// their tessellation, like in the desktop viewport.
+std::shared_ptr<const core::TriangleMesh> Worker::shownMesh(const model::Part& part, std::size_t budget)
+{
+    if (!part.mesh || budget == 0 || part.shape || part.mesh->triangleCount() <= budget)
+        return part.mesh;
+    Reduced& reduced = m_reduced[{part.id, budget}];
+    if (!reduced.mesh || reduced.source.lock() != part.mesh)
+        reduced = {part.mesh, std::make_shared<const core::TriangleMesh>(core::decimateToTarget(*part.mesh, budget))};
+    return reduced.mesh;
 }
 
 Frame Worker::mesh(const Json& request)
@@ -427,15 +470,7 @@ Frame Worker::mesh(const Json& request)
     if (part == nullptr)
         throw std::runtime_error("No part with id " + std::to_string(id));
     static const core::TriangleMesh kEmpty;
-    std::shared_ptr<const core::TriangleMesh> shown = part->mesh;
-    // Exact (B-rep) parts keep their tessellation, like the desktop viewport.
-    if (shown && budget != 0 && !part->shape && shown->triangleCount() > budget) {
-        Reduced& reduced = m_reduced[id];
-        if (!reduced.mesh || reduced.budget != budget || reduced.source.lock() != part->mesh)
-            reduced = {part->mesh, budget,
-                       std::make_shared<const core::TriangleMesh>(core::decimateToTarget(*part->mesh, budget))};
-        shown = reduced.mesh;
-    }
+    const std::shared_ptr<const core::TriangleMesh> shown = shownMesh(*part, budget);
     MeshBuffer buffer = packMesh(shown ? *shown : kEmpty, part->edgeSegments);
     const std::size_t source = part->mesh ? part->mesh->triangleCount() : 0;
     buffer.layout["part"] = id;
@@ -476,6 +511,61 @@ Frame Worker::selection(const Json& request)
         chosen = core::decimateToTarget(chosen, budget);
     MeshBuffer buffer = packMesh(chosen, {});
     buffer.layout["sourceTriangles"] = source;
+    Frame frame;
+    frame.header["data"] = std::move(buffer.layout);
+    frame.payload = std::move(buffer.bytes);
+    return frame;
+}
+
+/// A part with its distance to another one, or its wall thickness, at every vertex. Computed on the
+/// original mesh; a reduced one takes the values from the nearest point of that.
+Frame Worker::heat(const Json& request)
+{
+    const std::string name = request.at("name").get<std::string>();
+    if (name != "inspect.deviation" && name != "inspect.thickness")
+        throw std::runtime_error("Not a heat map: " + name);
+    auto& inspect = m_session.inspect();
+    const Json found = execute(m_session, name, request.at("params"));
+    const commands::HeatMap map = inspect.heatMap();
+    inspect.setHeatMap({}); // the browser keeps it
+    const model::Part& part = *m_session.document().part(map.part);
+    const auto shown = shownMesh(part, request.value("maxTriangles", std::size_t{0}));
+    const std::vector<double>& exact = *map.values;
+    std::vector<float> values(shown->vertexCount(), std::numeric_limits<float>::quiet_NaN());
+    if (shown == part.mesh) {
+        std::ranges::transform(exact, values.begin(), [](double v) { return static_cast<float>(v); });
+    } else {
+        const auto original = inspect.bvh(part.mesh);
+        const auto& vertices = part.mesh->vertices();
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            const auto at = original->closestPoint(shown->vertices()[i]);
+            if (!at)
+                continue;
+            const auto& corners = part.mesh->triangles()[at->triangle];
+            double sum = 0.0;
+            double weight = 0.0;
+            double whole = 0.0;
+            for (std::size_t k = 0; k < 3; ++k) {
+                // The share of a corner is the area between the point and the side across from it.
+                const core::Vec3& from = vertices[corners[(k + 1) % 3]];
+                const core::Vec3& to = vertices[corners[(k + 2) % 3]];
+                const double share = (from - at->point).cross(to - at->point).length();
+                whole += share;
+                if (!std::isfinite(exact[corners[k]]))
+                    continue;
+                sum += exact[corners[k]] * share;
+                weight += share;
+            }
+            if (weight > 0.5 * whole) // near corners that have a value
+                values[i] = static_cast<float>(sum / weight);
+        }
+    }
+    MeshBuffer buffer = packMesh(*shown, {}, {}, &values);
+    for (const char* key : {"part", "stats", "rangeMin", "rangeMax", "noValue", "tolerance", "withinTolerance"})
+        if (found.contains(key))
+            buffer.layout[key] = found.at(key);
+    buffer.layout["sourceTriangles"] = part.mesh->triangleCount();
+    buffer.layout["exact"] = part.shape.has_value();
     Frame frame;
     frame.header["data"] = std::move(buffer.layout);
     frame.payload = std::move(buffer.bytes);
@@ -733,6 +823,8 @@ Frame Worker::handle(const Frame& request)
             response.header["data"] = face(r);
         } else if (op == "section") {
             response = section(toPlane(r));
+        } else if (op == "heat") {
+            response = heat(r);
         } else if (op == "selection") {
             response = selection(r);
         } else if (op == "begin") {

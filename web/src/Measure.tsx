@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Inspect > Measure, as in the desktop application: click one or two things in the view.
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { measure, type Measured, type Measurement, type Pick, type Plane, type Project, type Vec3 } from "./api";
+import { measure, type Command, type CommandResult, type Dimension, type Measured, type Measurement, type Pick, type Plane, type Project, type Shows, type Vec3 } from "./api";
 import { Icon } from "./icons";
-import type { Marks, View } from "./view";
+import type { Line, Marks, View } from "./view";
 
 const FILTERS = { auto: "Face, edge, corner or point", point: "Point", body: "Whole part" };
 const fixed = (value: number) =>
@@ -19,10 +19,28 @@ function marks({ a, b, pointA, pointB, distance, thickness }: Measurement): Mark
   return { points: [a.point, ...(b ? [b.point] : [])] };
 }
 
-export function Measure({ project, section, view, onClose }: {
+const NAMES: Record<Shows, string> = {
+  distance: "Distance", angle: "Angle", thickness: "Wall thickness", radius: "Radius", length: "Length",
+};
+const PREFIX: Record<Shows, string> = { distance: "", angle: "", thickness: "t ", radius: "R ", length: "L " };
+const label = ({ show, value }: Dimension) =>
+  value === undefined ? "not found" : show === "angle" ? `${fixed(value)}°` : `${PREFIX[show]}${mm(value)}`;
+
+/** What can be measured now, as it is drawn. */
+export const dimensionLines = (dimensions: Dimension[]): Line[] =>
+  dimensions.flatMap((d) => (d.pointA && d.pointB ? [{ from: d.pointA, to: d.pointB, text: label(d) }] : []));
+
+/** What "Keep in view" keeps, as in the desktop application. */
+function keeps({ a, b, distance, thickness }: Measurement): Shows | null {
+  if (b) return distance === undefined ? null : "distance";
+  return thickness ? "thickness" : a.radius !== undefined ? "radius" : a.length !== undefined ? "length" : null;
+}
+
+export function Measure({ project, section, view, onRun, onClose }: {
   project: Project;
   section: Plane | null;
   view: RefObject<View | null>;
+  onRun: (command: Command) => Promise<CommandResult | null>;
   onClose: () => void;
 }) {
   const [filter, setFilter] = useState<Pick["pick"]>("auto");
@@ -93,6 +111,8 @@ export function Measure({ project, section, view, onClose }: {
     return () => removeEventListener("keydown", onKey);
   }, [picks, busy, clear, onClose]);
 
+  const show = result && keeps(result);
+  const keep = (what: Shows) => void onRun({ action: "keep_dimension", picks, section, show: what });
   const hint = !picks.length
     ? "Click something in the view."
     : picks.length === 1
@@ -114,7 +134,28 @@ export function Measure({ project, section, view, onClose }: {
       </form>
       <p className={message ? "error" : "muted"} role="status">{busy ? "Measuring…" : message || hint}</p>
       {result && <Result result={result} />}
-      {result && <button onClick={clear}>Clear</button>}
+      {result && (
+        <div className="row">
+          {show && <button className="primary" onClick={() => keep(show)} title="It follows its parts and is saved with the project">Keep in view</button>}
+          {result.angle !== undefined && <button onClick={() => keep("angle")}>Keep angle</button>}
+          <button onClick={clear}>Clear</button>
+        </div>
+      )}
+      {project.dimensions.length > 0 && (
+        <section aria-label="In the view">
+          <h2>In the view</h2>
+          <ul>
+            {project.dimensions.map((d) => (
+              <li key={d.id}>
+                <span className={d.error ? "error" : ""} title={d.error}>{NAMES[d.show]}: {label(d)}</span>
+                <button className="tool" aria-label={`Remove ${NAMES[d.show]} ${label(d)}`} title="Remove from the view"
+                  onClick={() => onRun({ action: "remove_dimension", dimension: d.id })}><Icon name="close" /></button>
+              </li>
+            ))}
+          </ul>
+          {project.dimensions.length > 1 && <button onClick={() => onRun({ action: "remove_dimensions" })}>Remove all</button>}
+        </section>
+      )}
       <p className="muted note">Measured on the original geometry, also while a preview is shown.</p>
     </aside>
   );

@@ -114,3 +114,40 @@ test("a click hits the same point on a preview and on the full scan", async ({ a
     );
   expect((await ask(2)).a.point).toEqual((await ask(0)).a.point);
 });
+
+test("a measurement is kept in the view, saved, and follows the part", async ({ app }) => {
+  await createWithScan(app, "Kept");
+  const view = app.getByTestId("viewport");
+  await expect(view).toHaveAttribute("data-loading", "0");
+  await app.getByRole("button", { name: "Top", exact: true }).first().click();
+  await app.waitForTimeout(500); // the camera arrives
+  await app.keyboard.press("i");
+  const panel = app.getByRole("complementary", { name: "Measure" });
+  await click(app, 0, 0);
+  await click(app, 80, 0);
+  const distance = (await value(app, "Distance")).toFixed(2);
+  await panel.getByRole("button", { name: "Keep in view" }).click();
+  const kept = panel.getByRole("region", { name: "In the view" });
+  await expect(kept.getByRole("listitem")).toHaveText(`Distance: ${distance} mm`);
+  await expect(view.locator(".marks text")).toHaveText([`${distance} mm`]);
+
+  // Without the panel, after a save and a reload.
+  await panel.getByRole("button", { name: "Close" }).click();
+  await expect(view.locator(".marks text")).toHaveText([`${distance} mm`]);
+  await app.getByRole("button", { name: "Save" }).click();
+  await expect(app.getByTestId("save-state")).toContainText("Saved");
+  await app.reload();
+  await expect(view.locator(".marks text")).toHaveText([`${distance} mm`]);
+
+  // It says so when the part is gone.
+  await app.getByTestId("part").getByRole("button", { name: "dome_scan", exact: true }).click();
+  await app.keyboard.press("Delete");
+  await expect(view.locator(".marks text")).toHaveCount(0);
+  await app.keyboard.press("i");
+  await expect(kept.getByRole("listitem")).toHaveText("Distance: not found");
+  await app.keyboard.press("ControlOrMeta+z");
+  await expect(kept.getByRole("listitem")).toHaveText(`Distance: ${distance} mm`);
+  await kept.getByRole("button", { name: /^Remove Distance/ }).click();
+  await expect(kept).toBeHidden();
+  await expect(view.locator(".marks text")).toHaveCount(0);
+});

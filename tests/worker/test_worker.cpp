@@ -518,6 +518,119 @@ TEST_CASE("A click is measured on the original geometry", "[worker]")
     CHECK(measure({down(1, 2)}).at("data").at("a").at("part") == scan);
 }
 
+TEST_CASE("Dimensions follow the parts and are saved", "[worker]")
+{
+    TempDir dir;
+    Worker worker;
+    const auto down = [](double x, double y, const char* pick = "auto") {
+        return Json{{"origin", {x, y, 500.0}}, {"direction", {0, 0, -3}}, {"pick", pick}, {"tolerance", 0.5}};
+    };
+    const auto scan = execute(worker, "document.import", {{"path", kScan}}).at("id");
+    const Json none = state(worker);
+    CHECK(none.at("dimensions") == Json::array());
+    const auto first = execute(worker, "inspect.add_dimension",
+                               {{"picks", {down(-10, 0), down(20, 5)}}, {"section", nullptr}, {"show", "distance"}})
+                           .at("id");
+    const Json kept = state(worker).at("dimensions");
+    REQUIRE(kept.size() == 1);
+    CHECK(kept.at(0).at("a").at("part") == scan);
+    CHECK(kept.at(0).at("pointA").at(0).get<double>() == Catch::Approx(-10));
+    const double value = kept.at(0).at("value").get<double>();
+    CHECK(value > 30);
+    CHECK(state(worker).at("history") == none.at("history")); // no step, as in the desktop application
+
+    // An open scan has no thickness; nothing is kept then, nor for a click beside the parts.
+    for (const Json& picks : {Json::array({down(1, 2)}), Json::array({down(5000, 0)})}) {
+        const Json params{{"picks", picks}, {"section", nullptr}, {"show", "thickness"}};
+        CHECK(ask(worker, {{"id", 1}, {"op", "execute"}, {"name", "inspect.add_dimension"}, {"params", params}})
+                  .header.at("ok") == false);
+    }
+    CHECK(state(worker).at("dimensions") == kept);
+
+    // Saved with the project, next to what else belongs to the view.
+    const std::string file = (dir.path / "kept.aerocad").string();
+    execute(worker, "project.save", {{"path", file}});
+    {
+        Worker other;
+        execute(other, "project.open", {{"path", file}});
+        CHECK(state(other).at("dimensions").at(0).at("value") == kept.at(0).at("value"));
+    }
+
+    // Exact parts are measured again after a change; a dimension says so when its part is gone.
+    const std::string models = std::string(AEROCAD_TEST_DATA_DIR) + "/models/";
+    const auto dome = execute(worker, "document.import", {{"path", models + "dome.step"}}).at("id");
+    execute(worker, "part.transform", {{"id", dome}, {"translate", {0, 0, 200}}});
+    execute(worker, "inspect.add_dimension", {{"picks", {down(1, 2)}}, {"section", nullptr}, {"show", "thickness"}});
+    CHECK(state(worker).at("dimensions").at(1).at("value").get<double>() > 0);
+    execute(worker, "part.remove", {{"id", dome}});
+    const Json gone = state(worker).at("dimensions").at(1);
+    CHECK(gone.contains("error"));
+    CHECK_FALSE(gone.contains("value"));
+    execute(worker, "edit.undo");
+    CHECK(state(worker).at("dimensions").at(1).contains("value"));
+    execute(worker, "inspect.remove_dimension", {{"id", first}});
+    CHECK(state(worker).at("dimensions").size() == 1);
+}
+
+TEST_CASE("A heat map is computed on the original mesh", "[worker]")
+{
+    Worker worker;
+    const auto scan = execute(worker, "document.import", {{"path", kScan}}).at("id");
+    const auto copy = execute(worker, "part.duplicate", {{"id", scan}}).at("id");
+    execute(worker, "part.transform", {{"id", copy}, {"translate", {0, 0, -2}}});
+    const Json before = state(worker);
+    const auto map = [&](const char* name, const Json& params, std::size_t budget) {
+        return ask(worker, {{"id", 1}, {"op", "heat"}, {"name", name}, {"params", params}, {"maxTriangles", budget}});
+    };
+    const auto values = [](const Frame& r) {
+        const Json& m = r.header.at("data");
+        std::vector<float> out(m.at("vertexCount").get<std::size_t>());
+        const auto size = m.at("valueBytes").get<std::size_t>();
+        const auto* from = reinterpret_cast<const unsigned char*>(r.payload.data()) + r.payload.size() - size;
+        REQUIRE(meshopt_decodeVertexBuffer(out.data(), out.size(), sizeof(float), from, size) == 0);
+        return out;
+    };
+    const Json against{{"measured", scan}, {"reference", copy}, {"tolerance", 1.0}};
+    const Frame full = map("inspect.deviation", against, 0);
+    INFO(full.header.dump());
+    REQUIRE(full.header.at("ok") == true);
+    const Json& m = full.header.at("data");
+    CHECK(m.at("part") == scan);
+    CHECK(m.at("triangleCount") == m.at("sourceTriangles"));
+    // Two millimetres up is less than that across a slope, and more nowhere.
+    const Json& stats = m.at("stats");
+    CHECK(std::abs(stats.at("max").get<double>()) <= 2.0 + 1e-6);
+    CHECK(m.at("withinTolerance").get<double>() < 100);
+    const std::vector<float> all = values(full);
+    const auto [low, high] = std::ranges::minmax(all);
+    CHECK(low == Catch::Approx(stats.at("min").get<double>()).margin(1e-5));
+    CHECK(high == Catch::Approx(stats.at("max").get<double>()).margin(1e-5));
+
+    // A reduced mesh shows the values of the original one, and the numbers stay the same.
+    const Frame less = map("inspect.deviation", against, 1000);
+    REQUIRE(less.header.at("ok") == true);
+    CHECK(less.header.at("data").at("triangleCount").get<std::size_t>() <= 1100);
+    CHECK(less.header.at("data").at("stats") == stats);
+    for (const float v : values(less)) {
+        CHECK(v >= low - 1e-5F);
+        CHECK(v <= high + 1e-5F);
+    }
+
+    CHECK(map("inspect.thickness", {{"id", scan}}, 0).header.at("ok") == false); // an open surface
+    CHECK(map("inspect.section", Json::object(), 0).header.at("ok") == false);
+    const auto dome =
+        execute(worker, "document.import", {{"path", std::string(AEROCAD_TEST_DATA_DIR) + "/models/dome.step"}})
+            .at("id");
+    const Frame walls = map("inspect.thickness", {{"id", dome}}, 0);
+    REQUIRE(walls.header.at("ok") == true);
+    CHECK(walls.header.at("data").at("exact") == true);
+    CHECK(walls.header.at("data").at("stats").at("min").get<double>() > 0);
+    CHECK(std::ranges::any_of(values(walls), [](float v) { return v > 0; }));
+
+    execute(worker, "part.remove", {{"id", dome}});
+    CHECK(state(worker).at("parts") == before.at("parts"));
+}
+
 TEST_CASE("A part is turned by the face that a ray hits on it", "[worker]")
 {
     Worker worker;

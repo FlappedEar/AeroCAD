@@ -73,10 +73,15 @@ export type Project = SessionStatus & {
   name: string;
   bounds: Bounds | null;
   parts: Part[];
+  dimensions: Dimension[];
   /** The part that Isolate shows alone. */
   isolated: number | null;
   history: { canUndo: boolean; canRedo: boolean; undoLabel: string; redoLabel: string };
 };
+
+export type Shows = "distance" | "angle" | "thickness" | "radius" | "length";
+/** A measurement that stays in the view and follows its parts. Without a value it cannot be measured any more. */
+export type Dimension = { id: number; show: Shows; value?: number; unit?: "mm" | "deg"; pointA?: Vec3; pointB?: Vec3; error?: string };
 
 export type ProjectEntry = {
   id: string;
@@ -125,6 +130,9 @@ export type Command =
   | { action: "invert_selection" | "clear_selection"; part: number }
   | { action: "offset_surface"; part: number; distance: number }
   | { action: "thicken_surface"; part: number; thickness: number; side: Side }
+  | { action: "keep_dimension"; picks: Pick[]; section: Plane | null; show: Shows }
+  | { action: "remove_dimension"; dimension: number }
+  | { action: "remove_dimensions" }
   | { action: "undo" }
   | { action: "redo" };
 
@@ -424,6 +432,27 @@ export async function fetchSection(id: string, expectedRevision: number, plane: 
   return decodeMesh(new Uint8Array(await response.arrayBuffer()));
 }
 
+export type HeatOrder =
+  | { kind: "deviation"; part: number; reference: number; tolerance: number }
+  | { kind: "thickness"; part: number };
+/** A part with a value in mm for every vertex; NaN where there is none. */
+export type Heat = Mesh<MeshLayout & {
+  part: number;
+  valueBytes: number;
+  stats: { min: number; max: number; mean: number; rms: number };
+  noValue: number;
+  /** In percent, of a deviation. */
+  withinTolerance?: number;
+}> & { values: Float32Array<ArrayBuffer> };
+
+export async function fetchHeat(id: string, expectedRevision: number, order: HeatOrder, signal: AbortSignal): Promise<Heat> {
+  const { kind, part, ...rest } = order.kind === "deviation"
+    ? { kind: order.kind, part: order.part, reference: order.reference, tolerance: order.tolerance }
+    : { kind: order.kind, part: order.part };
+  const response = await call("POST", `/projects/${id}/parts/${part}/${kind}`, { expectedRevision, ...rest }, signal);
+  return decodeMesh<Heat["layout"]>(new Uint8Array(await response.arrayBuffer())) as Promise<Heat>;
+}
+
 async function decodeMesh<Layout extends MeshLayout>(bytes: Uint8Array<ArrayBuffer>): Promise<Mesh<Layout>> {
   await MeshoptDecoder.ready;
   try {
@@ -431,17 +460,19 @@ async function decodeMesh<Layout extends MeshLayout>(bytes: Uint8Array<ArrayBuff
     const layout: Layout = JSON.parse(new TextDecoder().decode(bytes.subarray(4, 4 + head)));
     let offset = 4 + head;
     const next = (size: number) => bytes.subarray(offset, (offset += size));
-    const floats = (points: number, size: number) => {
-      const target = new Float32Array(points * 3);
+    const floats = (count: number, size: number, each = 3) => {
+      const target = new Float32Array(count * each);
       const source = next(size);
-      if (points) MeshoptDecoder.decodeVertexBuffer(new Uint8Array(target.buffer), points, 12, source);
+      if (count) MeshoptDecoder.decodeVertexBuffer(new Uint8Array(target.buffer), count, each * 4, source);
       return target;
     };
     const positions = floats(layout.vertexCount, layout.positionBytes);
     const indices = new Uint32Array(layout.triangleCount * 3);
     const source = next(layout.indexBytes);
     if (indices.length) MeshoptDecoder.decodeIndexBuffer(new Uint8Array(indices.buffer), indices.length, 4, source);
-    return { layout, positions, indices, segments: floats(layout.segmentCount * 2, layout.segmentBytes) };
+    const segments = floats(layout.segmentCount * 2, layout.segmentBytes);
+    const { valueBytes } = layout as Partial<Heat["layout"]>;
+    return { layout, positions, indices, segments, ...(valueBytes && { values: floats(layout.vertexCount, valueBytes, 1) }) };
   } catch {
     throw new ApiError(200, "damaged_mesh", "The answer of the server is damaged. Reload the page");
   }
