@@ -21,9 +21,11 @@ services:
       AEROCAD_LOGIN: "${AEROCAD_LOGIN:?}"
       AEROCAD_MAX_WORKERS: "3"
       AEROCAD_WORKER_MEMORY: "6442450944"
+      AEROCAD_JOBS: /jobs
     volumes:
       - {type: bind, source: "${AEROCAD_ROOT:?}/data", target: /data, bind: {create_host_path: false}}
       - {type: bind, source: "${AEROCAD_ROOT}/config/password", target: /config/password, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: "${AEROCAD_ROOT}/jobs", target: /jobs, bind: {create_host_path: false}}
     tmpfs: ["/tmp:size=256m,mode=1777"]
     mem_limit: 8g
     memswap_limit: 8g
@@ -36,6 +38,43 @@ services:
       timeout: 20s
       retries: 3
       start_period: 40s
+      start_interval: 2s
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
+
+  # OpenFOAM, one run at a time. Sees only the job folder; restarting the app does not touch it.
+  solver:
+    profiles: [solver]
+    image: opencfd/openfoam-default:2506@sha256:1578f5ded8bcbc68aa6a98dedd0693c3990bbab3bd6f1c01984e911c681f4e63
+    container_name: ${AEROCAD_CONTAINER}-solver
+    restart: unless-stopped
+    init: true
+    entrypoint: ["/bin/bash", "/solver/solver.sh"]
+    read_only: true
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    network_mode: none
+    environment:
+      HOME: /tmp
+      AEROCAD_MAX_PROCESSES: "4"
+    volumes:
+      - {type: bind, source: "${AEROCAD_ROOT}/jobs", target: /jobs, bind: {create_host_path: false}}
+      - {type: bind, source: "${AEROCAD_SOLVER:?}", target: /solver, read_only: true, bind: {create_host_path: false}}
+    tmpfs: ["/tmp:size=1g,mode=1777"]
+    shm_size: 1g
+    mem_limit: 8g
+    memswap_limit: 8g
+    cpus: 4
+    pids_limit: 256
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "/bin/bash", "/solver/solver.sh", "health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
       start_interval: 2s
     logging:
       driver: json-file

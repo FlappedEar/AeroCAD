@@ -25,7 +25,7 @@ print(json.dumps({"catalogueFormat":FORMAT,"projectFormat":v["projectFormat"]}))
 rm -rf "$out"
 mkdir -p "$out"
 $docker save "$image" | gzip -1 > "$out/image.tar.gz"
-cp deploy/web/compose.yaml deploy/web/aerocad_release.py "$out/"
+cp deploy/web/compose.yaml deploy/web/solver.sh deploy/web/aerocad_release.py "$out/"
 $docker image inspect "$image" | python3 -I -c '
 import hashlib, json, pathlib, sys
 out, commit, formats = pathlib.Path(sys.argv[1]), sys.argv[2], json.loads(sys.argv[3])

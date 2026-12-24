@@ -53,6 +53,49 @@ export type Command =
   | { action: "undo" }
   | { action: "redo" };
 
+export type RunSettings = {
+  speed: number;
+  flowDirection: "+X" | "-X" | "+Y" | "-Y";
+  mesh: "coarse" | "medium" | "fine";
+  ground: boolean;
+  iterations: number;
+  label: string;
+};
+
+type Forces = { cd: number; cl: number; dragN: number; liftN: number };
+
+export type Run = {
+  id: string;
+  state: "queued" | "running" | "stopping" | "finished" | "failed" | "cancelled" | "interrupted";
+  message: string;
+  label: string;
+  part: { id: number; name: string };
+  revision: number;
+  sourceInDocument: boolean;
+  settings: RunSettings;
+  stage: string;
+  progress: number;
+  iteration: number;
+  maxIterations: number;
+  remainingSeconds: number | null;
+  final: Forces | null;
+  openfoam: string | null;
+  processes: number;
+  started: number | null;
+  ended: number | null;
+  peakMemoryBytes: number | null;
+  diskBytes: number | null;
+  warnings?: string[];
+};
+
+export type Solver = { available: boolean; openfoam: string | null; processes: number };
+
+export type RunResults = {
+  summary: (Forces & { spread: Forces | null }) | null;
+  conditions: { referenceArea: number } | null;
+  quality: { status: string; cells: number | null; warnings: string[] };
+};
+
 export type MeshLayout = {
   vertexCount: number;
   triangleCount: number;
@@ -120,21 +163,35 @@ const newRequestId = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
 
 /** Repeats the request when the connection drops: the request ID makes sure it applies once. */
-export async function runCommand(
-  id: string,
-  expectedRevision: number,
-  command: Command,
-): Promise<{ project: Project; result: { warnings?: string[] } }> {
-  const body = { expectedRevision, requestId: newRequestId(), command };
+async function once(path: string, request: object) {
+  const body = { ...request, requestId: newRequestId() };
   for (let attempt = 0; ; ++attempt) {
     try {
-      return await json("POST", `/projects/${id}/commands`, body);
+      return await json("POST", path, body);
     } catch (e) {
       if (e !== OFFLINE || attempt === 3) throw e;
       await new Promise((r) => setTimeout(r, 500 * 2 ** attempt));
     }
   }
 }
+
+export const runCommand = (
+  id: string,
+  expectedRevision: number,
+  command: Command,
+): Promise<{ project: Project; result: { warnings?: string[] } }> =>
+  once(`/projects/${id}/commands`, { expectedRevision, command });
+
+export const listSimulations = (id: string): Promise<{ solver: Solver; runs: Run[] }> =>
+  json("GET", `/projects/${id}/simulations`);
+export const startSimulation = (id: string, expectedRevision: number, part: number, settings: RunSettings): Promise<Run> =>
+  once(`/projects/${id}/simulations`, { expectedRevision, part, settings });
+export const getSimulation = (id: string, run: string): Promise<{ run: Run; results: RunResults }> =>
+  json("GET", `/projects/${id}/simulations/${run}`);
+export const cancelSimulation = (id: string, run: string): Promise<Run> =>
+  json("POST", `/projects/${id}/simulations/${run}/cancel`);
+export const simulationLog = async (id: string, run: string) =>
+  (await call("GET", `/projects/${id}/simulations/${run}/log`)).text();
 
 /** XMLHttpRequest, because fetch does not report upload progress. */
 export function uploadFile(id: string, file: File, onProgress: (share: number) => void): Promise<Asset> {

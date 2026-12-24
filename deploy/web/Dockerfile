@@ -53,10 +53,11 @@ EXPOSE 8796
 FROM runtime AS check
 USER root
 COPY --from=engine /etc/ssl/certs /etc/ssl/certs
+RUN apt-get update && apt-get install -y --no-install-recommends procps perl
 RUN /app/venv/bin/pip install --no-cache-dir pytest httpx
 COPY server/tests /check/server/tests
 COPY tests/data/models /check/tests/data/models
-COPY deploy/web/aerocad_release.py /check/deploy/web/
+COPY deploy/web/aerocad_release.py deploy/web/solver.sh /check/deploy/web/
 USER 10001:10001
 WORKDIR /check/server
 ENV AEROCAD_WORKER=/app/bin/aerocad-worker

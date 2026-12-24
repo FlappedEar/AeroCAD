@@ -105,15 +105,16 @@ class Sessions:
         self.open: dict[str, Session] = {}
         # Sessions with a process, from before it starts until it has ended: at most max_workers.
         self._running: set[Session] = set()
-        self._paths = re.compile(re.escape(str(settings.data)) + r"/(?:[^/\s]+/)*")
+        roots = "|".join(re.escape(str(p)) for p in (settings.data, settings.jobs) if p)
+        self._paths = re.compile(rf"(?:{roots})/(?:[^/\s]+/)*")
         self.scratch = settings.data / "scratch"
         shutil.rmtree(self.scratch, ignore_errors=True)
         self.scratch.mkdir()
         self._probe: tuple[float, dict] | None = None
 
-    async def _start_worker(self, name: str) -> Worker:
+    async def _start_worker(self, name: str, runs: Path | None = None) -> Worker:
         s = self.settings
-        return await Worker.start(s.worker, self.scratch / name, s.worker_memory, s.command_timeout)
+        return await Worker.start(s.worker, self.scratch / name, s.worker_memory, s.command_timeout, runs)
 
     async def close(self) -> None:
         await asyncio.gather(*(s.worker.stop() for s in self.open.values() if s.worker))
@@ -136,7 +137,7 @@ class Sessions:
             await s.worker.stop()
         self._running.discard(s)
 
-    def _public(self, message: str) -> str:
+    def public(self, message: str) -> str:
         """The engine's message with file names instead of server paths."""
         return self._paths.sub("", message)
 
@@ -149,7 +150,7 @@ class Sessions:
         return session
 
     @asynccontextmanager
-    async def _locked(self, project: str):
+    async def locked(self, project: str):
         """The project's session, held for one operation."""
         while True:
             s = self._session(project)
@@ -172,7 +173,7 @@ class Sessions:
         self._running.add(s)
         await self._evict(oldest)
 
-    async def _ready(self, s: Session) -> Worker:
+    async def ready(self, s: Session) -> Worker:
         """The session's live worker; opens the saved revision when there is none. Holds s.lock."""
         if s.worker and s.worker.alive:
             return s.worker
@@ -189,7 +190,8 @@ class Sessions:
         row = self.store.project(s.project)
         saved = self.store.revision(s.project, row["saved"]) if row["saved"] is not None else None
         try:
-            worker = await self._start_worker(s.project)
+            runs = self.settings.jobs and self.settings.jobs / s.project
+            worker = await self._start_worker(s.project, runs)
             try:
                 if saved:
                     path = self.store.revision_path(s.project, saved["file"])
@@ -203,7 +205,7 @@ class Sessions:
                 await worker.ended()
                 raise
         except (WorkerFailed, WorkerLost) as e:
-            raise ApiError(500, "open_failed", self._public(f"The project cannot be opened: {e}")) from e
+            raise ApiError(500, "open_failed", self.public(f"The project cannot be opened: {e}")) from e
         s.saved = {"savedRevision": row["saved"], "savedAt": saved["saved_at"] if saved else None}
         s.lost_changes = lost
         s.revision = s.clean = revision
@@ -222,7 +224,7 @@ class Sessions:
             for queue in s.listeners:
                 queue.put_nowait({"type": "session_lost"})
 
-    def _lost(self, s: Session, e: WorkerLost) -> ApiError:
+    def lost(self, s: Session, e: WorkerLost) -> ApiError:
         s.worker = None
         return ApiError(503, "session_lost", f"{e}. Changes since the last save are lost")
 
@@ -244,19 +246,19 @@ class Sessions:
         }
 
     async def get(self, project: str) -> dict:
-        async with self._locked(project) as s:
-            await self._ready(s)
+        async with self.locked(project) as s:
+            await self.ready(s)
             return self.view(s)
 
     async def run(self, project: str, action: _Action, expected: int, request: str) -> dict:
         payload = hashlib.sha256(
             json.dumps([expected, action.model_dump()], sort_keys=True).encode()
         ).hexdigest()
-        async with self._locked(project) as s:
-            worker = await self._ready(s)
+        async with self.locked(project) as s:
+            worker = await self.ready(s)
             if (answer := self.store.answered(project, request, payload)) is not None:
                 return answer
-            self._require_current(s, expected)
+            self.require_current(s, expected)
             command, params = to_command(action, project, self.store)
             before = s.state
             try:
@@ -267,8 +269,8 @@ class Sessions:
                     data, failure = {}, e
                 state = await worker.request("state")
             except WorkerLost as e:
-                raise self._lost(s, e) from e
-            message = self._public(str(failure))
+                raise self.lost(s, e) from e
+            message = self.public(str(failure))
             # state["project"] is left out: a refused import marks the document as modified.
             if failure and all(state[k] == before[k] for k in ("parts", "history", "bounds")):
                 raise ApiError(422, "command_failed", message)
@@ -277,7 +279,7 @@ class Sessions:
             s.revision += 1
             s.lost_changes = False
             s.take_state(state)
-            warnings = [self._public(w) for w in data.get("warnings", [])]
+            warnings = [self.public(w) for w in data.get("warnings", [])]
             result = {"warnings": warnings} if isinstance(action, Import) else {}
             answer = {"revision": s.revision, "result": result, "project": self.view(s)}
             try:
@@ -290,7 +292,7 @@ class Sessions:
                 raise ApiError(422, "command_failed", message, revision=s.revision)
             return answer
 
-    def _require_current(self, s: Session, expected: int) -> None:
+    def require_current(self, s: Session, expected: int) -> None:
         if expected != s.revision:
             raise ApiError(
                 409,
@@ -300,9 +302,9 @@ class Sessions:
             )
 
     async def save(self, project: str, expected: int) -> dict:
-        async with self._locked(project) as s:
-            worker = await self._ready(s)
-            self._require_current(s, expected)
+        async with self.locked(project) as s:
+            worker = await self.ready(s)
+            self.require_current(s, expected)
             row = self.store.project(project)
             if not s.dirty and row["saved"] is not None:
                 return self.view(s)
@@ -326,9 +328,9 @@ class Sessions:
                 s.saved = {"savedRevision": s.revision, "savedAt": saved_at}
             except (WorkerLost, WorkerFailed, ApiError, OSError, sqlite3.Error) as e:
                 self.store.discard(path)
-                s.save_error = self._public(str(e))
+                s.save_error = self.public(str(e))
                 if isinstance(e, WorkerLost):  # the project's own; the checker's is an ApiError
-                    raise self._lost(s, e) from e
+                    raise self.lost(s, e) from e
                 if isinstance(e, ApiError):
                     raise
                 log.error("Saving project %s failed: %s", project, e)
@@ -351,7 +353,7 @@ class Sessions:
                 await checker.stop()
         except (WorkerFailed, WorkerLost) as e:
             raise ApiError(
-                500, "save_failed", self._public(f"Not saved: the new file does not open ({e})")
+                500, "save_failed", self.public(f"Not saved: the new file does not open ({e})")
             ) from e
         if _identity(reopened) != _identity(state):
             raise ApiError(500, "save_failed", "Not saved: the new file does not match the project")
@@ -360,8 +362,8 @@ class Sessions:
         self, project: str, part: int, revision: int, level: int, known: str
     ) -> tuple[str, dict, bytes] | tuple[str, None, None]:
         """The mesh as ETag, layout and buffer; only the ETag when the browser has it (`known`)."""
-        async with self._locked(project) as s:
-            worker = await self._ready(s)
+        async with self.locked(project) as s:
+            worker = await self.ready(s)
             if part not in s.changed_at:
                 raise not_found("Part")
             geometry, since = s.changed_at[part]
@@ -375,7 +377,7 @@ class Sessions:
                     "mesh", part=part, maxTriangles=LEVELS[level]
                 )
             except WorkerLost as e:
-                raise self._lost(s, e) from e
+                raise self.lost(s, e) from e
             layout["level"] = level
             return tag, layout, payload
 

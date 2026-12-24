@@ -3,6 +3,7 @@
 of the data are checked by the real verify and the real engine."""
 
 import contextlib
+import fcntl
 import importlib.util
 import itertools
 import json
@@ -27,7 +28,7 @@ SERVER = str(Path(aerocad_server.__file__).parents[1])
 
 DOCKER = """\
 #!{python}
-import json, os, subprocess, sys
+import fcntl, json, os, subprocess, sys
 from pathlib import Path
 
 here = Path(__file__).parent
@@ -36,6 +37,27 @@ with (here / "calls").open("a") as f:
     f.write(json.dumps(args) + "\\n")
 if args[0] == "compose":
     commit = os.environ["AEROCAD_IMAGE"].split(":")[1]
+    if "solver" in args:
+        solver = here / "solver.json"
+        wanted = os.environ["AEROCAD_SOLVER"]
+        if "config" in args:
+            print("solver", wanted)
+        elif "pull" in args and (here / "on_pull").exists():
+            # The solver takes a run while the image is downloaded.
+            jobs = Path(os.environ["AEROCAD_ROOT"]) / "jobs"
+            (jobs / "solver.json").write_text((here / "on_pull").read_text())
+        elif "up" in args or "rm" in args:
+            with (Path(os.environ["AEROCAD_ROOT"]) / "jobs/claim.lock").open() as f:
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    sys.exit("the solver could take a run while it is replaced")
+                except BlockingIOError:
+                    pass
+            starts = json.loads(solver.read_text())["starts"] if solver.exists() else 0
+            solver.write_text(json.dumps({{"hash": wanted, "starts": starts + 1, "status": "running"}}))
+            if "rm" in args:
+                solver.unlink()
+        sys.exit()
     settings = {{k: os.environ["AEROCAD_" + k] for k in ("ADDRESS", "PORT", "LOGIN")}}
     if "down" in args:
         container.unlink(missing_ok=True)
@@ -48,6 +70,13 @@ if args[0] == "compose":
         sys.path.insert(0, {server!r})
         from aerocad_server.store import Store
         Store(Path(os.environ["AEROCAD_ROOT"]) / "data").close()
+elif args[:2] == ["container", "inspect"] and args[2].endswith("-solver"):
+    if not (here / "solver.json").exists():
+        sys.exit(1)
+    solver = json.loads((here / "solver.json").read_text())
+    labels = {{"com.docker.compose.project": "aerocad-staging",
+              "com.docker.compose.config-hash": solver["hash"]}}
+    print(json.dumps([{{"State": {{"Status": solver["status"]}}, "Config": {{"Labels": labels}}}}]))
 elif args[:2] == ["container", "inspect"]:
     if not container.exists():
         sys.exit(1)
@@ -100,12 +129,13 @@ def root(tmp_path):
 
 @pytest.fixture
 def deploy(tmp_path, root, docker):
-    def _deploy(commit, layers=None, **choices):
+    def _deploy(commit, layers=None, solver_script="one", **choices):
         bundle = tmp_path / f"bundle-{commit[:1]}"
         bundle.mkdir(exist_ok=True)
         manifest = {"commit": commit, "layers": layers or [commit], "catalogueFormat": 1, "projectFormat": 1}
         (bundle / "manifest.json").write_text(json.dumps(manifest))
         (bundle / "compose.yaml").write_text("")
+        (bundle / "solver.sh").write_text(solver_script)
         staging = tool.Staging(root)
         for name, value in {"login": False, **choices}.items():
             setattr(staging, name, value)
@@ -248,6 +278,54 @@ def test_a_damaged_copy_stops_an_update(docker, deploy, root, start):
     assert running(docker) == before
 
 
+def test_an_update_never_interrupts_a_simulation(docker, deploy, root, capsys):
+    def starts():
+        file = docker / "solver.json"
+        return json.loads(file.read_text())["starts"] if file.exists() else 0
+
+    deploy(ONE)
+    assert starts() == 0, "only on request"
+    deploy(ONE, solver=True)
+    assert starts() == 1
+    deploy(TWO)
+    assert (starts(), running(docker)[0]) == (1, TWO), "a new app alone leaves the solver running"
+
+    (root / "jobs/solver.json").write_text('{"openfoam":"v2506","run":"20261223-120000-wing"}')
+    deploy(ONE, solver_script="two")
+    assert (starts(), running(docker)[0]) == (1, ONE)
+    assert "wing is running and keeps its solver" in capsys.readouterr().out
+    with pytest.raises(tool.Problem, match="wing is running"):
+        deploy(ONE, solver=False, solver_script="two")
+    (root / "jobs/solver.json").write_text('{"openfoam":"v2506","run":""}')
+    deploy(ONE, solver=True, solver_script="two")
+    assert starts() == 2
+    deploy(ONE, solver=False, solver_script="two")
+    assert not (docker / "solver.json").exists() and (root / "jobs/queue").parent.is_dir()
+
+
+def test_a_run_that_starts_during_the_download_keeps_its_solver(docker, deploy, root, capsys):
+    def starts():
+        return json.loads((docker / "solver.json").read_text())["starts"]
+
+    deploy(ONE, solver=True)
+    idle, busy = (json.dumps({"openfoam": "v2506", "run": x}) for x in ("", "20261223-120000-wing"))
+    (root / "jobs/solver.json").write_text(idle)
+    (docker / "on_pull").write_text(busy)
+    deploy(ONE, solver_script="two")
+    assert starts() == 1 and "wing is running and keeps its solver" in capsys.readouterr().out
+
+    # It has taken a run but not named it yet.
+    (docker / "on_pull").write_text(idle)
+    with (root / "jobs/claim.lock").open() as taken:
+        fcntl.flock(taken, fcntl.LOCK_EX)
+        deploy(ONE, solver_script="two")
+        assert starts() == 1 and "just taken is running" in capsys.readouterr().out
+        with pytest.raises(tool.Problem, match="Turn the solver off when it has ended"):
+            deploy(ONE, solver=False)
+    deploy(ONE, solver=True, solver_script="two")
+    assert starts() == 2
+
+
 def test_the_first_backup_makes_its_key_only_while_it_is_alone(docker, deploy, root, tmp_path, monkeypatch):
     deploy(ONE)
     restic = docker / "restic"
@@ -267,6 +345,44 @@ def test_the_first_backup_makes_its_key_only_while_it_is_alone(docker, deploy, r
     assert json.loads(settings.read_text())["id"] == "one" and len(made) > 30
     tool.main()
     assert key.read_text() == made
+
+
+@pytest.mark.parametrize("change", [{"solver_script": "two"}, {"solver": False}])
+def test_a_solver_is_not_replaced_when_its_run_ends_during_the_look(
+    docker, deploy, root, change, monkeypatch, capsys
+):
+    """Only the lock keeps the next run in the queue. That the last one has ended does not."""
+    deploy(ONE, solver=True)
+    before = (docker / "solver.json").read_text()
+    report = root / "jobs/solver.json"
+    report.write_text('{"openfoam":"v2506","run":"20261223-120000-wing"}')
+    look = tool.Staging.solver_run
+    with (root / "jobs/claim.lock").open() as taken:
+        fcntl.flock(taken, fcntl.LOCK_EX)
+
+        def ends_now(self):
+            run = look(self)
+            report.write_text('{"openfoam":"v2506","run":""}')
+            fcntl.flock(taken, fcntl.LOCK_UN)
+            return run
+
+        monkeypatch.setattr(tool.Staging, "solver_run", ends_now)
+        if "solver" in change:
+            with pytest.raises(tool.Problem, match="wing is running"):
+                deploy(ONE, **change)
+        else:
+            deploy(ONE, **change)
+            assert "wing is running and keeps its solver" in capsys.readouterr().out
+    assert (docker / "solver.json").read_text() == before
+
+
+def test_what_a_dead_solver_left_behind_does_not_keep_it_from_being_replaced(docker, deploy, root):
+    deploy(ONE, solver=True)
+    solver = docker / "solver.json"
+    solver.write_text(json.dumps(json.loads(solver.read_text()) | {"status": "exited"}))
+    (root / "jobs/solver.json").write_text('{"openfoam":"v2506","run":"20261223-120000-wing"}')
+    deploy(ONE, solver_script="two")
+    assert json.loads(solver.read_text())["starts"] == 2
 
 
 # A repository is a folder with the key that opens it. `broken` holds the command that fails next.

@@ -1,7 +1,7 @@
 # AeroCAD Web: staging deployment
 
-One container, `gmk-aerocad-staging` (Compose project `aerocad-staging`, service `app`), with its own network,
-folder and backup repository. There is no production deployment yet, and nothing here touches other services.
+The container `gmk-aerocad-staging` (Compose project `aerocad-staging`, service `app`) with its own network, folder
+and backup repository, and optionally `gmk-aerocad-staging-solver` for simulations ([Solver](solver.md)). There is no production deployment yet, and nothing here touches other services.
 
 Open `http://<address of the server>:8796` in the private network and log in. The address is given once with
 `--address` and remembered; it has to be a private one of that machine. Without it the page listens on loopback only.
@@ -69,6 +69,8 @@ refuses one that this key does not open. Backups are started by hand; there is n
 | Path in `/srv/apps/aerocad-staging` | Content |
 |---|---|
 | `data/` | Catalogue, saved revisions, uploads. Owner 10001, marker `.aerocad-data` |
+| `jobs/` | Simulations, shared with the solver. **Not** in snapshots and backups |
+| `solver/` | The script of the solver, one folder per version |
 | `config/` | Password hash, backup target and key |
 | `releases/<commit>/` | Compose file and manifest of installed versions, the last three |
 | `snapshots/` | The last three snapshots. Saved files are hard links, so they cost no space and are **no** backup |
@@ -103,6 +105,8 @@ logs of 3 × 10 MB. Every worker is limited to 6 GB and is the first to end when
 | `AEROCAD_BIND`, `AEROCAD_PORT` | `127.0.0.1`, `8796` | Listening address |
 | `AEROCAD_MAX_UPLOAD`, `AEROCAD_MIN_FREE` | 2 GiB, 2 GiB | Upload limit, free space that is never used |
 | `AEROCAD_MAX_WORKERS`, `AEROCAD_WORKER_MEMORY` | 4, 6 GiB | Open projects, memory of each |
+| `AEROCAD_JOBS` | none in a plain start, `/jobs` in the container | Folder shared with the solver; without it there are no simulations |
+| `AEROCAD_SOLVER_PROCESSES` | 4 | OpenFOAM processes of a run |
 | `AEROCAD_COMMAND_TIMEOUT`, `AEROCAD_KEEP_REVISIONS` | 600 s, 20 | Longest operation, saves kept per project |
 | `AEROCAD_REQUIRE_MARKER` | 1 | Refuse a data folder without the marker |
 

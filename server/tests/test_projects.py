@@ -367,12 +367,12 @@ def test_projects_opened_at_once_respect_the_limit(settings, limit):
         sessions = Sessions(replace(settings, max_workers=limit), store)
         start, workers, starting, peak = sessions._start_worker, [], 0, 0
 
-        async def counted(name):
+        async def counted(*args):
             nonlocal starting, peak
             starting += 1
             peak = max(peak, starting + sum(w.alive for w in workers))
             try:
-                workers.append(await start(name))
+                workers.append(await start(*args))
             finally:
                 starting -= 1
             return workers[-1]

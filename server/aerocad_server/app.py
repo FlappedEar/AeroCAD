@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from .actions import Action, Name, asset_name, check_upload
@@ -22,6 +22,7 @@ from .auth import COOKIE, LIFETIME, Auth
 from .config import Settings
 from .errors import ApiError
 from .sessions import LEVELS, Sessions
+from .simulations import NewRun, Simulations
 from .store import FORMAT, MARKER, Store, new_id
 from .worker import WorkerFailed, WorkerLost
 
@@ -118,6 +119,7 @@ def create_app(settings: Settings) -> FastAPI:
     store = Store(settings.data, settings.require_marker)
     auth = Auth(settings.password_file, store, settings.login)
     sessions = Sessions(settings, store)
+    simulations = Simulations(settings, store, sessions)
 
     @asynccontextmanager
     async def lifespan(_):
@@ -184,6 +186,7 @@ def create_app(settings: Settings) -> FastAPI:
                 "openProjects": sum(1 for s in sessions.open.values() if s.worker),
                 "unsavedProjects": sum(1 for s in sessions.open.values() if s.dirty),
                 "freeBytes": store.free(),
+                "solver": simulations.service(),
             }
         return JSONResponse(body, 503 if problems else 200)
 
@@ -281,6 +284,28 @@ def create_app(settings: Settings) -> FastAPI:
             media_type="application/octet-stream",
             headers=headers,
         )
+
+    # --- simulations -----------------------------------------------------------------------
+
+    @app.get("/api/v1/projects/{project}/simulations")
+    async def list_simulations(project: str):
+        return await finish(simulations.list(project))
+
+    @app.post("/api/v1/projects/{project}/simulations", status_code=202)
+    async def start_simulation(project: str, body: NewRun):
+        return await finish(simulations.start(project, body))
+
+    @app.get("/api/v1/projects/{project}/simulations/{run}")
+    async def simulation_results(project: str, run: str):
+        return await finish(simulations.results(project, run))
+
+    @app.post("/api/v1/projects/{project}/simulations/{run}/cancel")
+    async def cancel_simulation(project: str, run: str):
+        return await finish(simulations.cancel(project, run))
+
+    @app.get("/api/v1/projects/{project}/simulations/{run}/log")
+    async def simulation_log(project: str, run: str):
+        return PlainTextResponse(simulations.log(project, run))
 
     @app.websocket("/api/v1/events")
     async def events(socket: WebSocket, project: str):

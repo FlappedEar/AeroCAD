@@ -17,7 +17,7 @@ The full plan with milestones M0 to M8 is [PLAN.md](https://github.com/FlappedEa
 | Gateway: login, projects, uploads, revisions | in review, see [API](api.md) | CAD-309 |
 | Browser viewport, first working path | in review, see [Browser client](client.md) | CAD-310 |
 | Staging container and release tool | in review, staging runs on the server, see [Staging deployment](deployment.md) | CAD-311 |
-| Solver prototype | not started | CAD-312 |
+| Solver prototype | runs real OpenFOAM on the home server, see [Solver](solver.md) | CAD-312 |
 
 What each workflow still needs is in the [parity matrix](parity.md).
 
@@ -31,7 +31,7 @@ gateway     Python (FastAPI). Login, project catalogue (SQLite), uploads, allowe
    |        private pipe, one per open project (see worker.md)
 worker      C++. One commands::Session per open project, the same engine as the desktop app.
 
-solver      separate container with OpenFOAM, one job at a time. Shares only job folders.
+solver      separate container with OpenFOAM, one job at a time. Shares only the job folder (see solver.md).
 ```
 
 ## Decisions
@@ -45,6 +45,12 @@ solver      separate container with OpenFOAM, one job at a time. Shares only job
 - **Two barriers for commands.** The gateway accepts a short list of actions. The worker additionally
   refuses every command whose declared effects are running programs, using the network, deleting files or
   installing software, so a gateway mistake cannot start a solver or change the host.
+- **App and solver meet only in a folder.** The application prepares a case and leaves an entry in a queue; the
+  solver takes it. No socket, no Docker access and no shared process, so either side can restart alone. Every file
+  has one writer ([files](solver.md#files)).
+- **An interrupted run is never repeated or called finished by itself.** Only a complete run has final results.
+- **OpenFOAM is the published image, pinned by digest,** with one mounted shell script (the image has no Python).
+  Building our own would add 2 GB to every version.
 - **Python for the gateway.** It moves bytes and keeps a catalogue; all geometry stays in C++. FastAPI
   brings request validation and a machine-readable contract. The cost is a second language next to C++.
 - **Saves are new files, verified before they count.** A fresh worker reopens each file before the

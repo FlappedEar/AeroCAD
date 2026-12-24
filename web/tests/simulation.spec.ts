@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import { existsSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { createWithScan, expect, newSession, part, save, test } from "./server";
+
+const open = (page: Parameters<typeof part>[0]) => page.getByRole("button", { name: "Wind tunnel", exact: true }).click();
+
+test("a run is started, followed and cancelled; the files say what the solver does", async ({ app, server }) => {
+  test.skip(!!server.external, "This test plays the solver");
+  const heartbeat = path.join(server.jobs, "solver.json");
+  await createWithScan(app, "Tunnel");
+  await open(app);
+  await expect(app.getByTestId("solver")).toContainText("The solver is not running");
+  await expect(app.getByRole("button", { name: "Select a part to run" })).toBeDisabled();
+
+  writeFileSync(heartbeat, '{"openfoam":"v2506","run":""}');
+  await app.getByRole("button", { name: "Close wind tunnel" }).click();
+  await open(app);
+  await expect(app.getByTestId("solver")).toContainText("OpenFOAM v2506");
+  await part(app).click();
+  await app.getByLabel("Air speed (m/s)").fill("30");
+  await app.getByLabel("Label").fill("A");
+  await app.getByRole("button", { name: "Run dome_scan" }).click();
+  const run = app.getByTestId("run");
+  await expect(run).toContainText("Waiting");
+  await expect(run).toContainText("A 30 m/s, coarse");
+  await expect(app.getByRole("status").filter({ hasText: "open edges" })).toBeVisible();
+
+  const [entry] = readdirSync(path.join(server.jobs, "queue"));
+  const [, project, id] = entry!.split(".");
+  const folder = path.join(server.jobs, project!, id!);
+  const report = (state: object) => writeFileSync(path.join(folder, "solver.json"), JSON.stringify(state));
+  report({ state: "running", openfoam: "v2506", processes: 4, started: 1 });
+  writeFileSync(path.join(folder, "aerocad.stage"), "mesh\n");
+  await expect(run).toContainText("Running");
+  await expect(run).toContainText("mesh");
+  await run.getByRole("button", { name: "Cancel run" }).click();
+  await expect(run).toContainText("Stopping");
+  expect(existsSync(path.join(folder, "aerocad.cancelled"))).toBe(true);
+  report({ state: "cancelled", reason: "", openfoam: "v2506", processes: 4, started: 1, ended: 5, diskBytes: 1e6 });
+  await expect(run).toContainText("Cancelled");
+  await expect(run.getByRole("button", { name: "Cancel run" })).toBeHidden();
+  // Whoever looks later sees when the solver was there last.
+  utimesSync(heartbeat, 1, 1);
+});
+
+test("a real run goes on without the browser and through a restart of the server", async ({ app, browser, server }) => {
+  test.skip(!process.env.AEROCAD_SOLVER, "Needs an installed server with its solver (AEROCAD_URL, AEROCAD_SOLVER=1)");
+  test.setTimeout(900_000);
+  await createWithScan(app, "Real run");
+  await save(app);
+  const address = app.url();
+  await part(app).click();
+  await open(app);
+  await app.getByLabel("Iterations").fill("2000"); // long enough for the restart in between
+  await app.getByRole("button", { name: "Run dome_scan" }).click();
+  await expect(app.getByTestId("run")).toContainText("Running", { timeout: 30_000 });
+  await app.context().close();
+  await server.restart();
+
+  const later = await newSession(browser, server);
+  await later.goto(address);
+  await open(later);
+  const run = later.getByTestId("run");
+  await expect(run).toHaveCount(1);
+  await expect(run, "it was not finished before the restart").toHaveAttribute("data-state", "running");
+  await expect(run).toHaveAttribute("data-state", "finished", { timeout: 800_000 });
+  await expect(run).toHaveCount(1);
+  await run.getByRole("button", { name: "dome_scan" }).click();
+  await expect(run).toContainText("Mesh cells");
+  await expect(run).toContainText(/Drag\d+\.\d+ ± \d+\.\d+ N/);
+  await later.screenshot({ path: test.info().outputPath("result.png") });
+  await later.context().close();
+});

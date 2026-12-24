@@ -20,6 +20,8 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
   keeps its name and a message offers the typed one. Nothing is saved, and the project stays open, until
   that is accepted or dismissed.
 - When every part is hidden the status bar says so and offers *Show all* (one undo step per part).
+- Wind tunnel (first version): start a run for the selected part, follow it, cancel it, read forces, mesh quality and
+  the log. It goes on without the page. Charts and 3D fields are not there yet ([Solver](solver.md)).
 - After a crash of the modelling process the last save is loaded and the loss is announced.
 
 ## Navigation

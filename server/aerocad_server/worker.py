@@ -47,7 +47,9 @@ class Worker:
         self._log = asyncio.create_task(self._forward_log())
 
     @classmethod
-    async def start(cls, binary: Path, scratch: Path, memory: int, timeout: float) -> "Worker":
+    async def start(
+        cls, binary: Path, scratch: Path, memory: int, timeout: float, runs: Path | None = None
+    ) -> "Worker":
         try:
             scratch.mkdir(parents=True, exist_ok=True)
             process = await asyncio.create_subprocess_exec(
@@ -62,7 +64,7 @@ class Worker:
                     "HOME": str(scratch),
                     "TMPDIR": str(scratch),
                     "LC_ALL": "C.UTF-8",
-                    "AEROCAD_CFD_DIR": str(scratch / "cfd"),
+                    "AEROCAD_CFD_DIR": str(runs or scratch / "cfd"),
                 },
             )
         except OSError as e:
