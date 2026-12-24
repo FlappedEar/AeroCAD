@@ -681,9 +681,20 @@ class Staging:
                 return run("restic", *command, env=env, timeout=3600, **kwargs)
 
             if settings["id"] is None:
-                # restic itself refuses to initialise over an existing repository.
-                call("init")
-                settings["id"] = json.loads(call("cat", "config"))["id"]
+                # restic itself refuses to initialise over an existing repository. An earlier first
+                # backup may have been interrupted after it made this one: then the key of this
+                # installation opens it, and only then.
+                refused = None
+                try:
+                    call("init")
+                except Problem as e:
+                    refused = e
+                try:
+                    known = call("cat", "config")
+                except Problem as e:
+                    raise refused or e from None
+                settings["id"] = json.loads(known).get("id")
+                need(settings["id"], "The backup repository has no identity")
                 write(file, json.dumps(settings))
                 say(
                     f"New backup repository. Keep a copy of {self.config / 'restic.key'} somewhere else: "
