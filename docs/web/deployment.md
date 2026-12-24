@@ -61,7 +61,8 @@ On the server, `sudo python3 aerocad-bundles/<commit>/aerocad_release.py <comman
 
 The first backup names the target: `backup --repository rclone:<remote>:<folder> --rclone-config <file>`. The
 repository gets a key of its own in `config/restic.key`. **Keep a copy of that key elsewhere**, without it the
-backups cannot be read. Backups are started by hand; there is no timer yet.
+backups cannot be read. When the first backup is interrupted, run it again: it goes on with the repository it made, and
+refuses one that this key does not open. Backups are started by hand; there is no timer yet.
 
 ## Folders on the server
 
