@@ -270,6 +270,28 @@ def test_unsaved_changes_are_copied_and_can_be_restored(start, settings):
     assert names(start().get(id)) == ["First"]
 
 
+def test_a_server_that_stops_during_a_copy_keeps_it(start):
+    api = start(autosave=0.2)
+    state = api.with_scan()
+    id, part = state["id"], state["parts"][0]["id"]
+    answers = api.http.app.state.sessions.open[id].worker._process.stdout
+    read, copying = answers.readexactly, threading.Event()
+
+    async def slowly(size):
+        copying.set()
+        await asyncio.sleep(0.5)
+        return await read(size)
+
+    answers.readexactly = slowly
+    # The browser asks for nothing here, so the next answer that is read is that of the copy.
+    assert copying.wait(10)
+    start.stop(api)
+    again = start()
+    after = again.get(id)
+    assert after["recovery"]["revision"] == 1 and after["lostChanges"]
+    assert [p["id"] for p in again.ok(recover(again, id, "restore", 1))["parts"]] == [part]
+
+
 def test_a_restored_copy_is_offered_again_until_it_is_safe(start, settings):
     api = start(autosave=0)
     state = api.with_scan()
@@ -1109,3 +1131,66 @@ def test_a_file_is_imported_beside_other_work(api, settings):
     assert error(begin(api, id, 3, "import-request-4", kind="import", asset=asset)) == (404, "not_found")
     for bad in ({"asset": "../../x"}, {"asset": asset, "units": "miles"}, {"asset": asset, "path": "/etc"}):
         assert error(begin(api, id, 3, "import-request-5", kind="import", **bad)) == (422, "invalid_request")
+
+
+@pytest.mark.parametrize("kind", ["smooth", "import"])
+def test_what_a_task_added_can_be_recovered_after_a_restart(start, kind):
+    """The server adds the part on its own, so no request tells the catalogue about it."""
+    api = start(autosave=0)
+    state = api.with_scan()
+    id, part = state["id"], state["parts"][0]["id"]
+    path = [[0.5, 0.5]]
+    api.ok(api.command(id, 1, action="select_brush", view=FROM_ABOVE, path=path, radius=15.0))
+    api.ok(api.save(id, 2))
+    if kind == "import":
+        fields = {"asset": api.ok(api.upload(id, "again.stl"))["id"]}
+    else:
+        fields = {"part": part, "tolerance": 0.5}
+    api.ok(begin(api, id, 2, kind=kind, **fields))
+    now = ended(api, id)
+    assert now["task"]["state"] == "finished" and now["revision"] == 3
+    start.stop(api)
+
+    again = start()
+    after = again.get(id)
+    assert after["lostChanges"] and len(after["parts"]) == 1
+    # Another revision than the one with the new part, which a tab may still show.
+    assert after["recovery"]["revision"] == 3 and after["revision"] == 4
+    restored = again.ok(recover(again, id, "restore", 3))
+    assert [p["name"] for p in restored["parts"]] == [p["name"] for p in now["parts"]]
+
+
+@pytest.mark.parametrize("kind, end", [("smooth", "failed"), ("patches", "cancelled"), ("import", "failed")])
+def test_a_task_without_a_result_leaves_nothing_to_recover(start, kind, end):
+    api = start(autosave=0)
+    id = api.create()["id"]
+    asset = api.ok(api.upload(id, "waves.stl", waves(150)))["id"]
+    part = api.ok(api.command(id, 0, action="import", asset=asset))["project"]["parts"][0]["id"]
+    api.ok(api.save(id, 1))
+    # Without a selection there is no smooth surface; patches take more than a minute.
+    fields = {"part": part, "tolerance": 0.05}
+    if kind == "import":
+        fields = {"asset": api.ok(api.upload(id, "broken.stl", b"solid nothing"))["id"]}
+    api.ok(begin(api, id, 1, kind=kind, **fields))
+    if end == "cancelled":
+        api.ok(api.http.post(f"/api/v1/projects/{id}/tasks/cancel"))
+    assert ended(api, id)["task"]["state"] == end
+    start.stop(api)
+    after = start().get(id)
+    assert not after["lostChanges"] and after["recovery"] is None and after["revision"] == 1
+
+
+def test_a_copy_newer_than_the_catalogue_is_offered(start, settings):
+    """The catalogue missed the last change: its write failed, or an older server did not make it."""
+    api = start(autosave=0)
+    state = api.with_scan()
+    id, part = state["id"], state["parts"][0]["id"]
+    api.ok(api.save(id, 1))
+    api.ok(api.command(id, 1, action="rename", part=part, name="Newer"))
+    start.stop(api)
+    with contextlib.closing(sqlite3.connect(settings.data / "catalogue.sqlite")) as db, db:
+        db.execute("UPDATE projects SET revision = clean")
+    again = start()
+    after = again.get(id)
+    assert after["lostChanges"] and after["recovery"]["revision"] == 2 and after["revision"] == 3
+    assert again.ok(recover(again, id, "restore", 2))["parts"][0]["name"] == "Newer"

@@ -4,6 +4,7 @@
 #include <meshoptimizer.h>
 
 #include <bit>
+#include <cassert>
 #include <cstdint>
 #include <cstdio>
 
@@ -30,8 +31,7 @@ std::vector<Point> relative(const std::vector<core::Vec3>& points, const core::V
 }
 
 /// Appends what `encode(destination, capacity)` writes and returns its size.
-template <typename Encode>
-std::size_t append(std::string& out, std::size_t bound, const Encode& encode)
+template <typename Encode> std::size_t append(std::string& out, std::size_t bound, const Encode& encode)
 {
     const std::size_t start = out.size();
     out.resize(start + bound);
@@ -93,8 +93,11 @@ private:
 
 } // namespace
 
-MeshBuffer packMesh(const core::TriangleMesh& mesh, const std::vector<core::Vec3>& segments)
+MeshBuffer packMesh(const core::TriangleMesh& mesh, const std::vector<core::Vec3>& segments,
+                    std::vector<std::size_t> groups)
 {
+    if (groups.empty())
+        groups.push_back(mesh.triangleCount());
     core::BoundingBox box = mesh.bounds();
     if (box.isEmpty())
         for (const auto& p : segments)
@@ -107,8 +110,14 @@ MeshBuffer packMesh(const core::TriangleMesh& mesh, const std::vector<core::Vec3
         // Neighbours next to each other: a scan gets 2 times smaller than in its own order. The
         // slower meshopt_optimizeVertexCache saves only another 4 %.
         constexpr unsigned int kCacheSize = 16;
-        meshopt_optimizeVertexCacheFifo(indices.data(), mesh.triangles().data()->data(), indices.size(),
-                                        positions.size(), kCacheSize);
+        std::size_t start = 0;
+        for (const std::size_t triangles : groups) {
+            if (triangles != 0)
+                meshopt_optimizeVertexCacheFifo(indices.data() + start * 3, mesh.triangles()[start].data(),
+                                                triangles * 3, positions.size(), kCacheSize);
+            start += triangles;
+        }
+        assert(start == mesh.triangleCount());
         std::vector<Point> ordered(positions.size());
         ordered.resize(meshopt_optimizeVertexFetch(ordered.data(), indices.data(), indices.size(), positions.data(),
                                                    positions.size(), sizeof(Point)));

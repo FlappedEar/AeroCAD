@@ -34,7 +34,8 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
   disappears with any change of the project. Kept dimensions are not there yet.
 - Section: a plane parallel to XZ, YZ or XY, moved with a slider or a number, hides one half. The curves of the cut, its
   length and the area of closed parts come from the original geometry; a closed cut is filled, an open scan is not.
-  Clicks and measuring ignore what is cut away. The section stays while you measure and is not saved.
+  Clicks and measuring ignore what is cut away; the filled cut is in front of what lies behind it. The section stays
+  while you measure and is not saved.
 - Scan tools for the selected part: *Mesh* lists open boundaries, flipped, non-manifold, duplicate and degenerate
   geometry. *Repair* fixes it and fills holes up to a number of edges. *Units and scale* converts a file that was read
   in the wrong unit, or scales the part so that two picked points have their true distance. *Orient* turns a picked

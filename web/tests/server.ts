@@ -113,8 +113,11 @@ export const test = base.extend<{ app: Page }, { server: Server }>({
     // Unsaved projects of other tests count towards the limit of open projects.
     if (server.external) await server.restart();
     const page = await newSession(browser, server);
+    const errors: Error[] = [];
+    page.on("pageerror", (e) => errors.push(e));
     await use(page);
     await page.context().close();
+    expect(errors, "errors nobody caught in the page").toEqual([]);
   },
 });
 

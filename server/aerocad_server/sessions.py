@@ -178,8 +178,13 @@ class Sessions:
             for s in list(self.open.values()):
                 due = s.uncopied and time.monotonic() - s.uncopied >= self.settings.autosave
                 if due and not s.lock.locked():
-                    async with s.lock:
-                        await self._copy(s)
+                    # Stopping the server cancels this loop. A request that is cut off ends the worker,
+                    # and with it the changes, so the copy goes on; close() waits for its lock.
+                    await asyncio.shield(asyncio.ensure_future(self._copy_when_free(s)))
+
+    async def _copy_when_free(self, s: Session) -> None:
+        async with s.lock:
+            await self._copy(s)
 
     async def _copy(self, s: Session) -> None:
         """Never fails: the copy before stays until there is a newer one. Holds s.lock."""
@@ -304,7 +309,8 @@ class Sessions:
                     path = self.store.revision_path(s.project, saved["file"])
                     await worker.execute("project.open", {"path": str(path)})
                 state = await worker.request("state")
-                last = max(row["revision"], s.revision)
+                # A copy is unsaved work, also when the catalogue missed the change in it.
+                last = max(row["revision"], s.revision, self.store.last_copy(s.project))
                 lost = last != row["clean"]
                 revision = self.store.start_after_loss(s.project, last) if lost else last
             except BaseException:
@@ -379,7 +385,7 @@ class Sessions:
                 self.store.record_answer(project, request, payload, s.revision, answer)
             except sqlite3.Error as e:
                 # The change is applied; a repeat fails the revision check, so it cannot run twice.
-                log.error("Cannot record revision %s of %s: %s", s.revision, project, e)
+                log.error("Cannot record the answer for revision %s of %s: %s", s.revision, project, e)
             s.notify()
             if failure:
                 raise failure
@@ -407,6 +413,12 @@ class Sessions:
         s.lost_changes = False
         s.uncopied = s.uncopied or time.monotonic()
         s.take_state(state)
+        try:
+            # Here and not with the answer, because a finished fit answers no request. After a restart
+            # the catalogue tells whether there were unsaved changes to recover.
+            self.store.set_revision(s.project, s.revision)
+        except sqlite3.Error as e:
+            log.error("Cannot record revision %s of %s: %s", s.revision, s.project, e)
         return data, ApiError(422, "command_failed", message, revision=s.revision) if failed else None
 
     async def begin(self, project: str, task: _Task, expected: int, request: str) -> dict:
