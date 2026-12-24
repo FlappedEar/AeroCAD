@@ -142,3 +142,49 @@ class Lab(unittest.TestCase):
         (folder / "compose.yaml").write_text("changed")
         with self.assertRaisesRegex(ValueError, "Changed compose.yaml"):
             promotion.export(self.job, SHA, False)
+
+    def test_occt_uses_pinned_ubuntu_for_compiler_and_runtime(self):
+        checks = module("checks", WEB / "lab/checks.py")
+        recipe = checks.compile_occt((WEB / "Dockerfile").read_text(), 4)
+        self.assertIn("apt-get source opencascade=7.6.3+dfsg1-7.1build1", recipe)
+        self.assertIn("dpkg-buildpackage -B -us -uc --jobs=4", recipe)
+        self.assertEqual(recipe.count("--mount=type=bind,from=occt"), 2)
+        with self.assertRaises(RuntimeError):
+            checks.compile_occt("FROM ubuntu", 5)
+
+    def test_apply_copies_image_only_on_remote_host(self):
+        self.files.update({name: hashlib.sha256(name.encode()).hexdigest() for name in promotion.FILES})
+        data = self.manifest()
+        receipt = json.dumps([self.job.state, data.decode()]).encode()
+        with (
+            patch.object(
+                promotion.sp,
+                "check_output",
+                side_effect=[
+                    receipt,
+                    *[name.encode() for name in promotion.FILES],
+                    "/var/tmp/aerocad-abcdefghij",
+                ],
+            ),
+            patch.object(promotion.sp, "run") as call,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            promotion.ship("example", "lab ship JOB SHA --apply", SHA, True)
+        commands = [args.args[0][-1] for args in call.call_args_list]
+        self.assertTrue(any("--image >/var/tmp/" in cmd and "sha256sum -c" in cmd for cmd in commands))
+        self.assertEqual(sum("deploy-staging" in cmd for cmd in commands), 1)
+        self.assertFalse(any("buildx" in cmd for cmd in commands))
+
+    def test_untrusted_installer_never_reaches_sudo(self):
+        data = self.manifest()
+        with (
+            patch.object(
+                promotion.sp,
+                "check_output",
+                side_effect=[json.dumps([self.job.state, data.decode()]).encode(), b"changed"],
+            ),
+            patch.object(promotion.sp, "run") as call,
+            self.assertRaises(ValueError),
+        ):
+            promotion.ship("example", "lab ship JOB SHA", SHA, True)
+        call.assert_not_called()

@@ -249,3 +249,40 @@ def rehearse(job, src):
         verify(old)
         release("rollback")
         verify(bundle)
+
+
+def compile_occt(recipe, jobs):
+    """Rebuild the exact Ubuntu source package inside the pinned engine distribution."""
+    match = re.search(r"^FROM (ubuntu:24\.04@sha256:[a-f0-9]{64}) AS engine$", recipe, re.MULTILINE)
+    require(
+        match and "WORKDIR /src\n" in recipe and "COPY --from=engine /app /app" in recipe,
+        "Review the source build for this Dockerfile",
+    )
+    # Use the distro's patches, build flags and package layout. Keep source and the
+    # compiler toolchain out of runtime. Docker caches the resulting binary packages.
+    source = r"""
+FROM BASE AS occt
+ENV DEBIAN_FRONTEND=noninteractive
+WORKDIR /packages
+RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends build-essential dpkg-dev ccache \
+ && apt-get build-dep -y --arch-only --no-install-recommends opencascade=7.6.3+dfsg1-7.1build1 \
+ && apt-get source opencascade=7.6.3+dfsg1-7.1build1
+RUN --mount=type=cache,target=/root/.cache/ccache,id=occt \
+    cd opencascade-* && PATH=/usr/lib/ccache:$PATH DEB_BUILD_OPTIONS="nocheck nodoc noautodbgsym" \
+      dpkg-buildpackage -B -us -uc --jobs=JOBS && ccache -s
+"""
+    overlay = r"""
+RUN --mount=type=bind,from=occt,source=/packages,target=/packages \
+    set -e; for deb in /packages/libocct-*_amd64.deb; do \
+      pkg=$(dpkg-deb -f "$deb" Package); \
+      if dpkg-query -W -f='${db:Status-Status}' "$pkg" 2>/dev/null | grep -qx installed; then \
+        test "$(dpkg-query -W -f='${Version}' "$pkg")" = "$(dpkg-deb -f "$deb" Version)"; \
+        dpkg-deb -x "$deb" /; echo "$pkg" >> /occt-rebuilt; \
+      fi; \
+    done; grep -q '^libocct-data-exchange-7' /occt-rebuilt; ldconfig
+"""
+    recipe = recipe.replace("WORKDIR /src\n", overlay + "WORKDIR /src\n", 1)
+    recipe = recipe.replace("COPY --from=engine /app /app", overlay + "COPY --from=engine /app /app", 1)
+    return source.replace("BASE", match[1]).replace("JOBS", str(jobs)) + recipe
