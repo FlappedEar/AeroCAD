@@ -209,6 +209,8 @@ def test_cancelled_runs_leave_their_places_in_the_queue(server, jobs, monkeypatc
     """The solver removes their entries only when it gets to them, which can take hours."""
     api = server()
     one, two = api.with_scan("One"), api.with_scan("Two")
+    for state in (one, two):
+        api.ok(api.save(state["id"], 1))
     solver_answers(jobs)
 
     def cancel(run):
@@ -334,8 +336,10 @@ def test_cancelling_ends_the_run_and_the_next_one_starts(server, jobs, solver):
     api = server()
     state = api.with_scan()
     (solver.openfoam / "endless").touch()
-    first, second = (api.ok(simulate(api, state, label=x))["id"] for x in "AB")
+    first, waiting, second = (api.ok(simulate(api, state, label=x))["id"] for x in "ABC")
     solving(jobs, state, first)
+    answer = api.ok(api.http.post(f"/api/v1/projects/{state['id']}/simulations/{waiting}/cancel"))
+    assert answer["state"] == "cancelled"
     answer = api.ok(api.http.post(f"/api/v1/projects/{state['id']}/simulations/{first}/cancel"))
     assert answer["state"] in ("stopping", "cancelled")
     (solver.openfoam / "endless").unlink()
@@ -343,6 +347,8 @@ def test_cancelling_ends_the_run_and_the_next_one_starts(server, jobs, solver):
     assert solver.ended(jobs / state["id"] / first)
     assert state_of(api, state, first)["final"] is None
     wait(lambda: state_of(api, state, second)["state"] == "finished")
+    assert state_of(api, state, waiting)["state"] == "cancelled"
+    assert not (jobs / state["id"] / waiting / "log.aerocad").exists(), "it was never started"
 
 
 @linux
