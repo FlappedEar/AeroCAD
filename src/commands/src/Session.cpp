@@ -107,13 +107,14 @@ CommandResult Session::preview(std::string_view name, const Json& params)
     if (auto error = synchronizeSources())
         return CommandResult::failure(*error);
     auto base = m_undoStack.snapshot();
-    const std::size_t before = base.index;
+    // Not the position: it stays the same when a full history drops its oldest step.
+    const std::uint64_t top = m_undoStack.topId();
     CommandResult result = m_registry.execute(m_context, name, params);
-    if (m_undoStack.position() == before + 1) {
+    if (m_undoStack.topId() != top) {
         // Keep the rollback even if rebuilding the derived geometry fails below.
         m_previewBase = std::move(base);
     } else if (result.ok) {
-        // The command did not record exactly one step (nothing changed); nothing to undo later.
+        // The command did not record a step (nothing changed); nothing to undo later.
         m_undoStack.restore(std::move(base));
     }
     if (auto error = synchronizeSources())
@@ -126,7 +127,10 @@ bool Session::cancelPreview()
     const OperationScope operation(m_operationDepth);
     if (!m_previewBase)
         return false;
-    m_undoStack.undo();
+    // A command may record more than one step: back to the step that was on top before it.
+    const std::uint64_t top = m_previewBase->index > 0 ? m_previewBase->entries[m_previewBase->index - 1]->id : 0;
+    while (m_undoStack.topId() != top && m_undoStack.undo()) {
+    }
     m_undoStack.restore(std::move(*m_previewBase));
     m_previewBase.reset();
     // A rebuild failure stays pending and is reported by the next execute/preview.

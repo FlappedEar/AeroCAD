@@ -170,6 +170,15 @@ void Design::setParameter(const std::string& name, const std::string& expression
     if (!isValidParameterName(name) || isReservedName(name))
         throw DesignError("Invalid parameter name '" + name + "'");
     const State before = m_state;
+    // One that is broken already (what it used was removed) must not stop the repair of another.
+    std::vector<std::string> valid{name};
+    for (const auto& p : m_state.parameters) {
+        try {
+            (void)parameterValue(p.name);
+            valid.push_back(p.name);
+        } catch (const std::exception&) {
+        }
+    }
     auto it = std::find_if(m_state.parameters.begin(), m_state.parameters.end(),
                            [&](const Parameter& p) { return p.name == name; });
     if (it == m_state.parameters.end())
@@ -178,8 +187,8 @@ void Design::setParameter(const std::string& name, const std::string& expression
         *it = {name, expression, comment.empty() ? it->comment : comment};
     try {
         // Validates syntax, names and cycles of this and all dependent parameters.
-        for (const auto& p : m_state.parameters)
-            (void)parameterValue(p.name);
+        for (const auto& known : valid)
+            (void)parameterValue(known);
     } catch (const std::exception& e) {
         m_state = before;
         throw DesignError(e.what());
@@ -571,6 +580,33 @@ std::optional<std::size_t> matchTopology(const geometry::Shape& shape, const Jso
         }
     }
     return best;
+}
+
+} // namespace
+
+std::optional<std::size_t> referencedSubShape(const geometry::Shape& shape, const Json& reference, bool edge)
+{
+    static const Design kNoParameters;
+    return matchTopology(shape, reference, edge, Eval{kNoParameters});
+}
+
+namespace {
+
+/// Whether the user parameter `name` occurs in an expression anywhere in the values.
+bool usesParameter(const Json& values, const std::string& name)
+{
+    if (values.is_string()) {
+        const auto& text = values.get_ref<const std::string&>();
+        const auto part = [&](std::size_t i) {
+            return i < text.size() && (std::isalnum(static_cast<unsigned char>(text[i])) || text[i] == '_');
+        };
+        for (std::size_t at = text.find(name); at != std::string::npos; at = text.find(name, at + 1))
+            if ((at == 0 || !part(at - 1)) && !part(at + name.size()))
+                return true;
+        return false;
+    }
+    return values.is_structured() &&
+           std::any_of(values.begin(), values.end(), [&](const Json& v) { return usesParameter(v, name); });
 }
 
 SketchCurve lineCurve(Vec2 a, Vec2 b, bool construction)
@@ -987,6 +1023,9 @@ void appendCurves(const Eval& ev, const Json& item, std::vector<SketchCurve>& ou
             throw DesignError("An arc slot needs a positive radius and width");
         if (w >= r)
             throw DesignError("The arc slot is too wide: its width must be less than twice its radius");
+        // Far from zero a full turn is lost in rounding, and the loop below would never end.
+        if (!(std::abs(a0) <= 1e6) || !(std::abs(a1) <= 1e6))
+            throw DesignError("The angles of the arc slot are too large");
         while (a1 <= a0)
             a1 += 2 * std::numbers::pi;
         if (a1 - a0 >= 2 * std::numbers::pi - 1e-6)
@@ -3975,7 +4014,10 @@ void Design::evaluateFeature(const Feature& f)
             if (has(spec, "index")) {
                 idx = spec.at("index").get<std::size_t>();
             } else {
-                const auto found = geometry::nearestFace(fb.shape, ev.vec3(required(spec, "point")));
+                // With hints it is the same face after earlier dimensions have changed.
+                const auto found = has(spec, "relative")
+                                       ? matchTopology(fb.shape, spec, false, ev)
+                                       : geometry::nearestFace(fb.shape, ev.vec3(required(spec, "point")));
                 if (!found)
                     throw DesignError("No face found on " + fb.name);
                 idx = *found;
@@ -4711,7 +4753,9 @@ void Design::evaluateFeature(const Feature& f)
         } else if (faceRef.is_object() && (has(faceRef, "point") || has(faceRef, "index"))) {
             if (has(faceRef, "body") && bodyRef(faceRef.at("body")).id != body.id)
                 throw DesignError("The face to align must be a face of the body that moves; the plane or face to align to is `to`");
-            spec[has(faceRef, "index") ? "index" : "point"] = faceRef.at(has(faceRef, "index") ? "index" : "point");
+            for (const char* key : {"index", "point", "relative", "normal", "kind"})
+                if (has(faceRef, key))
+                    spec[key] = faceRef.at(key);
         } else {
             throw DesignError("face is a face index, {point: [x, y, z]} or {index} on the body");
         }
@@ -4792,9 +4836,17 @@ void Design::evaluateFeature(const Feature& f)
                 return ev.vec3(d);
             };
             auto count = [&](const char* key) {
-                const long n = std::lround(ev.num(p, key, 1.0));
-                if (n < 1 || n > 1000)
+                const double value = ev.num(p, key, 1.0);
+                if (!(value > 0.5) || !(value < 1000.5))
                     throw DesignError(std::string(key) + " must be between 1 and 1000");
+                const long n = std::lround(value);
+                // Not refused: saved projects may rely on it.
+                if (std::abs(value - static_cast<double>(n)) > 1e-9) {
+                    char given[32];
+                    std::snprintf(given, sizeof given, "%.6g", value);
+                    m_reports[f.id]["warnings"].push_back(std::string("The quantity ") + given + " was rounded to " +
+                                                          std::to_string(n));
+                }
                 return static_cast<int>(n);
             };
             if (f.type == "rectangular_pattern") {
@@ -4802,6 +4854,8 @@ void Design::evaluateFeature(const Feature& f)
                 const core::Vec3 d2 = direction(p.value("direction2", Json("Y")), {0, 1, 0}).normalized();
                 const int n1 = count("count");
                 const int n2 = has(p, "count2") ? count("count2") : 1;
+                if (n1 * n2 > 1000)
+                    throw DesignError("A pattern can have at most 1000 instances");
                 const double s1 = ev.num(p, "spacing");
                 const double s2 = n2 > 1 ? ev.num(p, "spacing2") : 0.0;
                 for (int i = 0; i < n1; ++i) {
@@ -5602,6 +5656,8 @@ void Design::evaluateExternal(const Feature& f, const FeatureEvaluator& ev)
 {
     // The sketch it is built from: used (hidden like Fusion), and part of the cache key.
     std::string key = f.type + "\n" + f.params.dump() + "\n";
+    // Up to CAD-307 M4 all parameters counted, so a change of any of them fitted every scan again.
+    std::string legacy = key;
     for (const auto& prm : m_state.parameters) {
         // A parameter that cannot be evaluated (one it uses was removed) only fails the
         // features that use it, not every step on a scan.
@@ -5612,8 +5668,12 @@ void Design::evaluateExternal(const Feature& f, const FeatureEvaluator& ev)
         } catch (const std::exception&) {
             std::snprintf(value, sizeof value, "invalid");
         }
-        key += prm.name + "=" + value + ";";
+        const std::string entry = prm.name + "=" + value + ";";
+        legacy += entry;
+        if (usesParameter(f.params, prm.name)) // the value covers what it is made of
+            key += entry;
     }
+    const std::size_t common = key.size(); // the rest is the same in both
     if (f.params.contains("sketch") && f.params.at("sketch").is_number_integer()) {
         const auto sid = f.params.at("sketch").get<FeatureId>();
         auto it = m_sketches.find(sid);
@@ -5641,24 +5701,31 @@ void Design::evaluateExternal(const Feature& f, const FeatureEvaluator& ev)
     }
     if (ev.inputs)
         key += "\n" + ev.inputs(f);
+    legacy += key.substr(common);
     // Stored in project files: a short digest (FNV-1a, 64 bit, and the length) instead of
     // the whole description.
-    {
+    for (std::string* text : {&key, &legacy}) {
         std::uint64_t h = 1469598103934665603ull;
-        for (const unsigned char c : key) {
+        for (const unsigned char c : *text) {
             h ^= c;
             h *= 1099511628211ull;
         }
         char digest[48];
-        std::snprintf(digest, sizeof digest, "%016llx-%zu", static_cast<unsigned long long>(h), key.size());
-        key = digest;
+        std::snprintf(digest, sizeof digest, "%016llx-%zu", static_cast<unsigned long long>(h), text->size());
+        *text = digest;
     }
 
     auto& cache = m_evaluated[f.id];
     const FeatureEvaluator::Output* out = nullptr;
-    for (const auto& e : cache)
-        if (e.key == key)
-            out = &e.output;
+    for (const std::string* wanted : {&key, &legacy}) {
+        for (auto& e : cache) {
+            if (out == nullptr && e.key == *wanted) {
+                e.key = key; // perhaps from a file of an earlier version
+                e.legacy = legacy;
+                out = &e.output;
+            }
+        }
+    }
     if (out == nullptr) {
         ++m_evaluatorRuns;
         FeatureEvaluator::Output fresh = ev.evaluate(f, *this);
@@ -5667,7 +5734,7 @@ void Design::evaluateExternal(const Feature& f, const FeatureEvaluator& ev)
         constexpr std::size_t keep = 4;
         if (cache.size() >= keep)
             cache.erase(cache.begin());
-        cache.push_back({key, std::move(fresh)});
+        cache.push_back({key, legacy, std::move(fresh)});
         out = &cache.back().output;
     }
     for (std::size_t k = 0; k < out->bodies.size(); ++k) {
@@ -5691,7 +5758,7 @@ std::vector<Design::StoredResult> Design::currentResults() const
             continue;
         for (const auto& e : it->second)
             if (e.key == key)
-                out.push_back({id, e.key, e.output});
+                out.push_back({id, e.key, e.legacy, e.output});
     }
     return out;
 }
@@ -5699,7 +5766,8 @@ std::vector<Design::StoredResult> Design::currentResults() const
 void Design::seedResult(StoredResult result)
 {
     auto& cache = m_evaluated[result.feature];
-    cache.push_back({std::move(result.key), std::move(result.output)});
+    std::erase_if(cache, [&](const EvaluatedFeature& e) { return e.key == result.key; });
+    cache.push_back({std::move(result.key), std::move(result.legacyKey), std::move(result.output)});
 }
 
 void Design::setFrame(ReferenceFrame fr)
@@ -5760,6 +5828,8 @@ std::vector<Design::PartInfo> Design::partInfos() const
 {
     std::vector<PartInfo> out;
     for (const auto& [feature, part] : m_partIds) {
+        if (featureOfBody(feature) >= m_state.nextId)
+            continue; // undone or only previewed
         PartInfo info{feature, part, {}, true, {}};
         if (auto meta = m_partMeta.find(feature); meta != m_partMeta.end()) {
             info.name = meta->second.name;
@@ -6125,6 +6195,11 @@ void Design::syncDocument(model::Document& document)
         }
         m_sketchConsumed[fid] = w.consumed;
     }
+    // A feature that was undone or only previewed gives its id to the next one, which must not get its
+    // name and settings too. Redo makes them again; the part keeps its id, which later steps use.
+    const auto unused = [this](const auto& entry) { return featureOfBody(entry.first) >= m_state.nextId; };
+    std::erase_if(m_partMeta, unused);
+    std::erase_if(m_sketchConsumed, unused);
 }
 
 // ---------------------------------------------------------------------------------------

@@ -13,6 +13,7 @@
 #include "aerocad/geometry/Offset.hpp"
 #include "aerocad/geometry/RegionFit.hpp"
 #include "aerocad/geometry/Shape.hpp"
+#include "aerocad/geometry/Sketch.hpp"
 #include "aerocad/geometry/SurfaceFit.hpp"
 #include "aerocad/geometry/Tessellation.hpp"
 #include "aerocad/geometry/Transform.hpp"
@@ -25,6 +26,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -106,7 +108,8 @@ const cad::SketchResult& requireSketch(CommandContext& ctx, const Json& id)
     return it->second;
 }
 
-/// The sketch's closed profiles (all, or the given indices).
+/// The sketch's closed profiles: all, those around the given points of the sketch, or the given indices.
+/// An index means another profile as soon as one is drawn before it, a point does not.
 std::vector<geometry::Shape> sketchOutlines(const cad::SketchResult& sk, const Json& params)
 {
     std::vector<geometry::Shape> outlines;
@@ -117,6 +120,20 @@ std::vector<geometry::Shape> sketchOutlines(const cad::SketchResult& sk, const J
                 throw CommandError("Sketch " + sk.name + " has no profile " + std::to_string(index));
             outlines.push_back(sk.geometry.profiles[index]);
         }
+    } else if (params.contains("points")) {
+        std::set<std::size_t> chosen; // two points may have come into one outline
+        for (const auto& at : params.at("points")) {
+            const core::Vec3 point = sk.plane.toWorld({at.at(0).get<double>(), at.at(1).get<double>()});
+            const auto& all = sk.geometry.profiles;
+            const auto found = std::ranges::find_if(
+                all, [&](const geometry::Shape& profile) { return geometry::faceContains(profile, point); });
+            if (found == all.end())
+                throw CommandError("Sketch " + sk.name + " has no closed profile around the point " + at.dump() +
+                                   ". Choose the outline again");
+            chosen.insert(static_cast<std::size_t>(found - all.begin()));
+        }
+        for (const std::size_t index : chosen)
+            outlines.push_back(sk.geometry.profiles[index]);
     } else {
         outlines = sk.geometry.profiles;
     }
@@ -162,6 +179,16 @@ double positive(const cad::Design& d, const Json& params, const char* key)
     if (!(v > 0.0))
         throw CommandError(std::string(key) + " must be positive");
     return v;
+}
+
+/// The outlines of a sketch by points inside them.
+Json outlinePointsSchema()
+{
+    return Json{{"type", "array"},
+                {"minItems", 1},
+                {"items", {{"type", "array"}, {"items", {{"type", "number"}}}, {"minItems", 2}, {"maxItems", 2}}},
+                {"description", "Points [x, y] in sketch coordinates, one inside each profile to use; in place of "
+                                "`profiles`. They still mean the same profiles after the sketch was edited."}};
 }
 
 /// A number or an expression with user parameters.
@@ -1562,6 +1589,7 @@ void registerSurfaceCommands(CommandRegistry& r)
                           {{"type", "array"},
                            {"items", {{"type", "integer"}, {"minimum", 0}}},
                            {"description", "Profile indices (sketch.profiles); default all."}}},
+                         {"points", outlinePointsSchema()},
                          {"keep", {{"type", "string"}, {"enum", {"inside", "outside"}},
                                    {"description", "Keep the surface inside the profiles (default) or outside them."}}},
                          {"extend",
@@ -1595,6 +1623,7 @@ void registerSurfaceCommands(CommandRegistry& r)
                           {{"type", "array"},
                            {"items", {{"type", "integer"}, {"minimum", 0}}},
                            {"description", "Profile indices (sketch.profiles); default all."}}},
+                         {"points", outlinePointsSchema()},
                          {"tolerance",
                           {{"type", "number"}, {"exclusiveMinimum", 0}, {"description", "Fit tolerance (scan), mm. Default 0.25. On a noisy scan the fit also counts as within it "
                                            "when what is left is the scan's own noise (fit.scanNoise, fit.withinScanNoise)."}}},
@@ -1625,6 +1654,7 @@ void registerSurfaceCommands(CommandRegistry& r)
                           {{"type", "array"},
                            {"items", {{"type", "integer"}, {"minimum", 0}}},
                            {"description", "Profile indices (sketch.profiles); default all."}}},
+                         {"points", outlinePointsSchema()},
                          {"tolerance",
                           {{"type", "number"}, {"exclusiveMinimum", 0}, {"description", "Fit tolerance (scan), mm. Default 0.25. On a noisy scan the fit also counts as within it "
                                            "when what is left is the scan's own noise (fit.scanNoise, fit.withinScanNoise)."}}},

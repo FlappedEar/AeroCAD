@@ -10,6 +10,7 @@
 
 #include <cmath>
 #include <memory>
+#include <vector>
 
 using namespace aerocad;
 using commands::Json;
@@ -279,4 +280,22 @@ TEST_CASE("inspect.deviation and inspect.thickness heat maps", "[commands][inspe
 
     // Inspect commands never touch the undo history.
     CHECK_FALSE(s.undoStack().canUndo());
+}
+
+TEST_CASE("The search tree of a scan stays while many small parts are picked", "[commands][inspect]")
+{
+    commands::InspectState inspect;
+    const auto scan =
+        std::make_shared<const core::TriangleMesh>(geometry::tessellate(geometry::makeBox(100, 100, 100)));
+    std::vector<std::shared_ptr<const core::TriangleMesh>> small;
+    for (int i = 1; i <= 8; ++i)
+        small.push_back(std::make_shared<const core::TriangleMesh>(geometry::tessellate(geometry::makeBox(i, i, i))));
+    const auto tree = inspect.bvh(scan);
+    REQUIRE(tree != nullptr);
+    for (int point = 0; point < 3; ++point) { // a stroke: each point asks every part under it
+        CHECK(inspect.bvh(scan) == tree);
+        for (const auto& mesh : small)
+            REQUIRE(inspect.bvh(mesh) != nullptr);
+    }
+    CHECK(inspect.bvh(scan) == tree); // the same object, not one that was built again
 }

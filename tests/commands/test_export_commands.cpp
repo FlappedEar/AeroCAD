@@ -870,3 +870,44 @@ TEST_CASE("The export check says when a part reaches behind the scan it was draw
         CHECK(mentions(report.at("warnings"), "behind the scan surface"));
     }
 }
+
+TEST_CASE("The STEP check also says when a part reaches behind its scan", "[commands][export]")
+{
+    commands::Session s;
+    std::vector<core::Vec3> v;
+    std::vector<core::TriangleMesh::Triangle> t;
+    const int nx = 60, ny = 30;
+    for (int j = 0; j <= ny; ++j)
+        for (int i = 0; i <= nx; ++i)
+            v.push_back({double(i), double(j), 0.0});
+    auto idx = [&](int i, int j) { return static_cast<std::uint32_t>(j * (nx + 1) + i); };
+    for (int j = 0; j < ny; ++j)
+        for (int i = 0; i < nx; ++i) {
+            t.push_back({idx(i, j), idx(i + 1, j), idx(i + 1, j + 1)});
+            t.push_back({idx(i, j), idx(i + 1, j + 1), idx(i, j + 1)});
+        }
+    model::Part sheet;
+    sheet.name = "Scan";
+    sheet.mesh = std::make_shared<const core::TriangleMesh>(core::TriangleMesh(std::move(v), std::move(t)));
+    const auto scanId = s.document().addPart(sheet);
+    const auto sketch = s.execute(
+        "sketch.create",
+        {{"surface", {{"part", scanId}, {"point", {30, 15, 0}}}},
+         {"curves", Json::array({{{"type", "center_rectangle"}, {"center", {0, 0}}, {"width", 20}, {"height", 10}}})}});
+    REQUIRE(sketch.ok);
+    const auto sketchId = sketch.data.at("id").get<std::uint64_t>();
+    const auto made =
+        s.execute("surface.part_from_sketch", {{"sketch", sketchId}, {"thickness", 4.0}, {"side", "both"}});
+    INFO(made.toJson().dump());
+    REQUIRE(made.ok);
+    const auto body = made.data.at("id").get<model::PartId>();
+    for (const std::string format : {"stl", "step"}) {
+        const auto r = s.execute("document.export_check", {{"ids", {body}}, {"format", format}, {"minWall", 0}});
+        REQUIRE(r.ok);
+        const Json report = r.data.at("parts").at(0);
+        INFO(format << ": " << report.dump());
+        CHECK(report.contains("behindScan"));
+        CHECK(mentions(report.at("warnings"), "behind the scan surface by up to 2"));
+        CHECK(report.at("errors").empty());
+    }
+}
