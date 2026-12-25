@@ -224,7 +224,7 @@ function Details({ project, run, onError }: { project: string; run: Run; onError
             <dt>Drag</dt><dd>{swing("dragN", 2)} N</dd>
             <dt>Lift</dt><dd>{swing("liftN", 2)} N</dd>
             {summary.sideN != null && <><dt>Side force</dt><dd>{swing("sideN", 2)} N</dd></>}
-            <dt>Reference area</dt><dd>{fixed(results.conditions && results.conditions.referenceArea * 1e4, 1)} cm²</dd>
+            <dt>Reference area</dt><dd>{fixed(results?.conditions && results.conditions.referenceArea * 1e4, 1)} cm²</dd>
           </>
         )}
         {summary && <><dt>Checks</dt><dd data-testid="quality">{results?.quality.status}</dd></>}
