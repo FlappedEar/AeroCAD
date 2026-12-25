@@ -28,7 +28,7 @@ export function geometry(positions: Float32Array, indices: Uint32Array) {
 
 // Draw both halves with exactly the same projection, target and pose. The camera survives
 // colour and plane changes within a layer. Nothing renders while idle except on a control change.
-export function WindScene({ layers, pose }: { layers: Layer[]; pose: string }) {
+export function WindScene({ layers, pose, flow }: { layers: Layer[]; pose: string; flow?: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const fit = useRef<() => void>(() => {});
   const engine = useRef<{ update: (next: Layer[], key: string) => void } | null>(null);
@@ -119,6 +119,7 @@ export function WindScene({ layers, pose }: { layers: Layer[]; pose: string }) {
       release();
       cancelAnimationFrame(frame);
       renderer.dispose();
+      renderer.forceContextLoss();
       engine.current = null;
     };
   }, []);
@@ -126,6 +127,7 @@ export function WindScene({ layers, pose }: { layers: Layer[]; pose: string }) {
   return <div className="wind-stage" style={{ visibility: layers.length ? "visible" : "hidden" }}>
     {unavailable && <p role="alert">WebGL 2 is unavailable. Enable graphics acceleration to inspect fields.</p>}
     <canvas aria-label="Wind tunnel 3D" ref={canvas} onDoubleClick={() => fit.current()} />
+    {flow && <div className="wind-direction">{flow}</div>}
     <button className="wind-fit" onClick={() => fit.current()}>Fit view</button>
     <div className="wind-hint">Drag to orbit · right drag to pan · scroll to zoom</div>
   </div>;
@@ -179,7 +181,7 @@ export function TunnelPreview({ project, plan, close }: { project: Project; plan
     <div className="wind-info"><strong>{s.speed} m/s · {s.flowDirection} · yaw {s.yaw}° · incidence {s.incidence}°</strong>
       <span>{plan.domainSize.map(n => +n.toPrecision(4)).join(" × ")} m · {s.mesh} · {s.turbulenceModel}</span></div>
     {error ? <p role="alert">{error}</p> : layers.length ? <WindScene layers={layers} pose="tunnel" /> : <p>Loading geometry…</p>}
-    <div className="wind-info"><span>Teal inlet · fixed velocity</span><span>Orange outlet · zero gauge pressure</span>
+    <div className="wind-info"><strong>{plan.members.map(m => m.name).join(" + ")}</strong><span>Teal inlet · fixed velocity</span><span>Orange outlet · zero gauge pressure</span>
       <span>Slip far field · no-slip body · {s.ground ? s.groundMoving ? "moving road" : "fixed floor" : "free air"}</span>
       <span>{plan.wheels} rotating wheels</span></div>
     <p>{plan.backgroundCells.toLocaleString("en-US")} cells before refinement · base spacing {+(plan.baseCellSize * 1000).toPrecision(4)} mm

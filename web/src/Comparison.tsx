@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getSimulation, type Run } from "./api";
 import { FlowView, type Study } from "./FlowView";
 import { HistoryPlot } from "./HistoryPlot";
@@ -12,7 +12,7 @@ const caption = (r: Run) => [r.variant?.name || "Legacy", r.label || r.part.name
 
 export function mismatches(a: Study, b: Study) {
   const x = a.results.conditions, y = b.results.conditions;
-  if (!x || !y || !a.results.summary || !b.results.summary ||
+  if (a.run.state !== "finished" || b.run.state !== "finished" || !x || !y || !a.results.summary || !b.results.summary ||
       !a.results.finalResults?.available || !b.results.finalResults?.available) return ["Missing final results or conditions"];
   const differences: string[] = [];
   function check(name: string, from: unknown, to: unknown) {
@@ -23,14 +23,16 @@ export function mismatches(a: Study, b: Study) {
     "groundMoving", "rotatingWheels", "domainScale"] as const) check(k, x.settings[k], y.settings[k]);
   for (const k of ["referenceArea", "referenceLength", "frame", "domain", "baseCellSize", "engine",
     "contextHash"] as const) check(k, x[k], y[k]);
+  if (x.settings.ground && y.settings.ground && x.settings.groundHeight !== y.settings.groundHeight)
+    differences.push("floor height");
   check("solver", a.run.openfoam, b.run.openfoam);
   check("processes", a.run.processes, b.run.processes);
   check("build", a.run.build?.commit, b.run.build?.commit);
   check("wheel settings", x.wheels, y.wheels);
   if (!x.geometryHash || !y.geometryHash) differences.push("missing surface identity");
-  if (!a.run.variant || !b.run.variant || !a.run.members.length || !b.run.members.length)
+  if (!a.run.variant || !b.run.variant || !a.run.members?.length || !b.run.members?.length)
     differences.push("missing variant provenance");
-  return differences;
+  return differences.map(name => name.replace(/[A-Z]/g, c => " " + c.toLowerCase()));
 }
 
 function download(name: string, content: string, type: string) {
@@ -49,7 +51,7 @@ export function exportStudy(s: Study) {
 function values(s: Study): Record<string, Value> {
   const m = s.results.summary;
   return {
-    "Drag (N)": m?.dragN, "Lift (N)": m?.liftN, "Downforce (N)": m ? -m.liftN : null,
+    "Drag (N)": m?.dragN, "Lift (N)": m?.liftN, "Downforce (N)": m?.liftN != null ? -m.liftN : null,
     "Side (N)": m?.sideN, Cd: m?.cd, Cl: m?.cl, Cs: m?.cs,
     "Pressure drag (N)": m?.pressureDragN, "Viscous drag (N)": m?.viscousDragN,
     "Mx (N m)": m?.momentsNm?.[0], "My (N m)": m?.momentsNm?.[1], "Mz (N m)": m?.momentsNm?.[2],
@@ -75,7 +77,8 @@ function Comparison({ project, a, b, close }: { project: string; a: Study; b: St
       : "Incompatible conditions · " + mismatch.join(", "),
     ...(repeat ? ["Identical solver geometry. Differences estimate repeatability."] : []),
     ...[a, b].flatMap(({ results: r }, i) => [
-      "Checks " + r.quality.status, ...r.quality.warnings, ...(r.quality.alerts ?? []),
+      "Solver checks " + r.quality.status + " · mesh " + (r.quality.meshOk == null ? "unknown" :
+        r.quality.meshOk ? "passed" : "failed"), ...r.quality.warnings, ...(r.quality.alerts ?? []),
       ...(r.finalResults?.reasons ?? []),
     ].map(note => (i ? "B · " : "A · ") + note)),
   ];
@@ -86,7 +89,7 @@ function Comparison({ project, a, b, close }: { project: string; a: Study; b: St
       notes.push(k + " difference lies within the combined iteration swings.");
   }
   const limits = "Wind axes. Downforce = −lift. Right-hand moments about the saved origin. Percent = 100 × (B − A) / |A|. " +
-    "Check repeatability and refine both meshes before interpreting a change. Component loads do not predict whole-car performance.";
+    "Percent omitted for |A| ≤ 10⁻¹². Check repeatability and refine both meshes before interpreting a change. Component loads do not predict whole-car performance.";
   const exportReport = () => {
     const plain = (s: string) => s.replace(/[\r\n]+/g, " ").replace(/[\\`*_[\]<>|&]/g, "\\$&");
     const lines = ["# AeroCAD Web · wind tunnel", "", "A · " + plain(caption(a.run)), "", "B · " + plain(caption(b.run)), "",
@@ -122,7 +125,8 @@ function Comparison({ project, a, b, close }: { project: string; a: Study; b: St
         onClick={() => setMaps(true)}>Compare pressure</button>
       <button onClick={exportReport}>Save report</button>
       <button disabled={!matched} onClick={() => download("wind-tunnel.csv",
-        ["Quantity,A,B,B-A,Percent", ...rows.map(r => [r.name, r.from, r.to, r.delta, r.percent].join(","))].join("\r\n"),
+        ["Quantity,A,B,B-A,Percent,Run A,Run B,Review warnings", ...rows.map(r =>
+          [r.name, r.from, r.to, r.delta, r.percent, a.run.id, b.run.id, review ? "yes" : "no"].join(","))].join("\r\n"),
         "text/csv")}>Download CSV</button>
       <button onClick={() => download("wind-tunnel.json", JSON.stringify({ a, b, rows, notes, limits }, null, 2),
         "application/json")}>Save results</button>
@@ -137,20 +141,36 @@ export function CompareRuns({ project, runs, onError }: { project: string; runs:
   const [second, setSecond] = useState("");
   const [pair, setPair] = useState<[Study, Study]>();
   const [busy, setBusy] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), [project]);
   if (choices.length < 2) return null;
   const b = choices.find(r => r.id === second) ?? choices[0]!;
-  const a = choices.find(r => r.id === first) ?? choices.find(r => r.id === b.match) ?? choices[1]!;
+  const a = choices.find(r => r.id === first) ?? choices.find(r => r.id === b.match) ?? choices.find(r => r.id !== b.id)!;
   const compare = async () => {
+    if (request.current) return;
+    const abort = new AbortController();
+    request.current = abort;
+    // Pin implicit defaults before polling can insert a newer result.
+    setFirst(a.id);
+    setSecond(b.id);
     setBusy(true);
-    try { setPair([await getSimulation(project, a.id), await getSimulation(project, b.id)]); }
-    catch (e) { onError(e); }
-    finally { setBusy(false); }
+    try {
+      const studies = await Promise.all([
+        getSimulation(project, a.id, abort.signal), getSimulation(project, b.id, abort.signal),
+      ]);
+      if (!abort.signal.aborted) setPair(studies);
+    } catch (e) {
+      if (!abort.signal.aborted) onError(e);
+    } finally {
+      request.current = null;
+      if (!abort.signal.aborted) setBusy(false);
+    }
   };
   const options = choices.map(r => <option key={r.id} value={r.id}>{caption(r)}</option>);
   return <section className="wind-compare" aria-label="Compare simulations">
-    <label>Run A<select value={a.id} onChange={e => setFirst(e.target.value)}>{options}</select></label>
-    <label>Run B<select value={b.id} onChange={e => setSecond(e.target.value)}>{options}</select></label>
-    <button disabled={busy || a.id === b.id} onClick={compare}>Compare runs</button>
+    <label>Run A<select disabled={busy} value={a.id} onChange={e => setFirst(e.target.value)}>{options}</select></label>
+    <label>Run B<select disabled={busy} value={b.id} onChange={e => setSecond(e.target.value)}>{options}</select></label>
+    <button disabled={busy || a.id === b.id} onClick={compare}>{busy ? "Loading comparison…" : "Compare runs"}</button>
     {pair && <Comparison project={project} a={pair[0]} b={pair[1]} close={() => setPair(undefined)} />}
   </section>;
 }

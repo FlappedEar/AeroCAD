@@ -303,6 +303,10 @@ dialog::backdrop { background: rgb(0 0 0 / 30%); }
 .history-plot .row { justify-content: space-between; font-variant-numeric: tabular-nums; }
 
 /* Web wind tunnel */
+.run-id { display: flex; justify-content: space-between; gap: 2px 8px; flex-wrap: wrap; font-size: 12px; }
+.run-id span { font-variant-numeric: tabular-nums; }
+.panel input:user-invalid { border-color: var(--danger); }
+.panel form[inert] { opacity: 0.7; }
 .wind-grid:not([hidden]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .wind-grid label, .wind-dialog label { min-width: 0; }
 .wind-grid p, .wind-dialog p { margin: 0; }
@@ -310,9 +314,12 @@ dialog::backdrop { background: rgb(0 0 0 / 30%); }
 .wind-dialog { width: min(1320px, 96vw); max-height: 94dvh; padding: 16px; }
 .wind-dialog[open] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .wind-dialog header, .wind-info { display: flex; justify-content: space-between; gap: 8px 18px; align-items: center; flex-wrap: wrap; }
+.wind-dialog header { position: sticky; top: 0; z-index: 1; background: var(--surface); }
+.wind-info { overflow-wrap: anywhere; }
+.wind-direction { position: absolute; top: 12px; left: 16px; pointer-events: none; font-size: 12px; color: #b7c8dd; }
 .wind-dialog header h2 { font-size: 17px; }
 .wind-stage { position: relative; overflow: hidden; border-radius: 8px; background: #121e30; color: white; }
-.wind-stage canvas { display: block; width: 100%; height: clamp(280px, 52dvh, 680px); touch-action: none; }
+.wind-stage canvas { display: block; width: 100%; height: clamp(180px, min(52dvh, 92dvh - 320px), 680px); touch-action: none; }
 .wind-fit { position: absolute; right: 12px; bottom: 12px; color: #e7f2ff; background: #243650; border-color: #506078; }
 .wind-hint { position: absolute; bottom: 16px; left: 16px; pointer-events: none; font-size: 12px; color: #b7c8dd; }
 .wind-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
@@ -324,7 +331,7 @@ dialog::backdrop { background: rgb(0 0 0 / 30%); }
 .wind-scale div { width: 100%; height: 10px; border-radius: 2px; margin: 3px 0; }
 .run-checks, .run-checks details { overflow-wrap: anywhere; }
 .run-checks pre { white-space: pre-wrap; }
-.wind-report { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 24px; }
+.wind-report { min-height: 0; overflow: auto; display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 24px; }
 .wind-report table { border-collapse: collapse; width: 100%; margin: 8px 0; font-variant-numeric: tabular-nums; }
 .wind-report td, .wind-report th { text-align: right; border-bottom: 1px solid var(--border); padding: 5px 4px; }
 .wind-report th:first-child { text-align: left; }
@@ -333,4 +340,10 @@ dialog::backdrop { background: rgb(0 0 0 / 30%); }
 .wind-report .history-plot { max-width: 448px; }
 .wind-compare { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-bottom: 10px; }
 .wind-compare label { min-width: 0; }
-@media (max-width: 980px) { .wind-report { grid-template-columns: minmax(0, 1fr); overflow: auto; } }
+@media (max-width: 980px) {
+  .wind-report { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-height: 760px) {
+  .wind-dialog[open] { gap: 8px; padding: 12px; }
+  .wind-report td, .wind-report th { padding-block: 3px; }
+}

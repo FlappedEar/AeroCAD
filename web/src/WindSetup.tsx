@@ -27,6 +27,10 @@ export function readSettings(form: FormData): RunSettings {
   };
 }
 
+export function physicalPart(part: Part) {
+  return part.triangles > 0 && !["sketch", "plane", "axis"].includes(part.kind);
+}
+
 export function referenceProblem(run: Run, build: string, solver: Solver | null) {
   if (!run.variant || !run.members?.length) return "Legacy run without variant or body records";
   if (!run.build?.commit || !build) return "Build could not be verified";
@@ -43,33 +47,43 @@ export function WindSetup({ project, part, runs, solver, build }: {
   const [floor, setFloor] = useState("air");
   const [wheels, setWheels] = useState(false);
   const [match, setMatch] = useState("");
+  const [included, setIncluded] = useState<number[]>([]);
   const [mesh, setMesh] = useState("coarse");
   const [speed, setSpeed] = useState(20);
   const available = runs.filter(r => r.state === "finished" && r.settings);
   const choices = available.map(run => ({ run, reason: referenceProblem(run, build, solver) }));
   const unavailable = [...new Set(choices.map(c => c.reason).filter(Boolean))];
   const base = choices.find(c => c.run.id === match && !c.reason)?.run;
-  const others = project.parts.filter(p => p.id !== part?.id && p.triangles && !p.sketch && p.kind !== "plane");
+  const others = project.parts.filter(p => p.id !== part?.id && physicalPart(p));
+  const count = others.filter(p => included.includes(p.id)).length;
   const variant = project.variants.items.find(v => v.id === project.variants.active);
   return <>
     <p className="wide muted">Variant {variant?.name} · revision {project.revision} · {part?.name || "Select a body"}</p>
-    {others.length > 0 && <details className="wide">
-      <summary>Include other bodies in forces</summary>
-      {others.map(p => <label className="check" key={p.id}><input type="checkbox" name="include" value={p.id} />{p.name}</label>)}
+    {part && others.length > 0 && <details className="wide">
+      <summary>Include other bodies in forces{count > 0 && " · " + (count + 1) + " total"}</summary>
+      {others.map(p => <label className="check" key={p.id}>
+        <input type="checkbox" name="include" value={p.id} checked={included.includes(p.id)}
+          disabled={count >= 32 && !included.includes(p.id)}
+          onChange={e => setIncluded(e.target.checked ? [...included, p.id] : included.filter(id => id !== p.id))} />
+        {p.name}
+      </label>)}
+      {count >= 32 && <p className="warning">At most 32 additional bodies.</p>}
       <p className="muted">Measure the assembly as one wall. Use sealed, non-overlapping solids.</p>
     </details>}
-    {available.length > 0 && <label className="wide">Match conditions to
+    {(available.length > 0 || match) && <label className="wide">Match conditions to
       <select name="match" value={match} onChange={e => setMatch(e.target.value)}>
         <option value="">New setup</option>
+        {match && !available.some(r => r.id === match) && <option value={match} disabled>Reference unavailable</option>}
         {choices.map(({ run: r, reason }) => <option value={r.id} key={r.id} disabled={!!reason}>
           {r.variant?.name || "Legacy"} · {r.label || r.part.name} · {r.id}{reason && " · " + reason}
         </option>)}
       </select>
     </label>}
+    {match && !base && <p role="alert" className="wide warning">Reference unavailable. Choose a new setup.</p>}
     {!!unavailable.length && <p className="wide warning" role="note">
       View only · {unavailable.join(" · ")}. Run a fresh A on this build to match conditions.
     </p>}
-    {base && <p className="wide">Locked to {base.id} · {base.settings.speed} m/s · {base.settings.mesh}.
+    {base && <p className="wide">Locked to {base.variant?.name} · {base.id} · {base.settings.speed} m/s · {base.settings.mesh}.
       Domain, axes, air, ground, reference values and solver controls come from this case.</p>}
     <fieldset className="wide wind-grid" disabled={!!base} hidden={!!base}>
       <label>Air speed (m/s)<input name="speed" type="number" min="0.1" max="150" step="any"
@@ -86,7 +100,7 @@ export function WindSetup({ project, part, runs, solver, build }: {
         setFloor(e.target.value); setWheels(false);
       }}><option value="air">Free air</option><option value="fixed">Fixed floor</option>
         <option value="road">Moving road</option></select></label>
-      {floor !== "air" && <label className="wide">Floor Z (mm)<input type="number" step="any" name="groundHeight"
+      {floor !== "air" && <label className="wide">Floor Z (mm)<input type="number" step="any" name="groundHeight" min="-1000000" max="1000000"
         placeholder="Automatic" disabled={wheels} /></label>}
       {floor === "road" && <label className="wide check"><input name="wheels" type="checkbox" checked={wheels}
         onChange={e => setWheels(e.target.checked)} />Rotate detected wheels</label>}
@@ -104,8 +118,8 @@ export function WindSetup({ project, part, runs, solver, build }: {
             <option value="kOmega">Standard k–ω</option></select></label>
           <label>Intensity (%)<input type="number" name="intensity" min="0.0001" max="50" step="any" defaultValue="1" required /></label>
           <label>νt / ν<input type="number" name="ratio" min="0.0001" max="1000" step="any" defaultValue="10" required /></label>
-          <label>Area (m²)<input name="area" type="number" min="1e-10" step="any" placeholder="Frontal" /></label>
-          <label>Length (m)<input name="length" type="number" min="1e-8" step="any" placeholder="Along flow" /></label>
+          <label>Area (m²)<input name="area" type="number" min="1e-10" max="10000" step="any" placeholder="Frontal" /></label>
+          <label>Length (m)<input name="length" type="number" min="1e-8" max="1000" step="any" placeholder="Along flow" /></label>
         </div>
       </details>
       <p className="wide muted">Domain scale multiplies the clearances of 3 L upstream, 8 L downstream and 2.5 L on free sides.</p>

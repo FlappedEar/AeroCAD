@@ -36,7 +36,7 @@ export function FlowView({ project, a, b, close }: { project: string; a: Study; 
   const [hidden, hide] = useState(false);
   const [vectors, setVectors] = useState(false);
   const [animate, setAnimate] = useState(false);
-  const [manual, setManual] = useState<[string, string] | null>(null);
+  const [manual, setManual] = useState<{ draft: [string, string]; range: Range; valid: boolean } | null>(null);
   const stack = fields.sections?.find(s => s.axis === mode);
   const plane = stack?.positions[index];
   const kind = plane?.kind ?? mode;
@@ -52,17 +52,23 @@ export function FlowView({ project, a, b, close }: { project: string; a: Study; 
     if (!current || (b && !other)) return undefined;
     const entries = [{ field: current, study: a }, ...(b && other ? [{ field: other, study: b }] : [])];
     return entries.map(({ field, study }) => {
-      const s = study.run.settings;
+      const s = study.results.conditions?.settings ?? study.run.settings;
       return { field, study, values: samples(field, metric, 0.5 * s.density * s.speed ** 2) };
     });
   }, [a, b, current, other, metric]);
   const auto = useMemo(() => measuredRange(data?.flatMap(d => d.values ? [d.values] : []) ?? [], speed), [data, speed]);
-  const min = manual ? Number(manual[0]) : auto[0], max = manual ? Number(manual[1]) : auto[1];
-  const valid = Number.isFinite(min) && Number.isFinite(max) && min < max && !manual?.includes("");
-  const layers = useMemo(() => !valid || !surfaceA?.data ? [] : data?.flatMap(d => d.values ? [sceneFor({
+  const [min, max] = manual?.range ?? auto;
+  const valid = manual?.valid ?? true;
+  function editScale(draft: [string, string]) {
+    const low = Number(draft[0]), high = Number(draft[1]);
+    const ok = !draft.includes("") && Number.isFinite(low) && Number.isFinite(high) && low < high;
+    // A partially typed bound must not destroy the scene or mislabel the colours on screen.
+    setManual({ draft, valid: ok, range: ok ? [low, high] : [min, max] });
+  }
+  const layers = useMemo(() => !surfaceA?.data ? [] : data?.flatMap(d => d.values ? [sceneFor({
     field: d.field, values: d.values, speed, range: [min, max], freeStream: d.study.run.settings.speed,
     body: speed ? surfaceA.data : undefined, opacity: speed && hidden ? 0 : opacity, vectors, animate,
-  })] : []) ?? [], [data, speed, surfaceA, min, max, valid, opacity, hidden, vectors, animate]);
+  })] : []) ?? [], [data, speed, surfaceA, min, max, opacity, hidden, vectors, animate]);
   const title = b ? "A/B · surface pressure" : "Flow inspection";
   function changeMode(value: string) {
     setMode(value);
@@ -73,7 +79,10 @@ export function FlowView({ project, a, b, close }: { project: string; a: Study; 
     setAnimate(false);
   }
   const caption = (s: Study) => [s.run.variant?.name, s.run.label || s.run.part.name, "r" + s.run.revision, s.run.id].filter(Boolean).join(" · ");
-  const scale = manual ?? [String(+min.toPrecision(5)), String(+max.toPrecision(5))];
+  const setup = a.results.conditions?.settings ?? a.run.settings;
+  const review = [a, b].some(s => s && (s.results.quality.status !== "ok" || s.results.quality.meshOk !== true ||
+    s.results.quality.warnings.length || s.results.quality.alerts?.length));
+  const scale = manual?.draft ?? [String(+min.toPrecision(5)), String(+max.toPrecision(5))];
   return <WindDialog title={title} close={close}>
     <div className="wind-info">
       <strong>{b && "A · "}{caption(a)}</strong>
@@ -100,27 +109,28 @@ export function FlowView({ project, a, b, close }: { project: string; a: Study; 
       <label>Body opacity<input type="range" min={speed ? 0 : 0.05} max={1} step={0.05} disabled={speed && hidden}
         value={opacity} onChange={e => setOpacity(+e.target.value)} /></label>
     </div>
-    {error ? <p role="alert">{error}</p> : !valid ? <p role="alert">Enter a minimum below the maximum.</p>
+    {error ? <p role="alert">{error}</p>
       : !data || !surfaceA?.data ? <p>Loading solver samples…</p>
       : layers.length !== data.length ? <p role="alert">This case has no samples of the requested quantity.</p>
       : null}
-    <WindScene layers={layers} pose={[a.run.id, b?.run.id, mode].join("/")} />
+    <WindScene layers={layers} pose={[a.run.id, b?.run.id, mode].join("/")}
+      flow={`Flow ${setup.flowDirection} · yaw ${setup.yaw}° · incidence ${setup.incidence}°`} />
     <div className="wind-tools">
-      <label>Min<input type="number" step="any" value={scale[0]} onChange={e => setManual([e.target.value, scale[1]])} /></label>
+      <label>Min<input type="number" step="any" value={scale[0]} aria-invalid={!valid} onChange={e => editScale([e.target.value, scale[1]])} /></label>
       <div className="wind-scale">
         <strong>{speed ? "Speed · m/s" : unit === "Pa" ? "p − p∞ · Pa" : "Cp"}</strong>
         <div style={{ background: "linear-gradient(to right," + palette(speed).join(",") + ")" }} />
-        <span>{valid ? +min.toPrecision(4) : "–"}</span><span>{valid ? +((max + min) / 2).toPrecision(4) : "–"}</span>
-        <span>{valid ? +max.toPrecision(4) : "–"}</span>
+        <span>{+min.toPrecision(4)}</span><span>{+(max / 2 + min / 2).toPrecision(4)}</span>
+        <span>{+max.toPrecision(4)}</span>
       </div>
-      <label>Max<input type="number" step="any" value={scale[1]} onChange={e => setManual([scale[0], e.target.value])} /></label>
+      <label>Max<input type="number" step="any" value={scale[1]} aria-invalid={!valid} onChange={e => editScale([scale[0], e.target.value])} /></label>
       <button onClick={() => setManual(null)}>Auto range</button>
     </div>
+    {!valid && <p role="alert" className="warning">Enter a minimum below the maximum. The map keeps the last valid range.</p>}
     <p className="muted">{data?.map(d => (d.field.points.length / 3).toLocaleString("en-US")).join(" / ")} samples ·
       {b ? " shared range and camera" : mode === "streamlines" ?
         " steady paths, time scaled to one body extent per second at inlet speed" :
         speed ? " solver planes cropped around the assembly" : " sampled on the solver wall"}
-      {a.results.quality.status !== "ok" || a.results.quality.alerts?.length || (b && (b.results.quality.status !== "ok" || b.results.quality.alerts?.length)) ?
-        " · Review numerical and geometry warnings." : ""}</p>
+      {review && <span className="warning"> · Review numerical and geometry warnings.</span>}</p>
   </WindDialog>;
 }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { existsSync, readFileSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { animatedFrames, orbitPair, reopenFields } from "./windEvidence";
+import { decodeField } from "../src/flow";
 import { BOX, importFile, createWithScan, expect, newSession, part, save, test } from "./server";
 
 const open = (page: Parameters<typeof part>[0]) => page.getByRole("button", { name: "Wind tunnel", exact: true }).click();
@@ -105,13 +107,24 @@ test("a real run goes on without the browser and through a restart of the server
   await run.getByRole("button", { name: "Inspect flow" }).click();
   const view = later.getByRole("dialog", { name: "Flow inspection" });
   await expect(view.locator("canvas")).toBeVisible();
+  const maximum = view.getByLabel("Max", { exact: true });
+  const cpLimit = Number(await maximum.inputValue());
+  expect(cpLimit).toBeGreaterThan(0);
   await view.getByLabel("Quantity").selectOption("Pa");
+  expect(Number(await maximum.inputValue()) / cpLimit).toBeCloseTo(0.5 * 1.205 * 20 ** 2, 1);
   await expect(view).toContainText("p − p∞");
   await view.getByRole("button", { name: "Fit view" }).click();
   await later.screenshot({ path: test.info().outputPath("pressure.png") });
-  await view.getByLabel("Layer").selectOption("y");
+  for (const axis of ["x", "z", "y"]) {
+    await view.getByLabel("Layer").selectOption(axis);
+    await expect(view.locator("canvas")).toBeVisible();
+    await expect(view).toContainText("Speed · m/s");
+  }
   await view.getByLabel("Velocity vectors").check();
-  await view.getByLabel("Plane ·").press("ArrowRight");
+  const plane = view.getByLabel("Plane ·");
+  await plane.press("Home");
+  await plane.press("End");
+  await plane.press("ArrowLeft");
   await expect(view.locator("canvas")).toBeVisible();
   await view.getByLabel("Body opacity").press("Home");
   await expect(view).toContainText("Speed · m/s");
@@ -121,9 +134,11 @@ test("a real run goes on without the browser and through a restart of the server
   await view.getByLabel("Body opacity").press("End");
   await view.getByText("Animate particles").click();
   await expect(view.getByText("Pause particles")).toBeVisible();
+  await animatedFrames(view.locator("canvas"));
   await later.screenshot({ path: test.info().outputPath("tracks.png") });
   await view.getByText("Pause particles").click();
   await view.getByRole("button", { name: "Close", exact: true }).click();
+  await reopenFields(later, run.getByRole("button", { name: "Inspect flow" }), view);
   // Duplicate the M5 design, include a second physical body and freeze the reference tunnel.
   await later.getByRole("button", { name: "Close wind tunnel" }).click();
   await later.getByRole("button", { name: "Duplicate variant" }).click();
@@ -141,11 +156,20 @@ test("a real run goes on without the browser and through a restart of the server
     if (!response.ok) throw new Error(await response.text());
   });
   await expect(part(later)).toHaveCount(2);
+  await save(later);
   await part(later).first().click();
   await open(later);
   await later.getByText("Include other bodies in forces").click();
   await later.locator('input[name="include"]').check();
-  await later.getByLabel("Match conditions to").selectOption({ index: 1 });
+  const match = later.getByLabel("Match conditions to");
+  await expect(match.locator("option").nth(1)).toBeEnabled();
+  await match.selectOption({ index: 1 });
+  await expect(later.getByText(/Locked to A/)).toBeVisible();
+  await later.getByRole("button", { name: "Preview domain" }).click();
+  const locked = later.getByRole("dialog", { name: "Computational domain" });
+  await expect(locked.locator("canvas")).toBeVisible();
+  await expect(locked).toContainText("2000 iterations");
+  await locked.getByRole("button", { name: "Close" }).click();
   await later.getByLabel("Label", { exact: true }).fill("Deflector");
   await later.getByRole("button", { name: "Run dome_scan" }).click();
   await expect(run).toHaveCount(2);
@@ -156,13 +180,47 @@ test("a real run goes on without the browser and through a restart of the server
   await expect(report).toContainText("B · Deflector");
   await expect(report.locator("svg path")).toHaveCount(2);
   await later.screenshot({ path: test.info().outputPath("loads.png") });
+  const screen = await report.locator("tbody tr").evaluateAll(rows =>
+    rows.map(row => Array.from(row.querySelectorAll("th, td"), cell => cell.textContent)));
+  let csv: string[][] = [], md = "", peak = 0;
   for (const name of ["Download CSV", "Save report", "Save results"]) {
     const file = later.waitForEvent("download");
     await report.getByRole("button", { name }).click();
     const download = await file;
     expect(await download.failure()).toBeNull();
+    const text = readFileSync(await download.path(), "utf8");
+    if (name === "Download CSV") csv = text.split("\r\n").slice(1).map(line => line.split(","));
+    if (name === "Save report") md = text;
     if (name === "Save results") {
-      const pair = JSON.parse(readFileSync((await download.path())!, "utf8"));
+      const pair = JSON.parse(text);
+      expect(pair.rows).toHaveLength(screen.length);
+      expect(csv).toHaveLength(screen.length);
+      expect(pair.notes[0]).toContain("review warnings");
+      expect(md).toContain(pair.notes[0]);
+      for (const [i, row] of pair.rows.entries()) {
+        expect(md).toContain(screen[i]!.join(" | "));
+        const numbers = [row.from, row.to, row.delta, row.percent];
+        expect(csv[i]).toEqual([row.name, ...numbers.map(v => v == null ? "" : String(v)),
+          pair.a.run.id, pair.b.run.id, "yes"]);
+        expect(screen[i]![0]).toEqual(row.name);
+        for (const [j, value] of numbers.entries()) {
+          const shown = screen[i]![j+1];
+          if (value == null) expect(shown).toBe("–");
+          else expect(Number(shown)).toEqual(Number(value.toPrecision(5)));
+        }
+        if (row.from != null && row.to != null) {
+          expect(row.delta).toBeCloseTo(row.to - row.from, 10);
+          if (Math.abs(row.from) > 1e-12) expect(row.percent).toBeCloseTo(100 * (row.to - row.from) / Math.abs(row.from), 8);
+          else expect(row.percent).toBeNull();
+        }
+      }
+      for (const study of [pair.a, pair.b]) {
+        const response = await later.request.get("/api/v1/projects/" + address.split("/").at(-1)
+          + "/simulations/" + study.run.id + "/fields/surface");
+        const bytes = await response.body();
+        const field = decodeField(Uint8Array.from(bytes).buffer);
+        for (const cp of field.cp!) peak = Math.max(peak, Math.abs(cp));
+      }
       expect(pair.a.run.members).toHaveLength(1);
       expect(pair.b.run.members).toHaveLength(2);
       expect(pair.b.run.match).toBe(pair.a.run.id);
@@ -175,6 +233,9 @@ test("a real run goes on without the browser and through a restart of the server
   await report.getByRole("button", { name: "Compare pressure" }).click();
   const maps = later.getByRole("dialog", { name: "A/B · surface pressure" });
   await expect(maps.locator("canvas")).toBeVisible();
+  await expect(maps.getByLabel("Max", { exact: true })).toHaveValue(String(+peak.toPrecision(5)));
+  await expect(maps.getByLabel("Min", { exact: true })).toHaveValue(String(-peak.toPrecision(5)));
+  await orbitPair(later, maps.locator("canvas"));
   await maps.getByRole("button", { name: "Fit view" }).click();
   await later.screenshot({ path: test.info().outputPath("comparison.png") });
   await maps.getByRole("button", { name: "Close", exact: true }).click();

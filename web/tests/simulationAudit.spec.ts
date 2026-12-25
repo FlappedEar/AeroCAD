@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { readFileSync } from "node:fs";
+import { physicalPart, referenceProblem } from "../src/WindSetup";
+import { samples } from "../src/flow";
+import type { Part, Run } from "../src/api";
 import { createWithScan, expect, part, save, test } from "./server";
 
 test("wind tunnel bounds, provenance, report ownership and context lifetime", async ({ app, server }) => {
@@ -25,15 +29,37 @@ test("wind tunnel bounds, provenance, report ownership and context lifetime", as
   await app.getByText("Air, turbulence and references").click();
   const area = app.getByLabel("Area (m²)");
   await area.fill("10001");
-  console.log("CAD-404 above gateway area cap is valid", await area.evaluate((el: HTMLInputElement) => el.validity.valid));
+  await app.getByText("Air, turbulence and references").click();
+  await button("Preview domain").click();
+  await expect(area).toBeFocused();
+  await expect(app.getByRole("alert")).toContainText("10000");
   await area.scrollIntoViewIfNeeded();
   await capture("limits");
+  await area.fill("10000");
+  const length = app.getByLabel("Length (m)");
+  await length.fill("1001");
+  await button("Preview domain").click();
+  await expect(length).toBeFocused();
+  await length.fill("1000");
+  await app.getByLabel("Lower boundary").selectOption("road");
+  const floor = app.getByLabel("Floor Z (mm)");
+  await floor.fill("-1000001");
+  await button("Preview domain").click();
+  await expect(floor).toBeFocused();
+  await app.getByLabel("Rotate detected wheels").check();
+  await expect(floor).toBeDisabled();
+  await expect(app.getByLabel("Incidence (°)")).toBeDisabled();
+  await app.getByLabel("Lower boundary").selectOption("air");
+  await expect(app.getByLabel("Incidence (°)")).toBeEnabled();
+  await app.getByLabel("Air speed (m/s)").fill("110");
+  await expect(app.getByText(/Mach 0.3/)).toBeVisible();
   await button("Close wind tunnel").click();
   contexts.push(await app.getByTestId("viewport").locator("canvas").first()
     .evaluateHandle((c: HTMLCanvasElement) => c.getContext("webgl2")!));
   await app.getByRole("link", { name: "All projects" }).click();
   await expect(app.getByLabel("Name of the new project")).toBeVisible();
-  console.log("CAD-405 lost after close", await Promise.all(contexts.map(gl => gl.evaluate(g => g.isContextLost()))));
+  await expect.poll(() => Promise.all(contexts.map(gl => gl.evaluate(g => g.isContextLost()))))
+    .toEqual([true, true, true, true]);
   for (const gl of contexts) await gl.dispose();
   await app.goto(address);
   await part(app).click();
@@ -67,15 +93,62 @@ test("wind tunnel bounds, provenance, report ownership and context lifetime", as
   const rows = app.getByTestId("run");
   await expect(rows).toHaveCount(2);
   await app.setViewportSize({ width: 1280, height: 800 });
-  await rows.last().scrollIntoViewIfNeeded();
-  console.log("CAD-403", await rows.locator("button.name").allTextContents());
+  await button("Runs (2) ↓").click();
+  await expect(rows.last()).toBeInViewport();
+  await expect(rows.first()).toContainText("Wing · r2");
+  await expect(rows.last()).toContainText("Stock · r1");
   await capture("records");
   await button("Compare runs").click();
-  await app.getByLabel("Run B", { exact: true }).selectOption("run-1");
+  await expect(app.getByLabel("Run A", { exact: true })).toBeDisabled();
+  await expect(app.getByLabel("Run B", { exact: true })).toBeDisabled();
   await capture("loading");
   release();
   const report = app.getByRole("dialog", { name: "Aerodynamic comparison" });
   await expect(report).toBeVisible();
-  console.log("CAD-406 B selector", await app.getByLabel("Run B", { exact: true }).inputValue(),
-    "report", await report.locator("strong").allTextContents());
+  await expect(report).toContainText("B · Wing");
+  await expect(report).toContainText("A · Stock");
+  await expect(report).toContainText("Review mesh resolution");
+  const body = report.locator("tbody");
+  await expect(body.locator("tr").nth(1).locator("td")).toHaveText(["-1", "-2", "-1", "-100"]);
+  await expect(body.locator("tr").nth(3).locator("td").last()).toHaveText("–");
+  await expect(body.locator("tr").nth(6).locator("td")).toHaveText(["–", "–", "–", "–"]);
+  const download = app.waitForEvent("download");
+  await button("Download CSV").click();
+  const csv = readFileSync(await (await download).path(), "utf8");
+  expect(csv).toContain("Lift (N),-1,-2,-1,-100,run-1,run-2,yes");
+  expect(csv.split("\r\n")[4]!.split(",")[4]).toBe("");
+  expect(csv).not.toMatch(/NaN|Infinity|undefined/);
+  await report.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(app.getByLabel("Run B", { exact: true })).toBeEnabled();
+});
+
+test("matching requires an identified compatible build, design and solver", () => {
+  const solver = { available: true, openfoam: "v2506", processes: 4 };
+  const run = { build: { commit: "current" }, variant: { id: 1, name: "A" },
+    members: [{ id: 1, name: "Body", geometry: "abc" }], processes: 4, openfoam: "v2506",
+    final: { dragN: 1, liftN: 1, sideN: 0, cd: 1, cl: 1, cs: 0 } } as Run;
+  expect(referenceProblem(run, "current", solver)).toBe("");
+  for (const change of [{ variant: null }, { members: [] }, { build: null }, { final: null },
+    { openfoam: "other" }, { processes: 2 }]) {
+    expect(referenceProblem({ ...run, ...change }, "current", solver)).toBeTruthy();
+  }
+  expect(referenceProblem(run, "older", solver)).toContain("Different");
+  expect(referenceProblem(run, "", solver)).toContain("verified");
+});
+
+test("signed Cp, gauge pressure and vector speed have separate units", () => {
+  const f = { points: new Float32Array(6), indices: new Uint32Array(), lines: false,
+    cp: new Float32Array([-0.5, 1]), u: new Float32Array([3, -4, 0, 0, 0, -2]) };
+  expect(Array.from(samples(f, "Cp", 240)!)).toEqual([-0.5, 1]);
+  expect(Array.from(samples(f, "Pa", 240)!)).toEqual([-120, 240]);
+  expect(Array.from(samples(f, "speed", 240)!)).toEqual([5, 2]);
+  expect(samples({ ...f, cp: undefined }, "Pa", 240)).toBeUndefined();
+});
+
+
+test("only meshed physical parts can contribute to forces", () => {
+  for (const kind of ["plane", "axis", "sketch", "imported", "body"]) {
+    expect(physicalPart({ kind, triangles: 1 } as Part)).toBe(["imported", "body"].includes(kind));
+  }
+  expect(physicalPart({ kind: "body", triangles: 0 } as Part)).toBe(false);
 });

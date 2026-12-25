@@ -22,7 +22,7 @@ import { CompareRuns, exportStudy } from "./Comparison";
 import { FlowView } from "./FlowView";
 import { RunChecks } from "./RunChecks";
 import { HistoryPlot } from "./HistoryPlot";
-import { readSettings, referenceProblem, WindSetup } from "./WindSetup";
+import { physicalPart, readSettings, referenceProblem, WindSetup } from "./WindSetup";
 import { TunnelPreview } from "./WindScene";
 import { Icon } from "./icons";
 
@@ -47,7 +47,7 @@ export function Simulations(props: {
   onError: (e: unknown) => void;
 }) {
   const { project, onError } = props;
-  const part = props.part?.triangles && !props.part.sketch && props.part.kind !== "plane" ? props.part : undefined;
+  const part = props.part && physicalPart(props.part) ? props.part : undefined;
   const [solver, setSolver] = useState<Solver | null>(null);
   const [runs, setRuns] = useState<Run[]>([]);
   const [open, setOpen] = useState<string | null>(null);
@@ -57,7 +57,10 @@ export function Simulations(props: {
   const submitting = useRef(false);
   const latestPoll = useRef(0);
   const [starting, setStarting] = useState(false);
-  const [warnings, setWarnings] = useState<string[]>([]);
+  const [submitted, setSubmitted] = useState<Run>();
+  const [invalid, setInvalid] = useState("");
+  const [pollFailed, setPollFailed] = useState(false);
+  const records = useRef<HTMLHeadingElement>(null);
 
   // What makes a run useless is said before it is started, as in the desktop application.
   const [unclosed, setUnclosed] = useState<{ geometry: string; edges: number; problems: string[] } | null>(null);
@@ -82,7 +85,8 @@ export function Simulations(props: {
 
   useLayoutEffect(() => {
     discardPlan();
-    setWarnings([]);
+    setSubmitted(undefined);
+    setInvalid("");
     return () => planning.current?.abort();
   }, [project.id, project.variants.active, project.revision, id, discardPlan]);
 
@@ -98,19 +102,26 @@ export function Simulations(props: {
 
   const refresh = useCallback(async () => {
     const poll = ++latestPoll.current;
-    const { solver, runs } = await listSimulations(project.id);
-    if (poll !== latestPoll.current) return;
-    setSolver(solver);
-    setRuns(runs);
-  }, [project.id]);
+    try {
+      const result = await listSimulations(project.id);
+      if (poll !== latestPoll.current) return;
+      setSolver(result.solver);
+      setRuns(result.runs);
+      setPollFailed(false);
+    } catch (error) {
+      if (poll === latestPoll.current) {
+        setPollFailed(true);
+        if (error instanceof ApiError && error.status === 401) onError(error);
+      }
+    }
+  }, [project.id, onError]);
 
   const active = runs.some((r) => ACTIVE.includes(r.state));
   useEffect(() => {
     let timer = 0;
     let ended = false;
     const next = async () => {
-      // A failed poll is repeated; the editor itself says when the connection is lost.
-      await refresh().catch((e) => e instanceof ApiError && e.status === 401 && onError(e));
+      await refresh();
       if (!ended) timer = window.setTimeout(next, active ? 2000 : 10_000);
     };
     void next();
@@ -123,6 +134,9 @@ export function Simulations(props: {
   const start = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!part || submitting.current || planning.current) return;
+    const selector = e.currentTarget.querySelector<HTMLSelectElement>("select[name=match]");
+    // FormData omits a disabled option. Never silently turn a revoked match into a new setup.
+    if (selector?.selectedOptions[0]?.disabled) return;
     const form = new FormData(e.currentTarget);
     const settings = readSettings(form);
     const inspect = (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "preview";
@@ -144,7 +158,8 @@ export function Simulations(props: {
         if (!request.signal.aborted) setPreview(plan);
       } else {
         const run = await startSimulation(project.id, project.revision, part.id, settings);
-        setWarnings(run.warnings ?? []);
+        setSubmitted(run);
+        setRuns(current => [run, ...current.filter(r => r.id !== run.id)]);
         await refresh();
       }
     } catch (e) {
@@ -162,16 +177,30 @@ export function Simulations(props: {
     <aside className="panel" aria-label="Wind tunnel">
       <header>
         <h2>Wind tunnel</h2>
+        {!!runs.length && <button className="tool" onClick={() => {
+          records.current?.focus();
+          records.current?.scrollIntoView({ block: "start" });
+        }}>Runs ({runs.length}) ↓</button>}
         <button className="tool" aria-label="Close wind tunnel" onClick={props.onClose}><Icon name="close" /></button>
       </header>
-      {solver && (
+      {pollFailed && <p role="alert" className="warning">Could not refresh runs. Status may be out of date.
+        <button onClick={refresh}>Retry</button></p>}
+      {solver && !pollFailed && (
         <p className={solver.available ? "muted" : "warning"} data-testid="solver">
           {solver.available
             ? `OpenFOAM ${solver.openfoam}, ${solver.processes} processes, one run at a time`
             : "The solver is not running. Runs that were started are kept."}
         </p>
       )}
-      <form onSubmit={start} onChange={discardPlan}>
+      <form onSubmit={start} aria-busy={starting} inert={starting && submitting.current}
+        onChange={() => { discardPlan(); setInvalid(""); }}
+        onInvalid={event => {
+          const field = event.target;
+          if (!(field instanceof HTMLInputElement)) return;
+          const details = field.closest("details");
+          if (details) details.open = true;
+          setInvalid(field.labels?.[0]?.textContent + " · " + field.validationMessage);
+        }}>
         <WindSetup key={project.variants.active + "-" + part?.id} project={project} part={part} runs={runs} build={build} solver={solver} />
         {part?.unlikelySize && (
           <p className="wide warning" role="note">
@@ -187,21 +216,28 @@ export function Simulations(props: {
             mesh, not on the part. Close it first (Scan tools, Repair), or thicken a surface.
           </p>
         )}
+        {invalid && <p className="wide error" role="alert">{invalid}</p>}
         <button className="wide" type="submit" value="preview" disabled={!part || starting}>Preview domain</button>
-        <button className="primary wide" disabled={!part || !solver?.available || starting}>
+        <button className="primary wide" disabled={!part || !solver?.available || starting || pollFailed}>
           {part ? `Run ${part.name}` : "Select a part to run"}
         </button>
       </form>
       {preview && <TunnelPreview project={project} plan={preview} close={() => setPreview(null)} />}
-      {warnings.map((w) => <p key={w} className="warning" role="status">{w}</p>)}
+      {submitted?.warnings?.map(w => <p key={w} className="warning" role="status">
+        {submitted.variant?.name} · {submitted.label || submitted.part.name} · r{submitted.revision} — {w}
+      </p>)}
 
-      <h2>Runs</h2>
+      <h2 ref={records} tabIndex={-1}>Runs</h2>
       <CompareRuns project={project.id} runs={runs} onError={onError} />
-      {runs.length === 0 && <p className="muted">None yet</p>}
+      {!pollFailed && runs.length === 0 && <p className="muted">{solver ? "None yet" : "Loading runs…"}</p>}
       <ul>
         {runs.map((run) => (
           <li key={run.id} data-testid="run" data-state={run.state}>
-            <button className="name" aria-expanded={open === run.id} onClick={() => setOpen(open === run.id ? null : run.id)}>
+            <div className="wide run-id">
+              <strong>{run.variant?.name || "Legacy"} · r{run.revision}</strong>
+              <span className="muted">{run.id}</span>
+            </div>
+            <button className="name" title={run.label || run.part.name} aria-expanded={open === run.id} onClick={() => setOpen(open === run.id ? null : run.id)}>
               {run.label || run.part.name}
               <span className="muted"> {run.settings.speed} m/s, {run.settings.mesh}</span>
             </button>

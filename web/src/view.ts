@@ -194,6 +194,7 @@ export class View {
     this.showProfiles(null);
     this.clearPreview();
     this.renderer.dispose();
+    this.renderer.forceContextLoss();
     this.renderer.domElement.remove();
     this.marks.remove();
   }

@@ -579,8 +579,8 @@ export const flowField = async (id: string, run: string, kind: string, signal: A
 
 export const startSimulation = (id: string, expectedRevision: number, part: number, settings: RunSettings): Promise<Run> =>
   once(`/projects/${id}/simulations`, { expectedRevision, part, settings });
-export const getSimulation = (id: string, run: string): Promise<{ run: Run; results: RunResults }> =>
-  json("GET", `/projects/${id}/simulations/${run}`);
+export const getSimulation = async (id: string, run: string, signal?: AbortSignal): Promise<{ run: Run; results: RunResults }> =>
+  (await call("GET", `/projects/${id}/simulations/${run}`, undefined, signal)).json();
 export const cancelSimulation = (id: string, run: string): Promise<Run> =>
   json("POST", `/projects/${id}/simulations/${run}/cancel`);
 export const simulationLog = async (id: string, run: string) =>
