@@ -172,7 +172,7 @@ returns 409. Variant IDs are scoped to this project.
 | `set_marker` | `position` |
 | `convert_to_body` | `part`: an imported part becomes a body and is hidden |
 | `set_parameter` | `name`, `expression`, optional `comment`: adds a user parameter or changes the one of this name. What uses it follows in the same step |
-| `remove_parameter` | `name`. Refused while something uses it |
+| `remove_parameter` | `name`. Features that use it fail then, and say which name is missing, until it is there again or they are changed |
 
 Types, with the parameters of the engine's commands (`features.py` lists them; anything else is refused):
 
