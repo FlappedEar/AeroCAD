@@ -134,10 +134,10 @@ struct RunStatus {
 /// creation time) and log.aerocad (engine output).
 class RunManager {
 public:
-    /// `root`: directory holding the runs. Default: $AEROCAD_CFD_DIR or ~/.aerocad/cfd.
-    /// `follow`: take over the unfinished remote runs found there, which starts a process and
-    /// writes a log for each. Without it the start only reads, like rescan().
-    explicit RunManager(std::filesystem::path root = defaultRoot(), bool follow = true);
+    /// Only standalone sessions take over unfinished remote processes. Web cases
+    /// belong to the solver service and always use the native per-step output contract.
+    enum class Mode { Standalone, WebWorker };
+    explicit RunManager(std::filesystem::path root = defaultRoot(), Mode mode = Mode::Standalone);
     ~RunManager();
     RunManager(const RunManager&) = delete;
     RunManager& operator=(const RunManager&) = delete;
@@ -256,6 +256,7 @@ private:
                        std::optional<Backend> backend);
 
     std::filesystem::path m_root;
+    const Mode m_mode;
     std::map<std::string, std::unique_ptr<Run>> m_runs;
     std::optional<Process> m_imagePull;
     int m_processorLimit = 0; ///< Set in the constructor.

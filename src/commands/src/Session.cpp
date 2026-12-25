@@ -21,8 +21,9 @@ struct OperationScope {
 } // namespace
 
 Session::Session(RemoteRuns remoteRuns)
-    : m_simulations(
-          std::make_unique<cfd::RunManager>(cfd::RunManager::defaultRoot(), remoteRuns == RemoteRuns::Follow)),
+    : m_simulations(std::make_unique<cfd::RunManager>(
+          cfd::RunManager::defaultRoot(), remoteRuns == RemoteRuns::Follow ? cfd::RunManager::Mode::Standalone
+                                                                          : cfd::RunManager::Mode::WebWorker)),
       m_context{m_document, m_undoStack, &m_registry, &m_design, &m_inspect, &m_project, &m_importStage,
                 m_simulations.get()}
 {

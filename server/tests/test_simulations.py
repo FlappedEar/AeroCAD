@@ -392,7 +392,9 @@ def test_a_run_goes_on_without_browser_and_server_and_runs_once(server, start, j
             1,
             20,
         )
-        assert view["final"]["cd"] == pytest.approx(0.8) and view["final"]["dragN"] == pytest.approx(1.5)
+        area = json.loads((folder / "case.json").read_text())["referenceArea"]
+        assert view["final"]["cd"] == pytest.approx(0.8)
+        assert view["final"]["dragN"] == pytest.approx(0.8 * 0.5 * 1.205 * 20**2 * area)
         assert view["ended"] >= view["started"] and view["diskBytes"] > 10_000
         assert solver.ended(folder)
     assert not list((jobs / "queue").iterdir())
@@ -689,3 +691,19 @@ def test_field_time_and_acf1_units(server, jobs):
     assert struct.unpack_from("<3f", data, 52) == pytest.approx((0.5, -1, 0))
     assert struct.unpack_from("<3f", data, 64) == pytest.approx((-2, 10, 3))
     assert struct.unpack_from("<3I", data, 100) == (0, 1, 2)
+
+
+@pytest.mark.parametrize("row, reason", [
+    ("-30 0 6 -29 -1", "inconsistent"),
+    ("30 0 6 29 -1", "viscous"),
+    ("30 3 6 29 1", "inconsistent"),
+    ("30 0 -6 29 1", "inconsistent"),
+])
+def test_load_integrity_at_unsampled_steps(server, jobs, row, reason):
+    api, state, case, url = finished_box(server, jobs, 400)
+    path = case / "postProcessing/forces/0/force.dat"
+    path.write_text(path.read_text().replace("398 30 0 6 29 1", "398 " + row))
+    result = api.ok(api.http.get(url + "/" + case.name))["results"]
+    assert result["summary"] is None and runs(api, state)[0]["final"] is None
+    assert result["current"] and not result["finalResults"]["available"]
+    assert any(reason in message and "398" in message for message in result["finalResults"]["reasons"])

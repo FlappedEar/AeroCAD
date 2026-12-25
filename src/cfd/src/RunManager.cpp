@@ -662,27 +662,46 @@ std::optional<fs::file_time_type> newestLogTime(const fs::path& dir)
     return any ? std::optional(newest) : std::nullopt;
 }
 
-/// Both force objects write every SIMPLE step. A common prefix (or a common gap)
-/// cannot establish the averaging window, even if both files end on complete rows.
-std::string loadCoverageError(const fs::path& dir, const Table& coeffs, const Table& forces)
+/// Web writes paired samples on every SIMPLE step. Both files can be truncated
+/// together or retain a different case's dimensionless history.
+std::string loadError(const fs::path& dir, const Table& coeffs, const Table& forces,
+                      const std::optional<CaseInfo>& info, RunManager::Mode mode)
 {
     if (coeffs.incomplete || forces.incomplete || coeffs.invalidTime || forces.invalidTime)
         return "Coefficient or force output contains an incomplete row or invalid iteration.";
     if (coeffs.time != forces.time)
         return "Force and coefficient outputs do not cover the same valid iterations.";
+    if (mode != RunManager::Mode::WebWorker)
+        return {}; // Imported standalone runs can use other intervals and log formats.
     const int last = lastSolverIteration(dir);
     if (!last)
         return "Cannot confirm the final solver step from log.simpleFoam.";
-    if (coeffs.empty() || coeffs.time.back() != last)
-        return "Load histories must end at the last solver step " + std::to_string(last) + ".";
-    // Imported cases may save at a regular interval greater than one. The Web
-    // writer always starts at one, so require every intermediate step there.
-    const double interval = coeffs.time.front();
-    if (interval < 1 || interval != std::trunc(interval) || (interval > 1 && coeffs.time.size() == 1))
-        return "Cannot establish the load output interval.";
-    for (std::size_t row = 0; row < coeffs.time.size(); ++row) {
-        if (coeffs.time[row] != interval * static_cast<double>(row + 1))
-            return "Load histories have a gap before the last solver step " + std::to_string(last) + ".";
+    if (coeffs.empty() || coeffs.time.back() != last || coeffs.time.size() != static_cast<std::size_t>(last))
+        return "Load histories must cover every step through the last solver step " + std::to_string(last) + ".";
+    if (!info)
+        return "Cannot confirm load units without the resolved case.";
+    const double speed = info->settings.speed;
+    const double qArea = 0.5 * info->settings.density * speed * speed * info->referenceArea;
+    if (!std::isfinite(qArea) || qArea <= 0)
+        return "Invalid dynamic pressure or reference area.";
+    const auto *cd = coeffs.column("Cd"), *cs = coeffs.column("Cs"), *cl = coeffs.column("Cl");
+    const auto *x = forces.column("total_x"), *y = forces.column("total_y"), *z = forces.column("total_z");
+    const auto *pressure = forces.column("pressure_x"), *viscous = forces.column("viscous_x");
+    if (!cd || !cs || !cl || !x || !y || !z || !pressure || !viscous)
+        return "Missing required force or coefficient columns.";
+    auto consistent = [](double a, double b) {
+        return std::isfinite(a) && std::isfinite(b) &&
+               std::abs(a - b) <= std::max(1e-6, 5e-4 * std::max(std::abs(a), std::abs(b)));
+    };
+    for (std::size_t i = 0; i < coeffs.time.size(); ++i) {
+        if (coeffs.time[i] != static_cast<double>(i + 1))
+            return "Invalid load timestamp at step " + std::to_string(i + 1) + ".";
+        if (!consistent((*x)[i], qArea * (*cd)[i]) || !consistent((*y)[i], qArea * (*cs)[i]) ||
+            !consistent((*z)[i], qArea * (*cl)[i]))
+            return "Force inconsistent with Cd, Cs or Cl and dynamic pressure times area at step " +
+                   std::to_string(i + 1) + ".";
+        if (!consistent((*x)[i], (*pressure)[i] + (*viscous)[i]))
+            return "Pressure and viscous drag do not sum to total drag at step " + std::to_string(i + 1) + ".";
     }
     return {};
 }
@@ -756,10 +775,11 @@ fs::path RunManager::defaultRoot()
 }
 
 // At start-up the session takes over the remote runs that continue on their host.
-RunManager::RunManager(fs::path root, bool follow)
-    : m_root(std::move(root)), m_processorLimit(static_cast<int>(std::max(1U, std::thread::hardware_concurrency())))
+RunManager::RunManager(fs::path root, Mode mode)
+    : m_root(std::move(root)), m_mode(mode),
+      m_processorLimit(static_cast<int>(std::max(1U, std::thread::hardware_concurrency())))
 {
-    scan(follow);
+    scan(mode == Mode::Standalone);
 }
 
 RunManager::~RunManager() = default;
@@ -1083,7 +1103,8 @@ void RunManager::refresh(Run& run)
     const bool cancelled = fs::exists(run.caseDir / "aerocad.cancelled", ec);
     const bool processRunning = run.process && run.process->running();
 
-    if (const auto info = caseInfo(run.id))
+    const auto info = caseInfo(run.id);
+    if (info)
         s.maxIterations = info->settings.effectiveIterations();
     if (!run.queuedArgv.empty()) { // Waiting for processors (CAD-144).
         s.state = RunState::Running;
@@ -1117,7 +1138,7 @@ void RunManager::refresh(Run& run)
         s.state = RunState::Finished;
         // The same gate as results(): complete outputs over the same iterations and every
         // final value (all eight of its result keys) finite (Codex review on #177).
-        if (loadCoverageError(run.caseDir, coeffs, forces).empty()) {
+        if (loadError(run.caseDir, coeffs, forces, info, m_mode).empty()) {
             const auto cd = tailMean(coeffs.column("Cd")), cl = tailMean(coeffs.column("Cl"));
             const auto drag = tailMean(forces.column("total_x")), lift = tailMean(forces.column("total_z"));
             const bool all = cd && cl && drag && lift && tailMean(coeffs.column("Cs")) &&
@@ -1777,7 +1798,7 @@ Json RunManager::results(const std::string& id, int maxPoints)
         }))
         reasons.emplace_back("Required coefficient or force results are missing or non-finite.");
     if (st->state == RunState::Finished) {
-        if (const auto reason = loadCoverageError(run.caseDir, coeffs, forces); !reason.empty())
+        if (const auto reason = loadError(run.caseDir, coeffs, forces, info, m_mode); !reason.empty())
             reasons.push_back(reason);
     }
     const bool finalAvailable = reasons.empty();
@@ -1835,7 +1856,7 @@ Json RunManager::results(const std::string& id, int maxPoints)
     j["quality"] = assessQuality(run.caseDir).toJson();
 
     Json fields = Json::object();
-    const std::optional<int> step = st->state == RunState::Finished
+    const std::optional<int> step = m_mode == Mode::WebWorker || st->state == RunState::Finished
                                         ? std::optional<int>(lastSolverIteration(run.caseDir))
                                         : std::nullopt;
     const auto output = run.caseDir / "postProcessing";
@@ -1909,7 +1930,7 @@ PolyData RunManager::field(const std::string& id, std::string_view kind)
     PolyData d;
     std::error_code ec;
     // Never mix final pressure with tracks from an earlier write or restart.
-    const std::optional<int> step = readFirstLine(run->caseDir / "aerocad.status") == "finished"
+    const std::optional<int> step = m_mode == Mode::WebWorker || readFirstLine(run->caseDir / "aerocad.status") == "finished"
                                         ? std::optional<int>(lastSolverIteration(run->caseDir))
                                         : std::nullopt;
     if (kind == "streamlines") {
