@@ -47,6 +47,8 @@ export type Feature = {
   warnings: string[];
   /** Null when it cannot be edited here. */
   params: Record<string, unknown> | null;
+  /** What a sketch was drawn on, or across: a scan, a surface or a curved body. */
+  over: { part: number; across: boolean } | null;
 };
 
 /** Of the user. Without a value it uses something that is not there any more. */
@@ -113,6 +115,8 @@ export type Task = {
 };
 
 export type SessionStatus = {
+  /** Another one after the project was opened again; its revisions need not go on from here. */
+  session: string;
   revision: number;
   dirty: boolean;
   saving: boolean;
@@ -457,7 +461,13 @@ export const checkExport = async (id: string, selection: ExportSelection, signal
 
 export const downloadExport = async (
   id: string, selection: ExportSelection, check: string, acceptWarnings: boolean, signal: AbortSignal,
-): Promise<Blob> => (await call("POST", `/projects/${id}/export`, { ...selection, check, acceptWarnings }, signal)).blob();
+): Promise<{ file: Blob; name: string }> => {
+  const response = await call("POST", `/projects/${id}/export`, { ...selection, check, acceptWarnings }, signal);
+  const given = response.headers.get("Content-Disposition") ?? "";
+  const encoded = /filename\*=utf-8''([^;]+)/i.exec(given)?.[1];
+  const name = encoded ? decodeURIComponent(encoded) : /filename="([^"]+)"/i.exec(given)?.[1];
+  return { file: await response.blob(), name: name ?? `part-${selection.part}.${selection.format}` };
+};
 
 export const saveProject = (id: string, expectedRevision: number): Promise<Project> =>
   json("POST", `/projects/${id}/save`, { expectedRevision });

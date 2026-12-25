@@ -132,7 +132,7 @@ export function Move({ project, part, section, view, unapplied, onPending, onRun
     const onKey = (e: KeyboardEvent) => {
       const waiting = !isStill(now.current.placement);
       const undo = (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && !e.shiftKey;
-      if (e.target instanceof HTMLElement && e.target.closest("dialog, [popover]")) return;
+      if (e.target instanceof HTMLElement && e.target.closest("dialog, [popover], [data-draft]")) return;
       if (e.key === "Escape") {
         if (picking) setPicking(null);
         else if (waiting) place(STILL);

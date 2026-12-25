@@ -102,6 +102,7 @@ class Session:
         self.lock = asyncio.Lock()
         self.worker: Worker | None = None
         self.state: dict = {}
+        self.number = ""  # tells a browser that the project was opened again
         self.revision = 0
         self.clean = 0
         self.saved: dict = {"savedRevision": None, "savedAt": None}
@@ -153,6 +154,7 @@ class Session:
 
     def status(self) -> dict:
         return {
+            "session": self.number,
             "revision": self.revision,
             "dirty": self.dirty,
             "saving": self.saving,
@@ -360,6 +362,7 @@ class Sessions:
         s.restored = s.uncopied = None
         s.revision = s.clean = revision
         s.worker = worker
+        s.number = secrets.token_hex(8)
         s.save_error = ""
         s.changed_at = {}
         s.take_state(state)
@@ -414,6 +417,7 @@ class Sessions:
                     "error": self.public(f["error"]),
                     "warnings": [self.public(w) for w in f["warnings"]],
                     "params": f["params"] if f["type"] in FEATURES else None,
+                    "over": f.get("over"),
                 }
                 for f in timeline["features"]
             ],

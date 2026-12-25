@@ -162,7 +162,6 @@ export class View {
   constructor(private readonly host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     this.renderer.localClippingEnabled = true;
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.marks.classList.add("marks");
     host.prepend(this.renderer.domElement, this.marks); // under the overlays
 
@@ -994,9 +993,18 @@ export class View {
   /** The pointer is over the view and holds no button. */
   private over = false;
 
+  /** A window that goes to another monitor keeps its size, but not its pixels. */
+  private watchRatio() {
+    const changed = () => (this.resize(), this.watchRatio());
+    matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener("change", changed, { signal: this.stop.signal, once: true });
+  }
+
   private listen() {
     const element = this.renderer.domElement;
     const options = { signal: this.stop.signal };
+    this.watchRatio();
+    // three.js brings everything back but does not draw, and the canvas is empty.
+    element.addEventListener("webglcontextrestored", () => this.resize(), options);
     type Drag = { button: number; x: number; y: number; pivot: THREE.Vector3 | null; move: Move | null };
     let drag: Drag | null = null;
     /** The left button is drawing on the board. */
@@ -1082,6 +1090,7 @@ export class View {
       "pointermove",
       (e) => {
         if (fingers.has(e.pointerId)) fingers.set(e.pointerId, at(e));
+        if (drag && e.pointerType === "mouse" && !e.buttons) cancel(e);
         if (pinch && fingers.size === 2) {
           const now = between();
           this.zoom(pinch.apart / now.apart, pinch.pivot);
@@ -1164,6 +1173,8 @@ export class View {
         fingers.delete(e.pointerId);
         // The finger that stays does nothing until it is lifted too: it would turn the view by accident.
         if (!fingers.size) pinch = null;
+        // A mouse tells only that its last button was released, and that may be another one.
+        if (drag && drag.button !== e.button && e.pointerType === "mouse") return cancel(e);
         if (drag?.button !== e.button) return;
         const { pivot } = drag;
         drag = null;
@@ -1251,6 +1262,7 @@ export class View {
   private resize() {
     const { clientWidth: width, clientHeight: height } = this.host;
     if (!width || !height) return;
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); // another one after a zoom of the browser
     this.renderer.setSize(width, height);
     this.camera.aspect = width / height;
     this.draw(); // now, or the resized canvas is empty for one frame
@@ -1315,11 +1327,13 @@ export class View {
         const at = seen(toWorld(plane, p));
         return at.z <= limit ? pixel(at) : null;
       };
-      for (const { points, kind } of this.drawing.paths) {
+      // In the dark theme a light curve on a light model needs an edge; all of them are below all curves.
+      for (const below of [true, false]) for (const { points, kind } of this.drawing.paths) {
+        if (below && kind.startsWith("axis")) continue;
         const drawn = shape("polyline", {});
         // What is behind the eye is left out.
         drawn.setAttribute("points", points.flatMap((p) => place(p)?.map((v) => v.toFixed(1)).join() ?? []).join(" "));
-        drawn.setAttribute("class", `curve ${kind}`);
+        drawn.setAttribute("class", below ? "casing" : `curve ${kind}`);
         shapes.push(drawn);
       }
       for (const { at, kind } of this.drawing.dots) {

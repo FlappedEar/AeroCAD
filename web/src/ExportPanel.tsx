@@ -61,11 +61,11 @@ function Approval({ project, part, format }: { project: Project; part: number; f
         const result = await checkExport(project.id, selection, signal);
         if (!signal.aborted) setReport(result);
       } else {
-        const file = await downloadExport(project.id, selection, check, accepted, signal);
+        const { file, name } = await downloadExport(project.id, selection, check, accepted, signal);
         if (signal.aborted) return;
         const link = document.createElement("a");
         link.href = URL.createObjectURL(file);
-        link.download = `part-${part}.${format}`;
+        link.download = name;
         link.click();
         setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
       }

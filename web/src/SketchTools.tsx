@@ -190,6 +190,7 @@ export function Draw({ bench, tool }: { bench: Bench; tool: DrawTool }) {
   const [pointer, setPointer] = useState<{ at: Vec2; point: boolean } | null>(null);
   const [texts, setTexts] = useState<string[]>([]);
   const [sides, setSides] = useState(Number(memory.get("sides") ?? 6));
+  const [draft, setDraft] = useState<string | null>(null);
   const { modes } = TOOLS[tool];
   const [mode, setMode] = useState(memory.get(tool) ?? Object.keys(modes ?? {})[0]);
   /** The words of a text, or the code of an airfoil. */
@@ -255,8 +256,8 @@ export function Draw({ bench, tool }: { bench: Bench; tool: DrawTool }) {
     reset();
   };
 
-  /** Enter in a size field: what is typed counts, also when its value is not known yet. */
-  const enter = async () => {
+  /** Enter in a size field, or a click: what is typed counts, also when its value is not known yet. */
+  const enter = async (clicked?: { at: Vec2; point: boolean }) => {
     if (!placed.length) return;
     try {
       await Promise.all(texts.map(values.learn));
@@ -266,7 +267,8 @@ export function Draw({ bench, tool }: { bench: Bench; tool: DrawTool }) {
     if (sizes().some((s) => s && !(s.mm > 0))) return setMessage("A size must be more than 0.");
     if (tool === "conic" && placed.length === 2 && (sizes()[0]?.mm ?? 0) >= 1) return setMessage("Rho must be between 0 and 1.");
     const from = placed.at(-1)!.at;
-    step(pointer?.at ?? [from[0] + 1, from[1] + 1], false);
+    if (clicked) step(clicked.at, clicked.point);
+    else step(pointer?.at ?? [from[0] + 1, from[1] + 1], false);
     blur();
   };
   const type = (i: number, text: string) => {
@@ -298,7 +300,8 @@ export function Draw({ bench, tool }: { bench: Bench; tool: DrawTool }) {
     click(at, mm) {
       const { at: to, point } = snapped(at, mm);
       setPointer({ at: to, point });
-      step(to, point);
+      if (placed.length && texts.some((t) => t.trim())) void enter({ at: to, point });
+      else step(to, point);
     },
     key(e, typing) {
       if (e.key === "Escape" && placed.length) {
@@ -356,8 +359,10 @@ export function Draw({ bench, tool }: { bench: Bench; tool: DrawTool }) {
       {tool === "polygon" && (
         <label className="wide">
           Sides
-          <input type="number" min={3} max={200} value={sides} onChange={(e) => {
-            const count = Math.min(200, Math.max(3, Math.round(Number(e.target.value)) || 3));
+          <input type="number" min={3} max={200} value={draft ?? sides} onBlur={() => setDraft(null)} onChange={(e) => {
+            setDraft(e.target.value);
+            const count = Number(e.target.value);
+            if (!Number.isInteger(count) || count < 3 || count > 200) return;
             memory.set("sides", String(count));
             setSides(count);
           }} />
@@ -380,12 +385,13 @@ export function TangentCircle({ bench, tool }: { bench: Bench; tool: "circle_2ta
   const [picks, setPicks] = useState<{ curve: number; at: Vec2 }[]>([]);
   const [over, setOver] = useState<{ curve: number | null; at: Vec2 } | null>(null);
   const [message, setMessage] = useState("");
-  useEffect(() => setPicks([]), [curves.length]); // the numbers of the curves may be others now
+  useEffect(() => (setPicks([]), setOver(null)), [curves.length]); // the numbers of the curves may be others now
   const two = tool === "circle_2tangent";
   const aims = two && picks.length === 2; // where the circle goes
   const order = (now: typeof over): Order | null => {
     if (picks.length < 2 || !now) return null;
-    const usable = now.curve !== null && TOUCHED.includes(curves[now.curve]!.kind) && picks.every((p) => p.curve !== now.curve);
+    const third = now.curve === null ? undefined : curves[now.curve]; // gone after an undo
+    const usable = !!third && TOUCHED.includes(third.kind) && picks.every((p) => p.curve !== now.curve);
     if (!two && !usable) return null;
     const touched = [...picks.map((p) => p.curve), ...(two ? [] : [now.curve!])];
     const mean = [0, 1].map((k) => (picks[0]!.at[k]! + picks[1]!.at[k]! + now.at[k]!) / 3) as Vec2;

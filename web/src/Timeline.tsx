@@ -36,6 +36,7 @@ export function Timeline({ project, editing, onRun, onEdit }: {
     if (e.button === 0) setDrag({ feature, x: e.clientX, slot: null });
   };
   const move = (e: PointerEvent) => {
+    if (drag && !(e.buttons & 1)) return setDrag(null); // released where the list did not see it
     if (!drag || (drag.slot === null && Math.abs(e.clientX - drag.x) < 6)) return;
     list.current!.setPointerCapture(e.pointerId);
     const { left, right } = list.current!.getBoundingClientRect();

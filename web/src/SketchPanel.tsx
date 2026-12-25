@@ -13,14 +13,14 @@ import type { Drawing, View } from "./view";
 
 /** A sketch as it is now; the one before stays until the next has arrived. */
 export function useSketch(project: Project, id: number | null, onError: (message: string) => void) {
-  const [sketch, setSketch] = useState<Sketch | null>(null);
+  const [sketch, setSketch] = useState<(Sketch & { revision: number }) | null>(null);
   const failed = useRef(onError);
   failed.current = onError;
   useEffect(() => {
     if (id === null) return setSketch(null);
     const abort = new AbortController();
     fetchSketch(project.id, id, project.revision, abort.signal)
-      .then((found) => abort.signal.aborted || setSketch(found))
+      .then((found) => abort.signal.aborted || setSketch({ ...found, revision: project.revision }))
       .catch((e) => {
         // The next state of the project is on its way and loads it again.
         if (!abort.signal.aborted && !(e instanceof ApiError && e.code === "stale_revision")) failed.current((e as Error).message);
@@ -33,9 +33,14 @@ export function useSketch(project: Project, id: number | null, onError: (message
 type Common = {
   project: Project;
   view: RefObject<View | null>;
-  onRun: (command: Command) => Promise<CommandResult | null>;
+  onRun: (command: Command, revision?: number) => Promise<CommandResult | null>;
   onClose: () => void;
 };
+/** These name curves or constraints by their number, which counts only for the sketch that is shown. */
+const NUMBERED = ["trim_curve", "break_curve", "extend_curve", "remove_constraint", "edit_constraint", "delete_curves",
+  "set_construction", "add_constraints", "move_point", "fillet_corner", "chamfer_corner"];
+const numbered = (command: Command) => NUMBERED.includes(command.action) || ("curves" in command
+  && command.curves.some((c) => typeof c === "number" || ("type" in c && c.type === "tangent_circle")));
 
 /** Escape and the other keys of a panel, before the shortcuts of the window see them. */
 function useKeys(handle: (e: KeyboardEvent, typing: boolean) => boolean) {
@@ -91,10 +96,11 @@ export function StartSketch({ project, section, view, onRun, onStarted, onClose 
         const { body, part, point, plane, flat } = await pickReference(project.id, project.revision, ray, section, "sketch", null, []);
         if (!current()) return;
         if (plane !== undefined) return void start({ plane });
-        if (fin) return void start({ part, point, ...fin });
+        // It faces the one who draws: a closed body has no one side, and the normals of a scan may point inwards.
+        const facing = ray.direction.map((v) => -v) as Vec3;
+        if (fin) return void start({ part, point, facing, ...fin });
         if (body !== null && flat) return void start({ body, point });
-        // A closed body has no one side, so it is the one that is seen.
-        void start({ part, point, ...(body !== null && { facing: ray.direction.map((v) => -v) as Vec3 }) });
+        void start({ part, point, facing });
       } catch (e) {
         if (current()) setMessage((e as Error).message);
       }
@@ -241,15 +247,16 @@ export function DrawSketch({ project, id, section, view, onRun, onExtrude, onClo
   const drawn = JSON.stringify(drawing);
   useEffect(() => view.current?.sketch(JSON.parse(drawn)), [view, drawn, plane]);
 
-  const removeHeld = (index: number) => void onRun({ action: "remove_constraint", sketch: id, index });
+  const run = (command: Command) => onRun(command, numbered(command) ? sketch?.revision : undefined);
+  const removeHeld = (index: number) => void run({ action: "remove_constraint", sketch: id, index });
   const remove = () => {
     if (held !== null) return removeHeld(held);
-    void onRun({ action: "delete_curves", sketch: id, curves: chosen });
+    void run({ action: "delete_curves", sketch: id, curves: chosen });
     setChosen([]);
   };
   const construct = () => {
     const construction = !chosen.every((i) => sketch?.curves[i]?.construction);
-    void onRun({ action: "set_construction", sketch: id, curves: chosen, construction });
+    void run({ action: "set_construction", sketch: id, curves: chosen, construction });
   };
 
   useKeys((e, typing) => {
@@ -278,7 +285,7 @@ export function DrawSketch({ project, id, section, view, onRun, onExtrude, onClo
 
   const bench: Bench | null = sketch && {
     project, id, sketch, section, view, hand, memory: memory.current, chosen, setChosen, setHeld, show: setOverlay,
-    run: onRun,
+    run,
     leave: () => take(null),
     async add({ curve, path }) {
       if (!curve) return true;
@@ -336,7 +343,7 @@ export function DrawSketch({ project, id, section, view, onRun, onExtrude, onClo
           {sketch.constraints.map((c) => (
             <Row key={c.index} constraint={c} held={held === c.index}
               onHold={() => (take(null), setHeld(held === c.index ? null : c.index))}
-              onEdit={(text) => (setHeld(null), void onRun({ action: "edit_constraint", sketch: id, index: c.index, value: typed(text) }))}
+              onEdit={(text) => (setHeld(null), void run({ action: "edit_constraint", sketch: id, index: c.index, value: typed(text) }))}
               onRemove={() => removeHeld(c.index)} />
           ))}
         </ul>

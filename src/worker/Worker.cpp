@@ -488,6 +488,10 @@ Json Worker::timeline() const
                      {"error", status.message},
                      {"warnings", report.is_object() ? report.value("warnings", Json::array()) : Json::array()}};
         feature["params"] = f.type == "sketch" ? Json::object() : withoutRegion(f.params);
+        if (f.type == "sketch" && f.params.contains("onSurface")) {
+            const Json& on = f.params.at("onSurface"); // what a lip or a fin can be made on
+            feature["over"] = {{"part", on.value("part", Json())}, {"across", on.value("across", false)}};
+        }
         features.push_back(std::move(feature));
     }
     Json parameters = Json::array();

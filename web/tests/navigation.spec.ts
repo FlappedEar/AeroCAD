@@ -247,3 +247,22 @@ test("one finger orbits, two pan and zoom, a tap selects", async ({ browser, ser
   await expect(part(page)).toHaveAttribute("aria-pressed", "true");
   await page.context().close();
 });
+
+test("a second button pressed during a drag does not leave the view hanging on the pointer", async ({ app }) => {
+  await createWithScan(app, "Two buttons");
+  await camera(app); // the fit animation has ended
+  const { x, y } = await middle(app);
+  await app.mouse.move(x, y);
+  await app.mouse.down({ button: "right" });
+  await app.mouse.move(x + 30, y, { steps: 4 });
+  await app.mouse.down({ button: "left" });
+  await app.mouse.up({ button: "right" });
+  await app.mouse.up({ button: "left" });
+  const rest = await camera(app);
+  await app.mouse.move(x + 130, y + 60, { steps: 5 }); // no button is held
+  const after = await camera(app);
+  expect(after.rotation).toEqual(rest.rotation);
+  expect(after.position).toEqual(rest.position);
+  await app.mouse.click(x, y);
+  await expect(app.getByTestId("part")).toHaveClass(/selected/);
+});
