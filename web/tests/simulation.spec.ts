@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { existsSync, readFileSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { createWithScan, expect, newSession, part, save, test } from "./server";
+import { BOX, importFile, createWithScan, expect, newSession, part, save, test } from "./server";
 
 const open = (page: Parameters<typeof part>[0]) => page.getByRole("button", { name: "Wind tunnel", exact: true }).click();
 
@@ -258,4 +258,73 @@ test("the Web setup previews the worker tunnel and writes the chosen physics", a
   await app.getByRole("button", { name: "Run dome_scan" }).click();
   await expect(app.getByTestId("run")).toContainText("Waiting");
   utimesSync(path.join(server.jobs, "solver.json"), 1, 1);
+});
+
+test("a late plan belongs only to its selection, revision, panel and form", async ({ app, server, browser }) => {
+  test.skip(!!server.external, "Uses a temporary solver heartbeat");
+  await createWithScan(app, "Plan ownership");
+  await importFile(app, BOX);
+  await expect(part(app)).toHaveCount(2);
+  await part(app).first().click();
+  await open(app);
+  const preview = app.getByRole("button", { name: "Preview domain" });
+  const run = app.getByRole("button", { name: "Run dome_scan" });
+  const dialog = app.getByRole("dialog", { name: "Computational domain" });
+  const yaw = app.getByLabel("Yaw (°)");
+  const close = app.getByRole("button", { name: "Close wind tunnel" });
+  const delayed = async (change: () => Promise<unknown>) => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let planned!: () => void;
+    const ready = new Promise<void>(resolve => { planned = resolve; });
+    await app.route("**/simulations/plan", async route => {
+      const response = await route.fetch();
+      planned();
+      await gate;
+      await route.fulfill({ response });
+    }, { times: 1 });
+    await preview.click();
+    await ready;
+    await expect(preview).toBeDisabled();
+    await change();
+    await expect(preview).toBeEnabled();
+    release();
+    await app.unrouteAll({ behavior: "wait" });
+    await expect(dialog).toHaveCount(0);
+  };
+  await delayed(() => yaw.fill("12"));
+  await app.getByText("Include other bodies in forces").click();
+  await delayed(() => app.locator('[name=include]').check());
+  await delayed(() => part(app).last().click());
+  await part(app).first().click();
+  await delayed(async () => { await close.click(); await open(app); });
+  const other = await newSession(browser, server);
+  await other.goto(app.url());
+  await delayed(async () => {
+    await other.getByRole("button", { name: "Duplicate variant" }).click();
+    await expect(app.getByLabel("Active variant")).toHaveValue("2");
+    await expect(close).toBeHidden();
+    await part(app).first().click();
+    await open(app);
+  });
+  await other.context().close();
+  await close.click();
+  writeFileSync(path.join(server.jobs, "solver.json"), '{"openfoam":"v2506","run":""}');
+  await open(app);
+  await yaw.fill("12");
+  await app.getByText("Include other bodies in forces").click();
+  await app.locator('[name=include]').check();
+  const request = app.waitForRequest("**/simulations/plan");
+  await preview.click();
+  await expect(dialog).toContainText("yaw 12°");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  const sent: Record<string, unknown>[] = [];
+  await app.route("**/simulations", async route => {
+    if (route.request().method() === "POST") sent.push(route.request().postDataJSON());
+    await route.continue();
+  });
+  await run.dblclick();
+  await expect(app.getByTestId("run")).toHaveCount(1);
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject((await request).postDataJSON());
 });

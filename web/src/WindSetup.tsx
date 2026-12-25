@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { useState } from "react";
-import type { Part, Project, Run, RunSettings } from "./api";
+import type { Part, Project, Run, RunSettings, Solver } from "./api";
 
 export function readSettings(form: FormData): RunSettings {
   const num = (key: string) => Number(form.get(key));
@@ -27,14 +27,28 @@ export function readSettings(form: FormData): RunSettings {
   };
 }
 
-export function WindSetup({ project, part, runs }: { project: Project; part?: Part; runs: Run[] }) {
+export function referenceProblem(run: Run, build: string, solver: Solver | null) {
+  if (!run.variant || !run.members?.length) return "Legacy run without variant or body records";
+  if (!run.build?.commit || !build) return "Build could not be verified";
+  if (run.build.commit !== build) return "Different application build";
+  if (!run.final) return "Missing final loads";
+  if (!solver?.openfoam || run.openfoam !== solver.openfoam) return "Different or unavailable OpenFOAM version";
+  if (solver.processes !== run.processes) return "Different process count";
+  return "";
+}
+
+export function WindSetup({ project, part, runs, solver, build }: {
+  project: Project; part?: Part; runs: Run[]; solver: Solver | null; build: string;
+}) {
   const [floor, setFloor] = useState("air");
   const [wheels, setWheels] = useState(false);
   const [match, setMatch] = useState("");
   const [mesh, setMesh] = useState("coarse");
   const [speed, setSpeed] = useState(20);
   const available = runs.filter(r => r.state === "finished" && r.settings);
-  const base = available.find(r => r.id === match);
+  const choices = available.map(run => ({ run, reason: referenceProblem(run, build, solver) }));
+  const unavailable = [...new Set(choices.map(c => c.reason).filter(Boolean))];
+  const base = choices.find(c => c.run.id === match && !c.reason)?.run;
   const others = project.parts.filter(p => p.id !== part?.id && p.triangles && !p.sketch && p.kind !== "plane");
   const variant = project.variants.items.find(v => v.id === project.variants.active);
   return <>
@@ -47,9 +61,14 @@ export function WindSetup({ project, part, runs }: { project: Project; part?: Pa
     {available.length > 0 && <label className="wide">Match conditions to
       <select name="match" value={match} onChange={e => setMatch(e.target.value)}>
         <option value="">New setup</option>
-        {available.map(r => <option value={r.id} key={r.id}>{r.variant?.name} · {r.label || r.part.name} · {r.id}</option>)}
+        {choices.map(({ run: r, reason }) => <option value={r.id} key={r.id} disabled={!!reason}>
+          {r.variant?.name || "Legacy"} · {r.label || r.part.name} · {r.id}{reason && " · " + reason}
+        </option>)}
       </select>
     </label>}
+    {!!unavailable.length && <p className="wide warning" role="note">
+      View only · {unavailable.join(" · ")}. Run a fresh A on this build to match conditions.
+    </p>}
     {base && <p className="wide">Locked to {base.id} · {base.settings.speed} m/s · {base.settings.mesh}.
       Domain, axes, air, ground, reference values and solver controls come from this case.</p>}
     <fieldset className="wide wind-grid" disabled={!!base} hidden={!!base}>

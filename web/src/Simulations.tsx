@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Wind tunnel runs of the open project (docs/web/solver.md). They go on without this page.
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import {
   ApiError,
   cancelSimulation,
@@ -8,6 +8,7 @@ import {
   getSimulation,
   listSimulations,
   simulationLog,
+  runningBuild,
   startSimulation,
   type Part,
   type Project,
@@ -21,7 +22,7 @@ import { CompareRuns, exportStudy } from "./Comparison";
 import { FlowView } from "./FlowView";
 import { RunChecks } from "./RunChecks";
 import { HistoryPlot } from "./HistoryPlot";
-import { readSettings, WindSetup } from "./WindSetup";
+import { readSettings, referenceProblem, WindSetup } from "./WindSetup";
 import { TunnelPreview } from "./WindScene";
 import { Icon } from "./icons";
 
@@ -45,11 +46,16 @@ export function Simulations(props: {
   onClose: () => void;
   onError: (e: unknown) => void;
 }) {
-  const { project, part, onError } = props;
+  const { project, onError } = props;
+  const part = props.part?.triangles && !props.part.sketch && props.part.kind !== "plane" ? props.part : undefined;
   const [solver, setSolver] = useState<Solver | null>(null);
   const [runs, setRuns] = useState<Run[]>([]);
   const [open, setOpen] = useState<string | null>(null);
-  const [preview, setPreview] = useState<{ plan: TunnelPlan; revision: number } | null>(null);
+  const [preview, setPreview] = useState<TunnelPlan | null>(null);
+  const [build, setBuild] = useState("");
+  const planning = useRef<AbortController | null>(null);
+  const submitting = useRef(false);
+  const latestPoll = useRef(0);
   const [starting, setStarting] = useState(false);
   const [warnings, setWarnings] = useState<string[]>([]);
 
@@ -67,8 +73,33 @@ export function Simulations(props: {
   }, [project.id, project.revision, id, geometry]);
   const openEdges = unclosed?.geometry === geometry ? (unclosed?.edges ?? 0) : 0;
 
+  const discardPlan = useCallback(() => {
+    planning.current?.abort();
+    planning.current = null;
+    setPreview(null);
+    if (!submitting.current) setStarting(false);
+  }, []);
+
+  useLayoutEffect(() => {
+    discardPlan();
+    setWarnings([]);
+    return () => planning.current?.abort();
+  }, [project.id, project.variants.active, project.revision, id, discardPlan]);
+
+  const hasReferences = runs.some(r => r.state === "finished" && r.variant && r.members?.length);
+  useEffect(() => {
+    if (!hasReferences) return;
+    const abort = new AbortController();
+    runningBuild(abort.signal).then(commit => {
+      if (!abort.signal.aborted) setBuild(commit);
+    }).catch(() => {}); // Without build evidence the run remains view-only.
+    return () => abort.abort();
+  }, [hasReferences]);
+
   const refresh = useCallback(async () => {
+    const poll = ++latestPoll.current;
     const { solver, runs } = await listSimulations(project.id);
+    if (poll !== latestPoll.current) return;
     setSolver(solver);
     setRuns(runs);
   }, [project.id]);
@@ -91,23 +122,39 @@ export function Simulations(props: {
 
   const start = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!part || submitting.current || planning.current) return;
     const form = new FormData(e.currentTarget);
     const settings = readSettings(form);
     const inspect = (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "preview";
+    const request = new AbortController();
+    if (inspect) planning.current = request;
+    else submitting.current = true;
     setStarting(true);
     try {
-      if (inspect) {
-        const plan = await planSimulation(project.id, project.revision, part!.id, settings, new AbortController().signal);
-        setPreview({ plan, revision: project.revision });
-        return;
+      if (settings.match) {
+        const base = runs.find(r => r.id === settings.match);
+        const commit = await runningBuild(request.signal);
+        if (request.signal.aborted) return;
+        setBuild(commit);
+        if (!base || referenceProblem(base, commit, solver))
+          throw new Error("Reference unavailable. Select New setup or choose a compatible run.");
       }
-      const run = await startSimulation(project.id, project.revision, part!.id, settings);
-      setWarnings(run.warnings ?? []);
-      await refresh();
+      if (inspect) {
+        const plan = await planSimulation(project.id, project.revision, part.id, settings, request.signal);
+        if (!request.signal.aborted) setPreview(plan);
+      } else {
+        const run = await startSimulation(project.id, project.revision, part.id, settings);
+        setWarnings(run.warnings ?? []);
+        await refresh();
+      }
     } catch (e) {
-      onError(e);
+      if (!request.signal.aborted) onError(e);
     } finally {
-      setStarting(false);
+      if (!inspect) submitting.current = false;
+      if (!request.signal.aborted) {
+        planning.current = null;
+        setStarting(false);
+      }
     }
   };
 
@@ -124,8 +171,8 @@ export function Simulations(props: {
             : "The solver is not running. Runs that were started are kept."}
         </p>
       )}
-      <form onSubmit={start}>
-        <WindSetup key={project.variants.active + "-" + part?.id} project={project} part={part} runs={runs} />
+      <form onSubmit={start} onChange={discardPlan}>
+        <WindSetup key={project.variants.active + "-" + part?.id} project={project} part={part} runs={runs} build={build} solver={solver} />
         {part?.unlikelySize && (
           <p className="wide warning" role="note">
             An unlikely size: the longest side is {part.bounds!.size.reduce((a, b) => Math.max(a, b)).toPrecision(3)} mm. Correct the
@@ -145,7 +192,7 @@ export function Simulations(props: {
           {part ? `Run ${part.name}` : "Select a part to run"}
         </button>
       </form>
-      {preview?.revision === project.revision && <TunnelPreview project={project} plan={preview.plan} close={() => setPreview(null)} />}
+      {preview && <TunnelPreview project={project} plan={preview} close={() => setPreview(null)} />}
       {warnings.map((w) => <p key={w} className="warning" role="status">{w}</p>)}
 
       <h2>Runs</h2>

@@ -558,6 +558,11 @@ export const turnByFace = (
   click: { origin: Vec3; direction: Vec3; section: Plane | null }, placement: Turn,
 ): Promise<Turn> => json("POST", `/projects/${id}/parts/${part}/face`, { expectedRevision, mode, ...click, placement });
 
+export async function runningBuild(signal: AbortSignal): Promise<string> {
+  const response = await fetch("/api/ready", { signal, cache: "no-store" });
+  return response.ok ? (await response.json()).build?.commit ?? "" : "";
+}
+
 export const listSimulations = (id: string): Promise<{ solver: Solver; runs: Run[] }> =>
   json("GET", `/projects/${id}/simulations`);
 export const tunnelCheck = async (id: string, part: number, revision: number, signal: AbortSignal):
