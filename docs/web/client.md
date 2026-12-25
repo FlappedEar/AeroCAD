@@ -252,6 +252,13 @@ Parts up to 400 000 triangles arrive complete. A bigger scan appears first with 
 and then with 1.5 million; *Show full detail* loads all of them. A reduced picture always says so.
 There is no lighter mesh while the view moves: 3.6 million triangles take 4.8 ms per frame on an Apple M2 Pro, and a weaker
 computer has the 1.5 million that are the default.
+
+Without a graphics card, for example in a virtual machine or with a blocked driver, the processor draws the view. The
+client notices that and draws edges without smoothing. In the software renderer of the lab (SwiftShader, 2026-12-25) a frame
+of a scan with 320 000 triangles took 117 ms while orbiting with smooth edges and 17 ms without (median; 95 % within
+183 and 83 ms). A smaller canvas helped little (100 ms), so the time goes into the smoothing of many small triangles.
+Bigger scans stay slow there.
+
 The reduction affects only the picture. A click for a tool is sent as a ray and the engine finds what it hits on the
 original geometry, so the same click gives the same point at every level of detail. On 3.2 million triangles the first
 click takes 2.1 s, because the engine builds a search index, and the next ones about 20 ms. The section moves with 60

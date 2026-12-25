@@ -38,6 +38,7 @@ The full plan with milestones M0 to M8 is [PLAN.md](https://github.com/FlappedEa
 | All features, construction planes and axes, user parameters | in review, see [Browser client](client.md#features) | CAD-346 |
 | Sketches on scans and curved faces, all sketch curves | in review, see [Browser client](client.md#sketches) | CAD-346 |
 | Moving a body of the timeline with handles | in review, see [Browser client](client.md) | CAD-346 |
+| Lips, fins and trims on a scan, design variants, checked exports (M5) | audited, see [Audit of M4 and M5](audit-m4-m5.md) | CAD-366, CAD-377, CAD-378, CAD-383 |
 | Solver prototype | runs real OpenFOAM on the home server, see [Solver](solver.md) | CAD-312 |
 
 What each workflow still needs is in the [parity matrix](parity.md).

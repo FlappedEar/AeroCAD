@@ -160,7 +160,7 @@ export class View {
   private kept: Line[] = [];
 
   constructor(private readonly host: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    this.renderer = new THREE.WebGLRenderer({ antialias: !drawnBySoftware(), alpha: true });
     this.renderer.localClippingEnabled = true;
     this.marks.classList.add("marks");
     host.prepend(this.renderer.domElement, this.marks); // under the overlays
@@ -177,6 +177,8 @@ export class View {
     this.fit(null, HOME);
     const observer = new ResizeObserver(() => this.resize());
     observer.observe(host);
+    // A window that goes to another monitor keeps its size, but not its pixels. Safari cannot tell.
+    try { observer.observe(this.renderer.domElement, { box: "device-pixel-content-box" }); } catch { /* at the next change of size */ }
     this.stop.signal.addEventListener("abort", () => observer.disconnect());
     this.resize();
     this.listen();
@@ -993,16 +995,9 @@ export class View {
   /** The pointer is over the view and holds no button. */
   private over = false;
 
-  /** A window that goes to another monitor keeps its size, but not its pixels. */
-  private watchRatio() {
-    const changed = () => (this.resize(), this.watchRatio());
-    matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener("change", changed, { signal: this.stop.signal, once: true });
-  }
-
   private listen() {
     const element = this.renderer.domElement;
     const options = { signal: this.stop.signal };
-    this.watchRatio();
     // three.js brings everything back but does not draw, and the canvas is empty.
     element.addEventListener("webglcontextrestored", () => this.resize(), options);
     type Drag = { button: number; x: number; y: number; pivot: THREE.Vector3 | null; move: Move | null };
@@ -1427,6 +1422,15 @@ function shape(name: string, attributes: Record<string, number>, text = "") {
   for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value.toFixed(1));
   element.textContent = text;
   return element;
+}
+
+/** Whether the processor draws instead of a graphics card. Smooth edges make it several times slower there. */
+function drawnBySoftware() {
+  const gl = document.createElement("canvas").getContext("webgl2");
+  const names = gl?.getExtension("WEBGL_debug_renderer_info");
+  const name = gl && names ? String(gl.getParameter(names.UNMASKED_RENDERER_WEBGL)) : "";
+  gl?.getExtension("WEBGL_lose_context")?.loseContext(); // a page has only a few
+  return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(name);
 }
 
 /** What a part is drawn with. `geometry` can bring more attributes. */

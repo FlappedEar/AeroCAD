@@ -1065,11 +1065,14 @@ test("a trimmed surface keeps its outline when another one is drawn later", asyn
   await sketchOn(app, "XY");
   await tool(app, "Rectangle").click();
   await click(app, [4, -4], [12, 4]);
-  await expect(profiles(app)).toHaveText("1");
+  await click(app, [4, 8], [12, 14]);
+  await expect(profiles(app)).toHaveText("2");
   await panel(app, "Sketch").getByRole("button", { name: "Finish sketch" }).click();
   await open(app, "Modify", "Trim surface");
   const trim = panel(app, "Trim surface");
-  await expect(trim).toContainText("1 of 1 chosen");
+  await expect(trim).toContainText("2 of 2 chosen");
+  await trim.getByRole("checkbox", { name: "Outline 2" }).uncheck(); // while all are chosen, later ones belong to it too
+  await expect(trim).toContainText("1 of 2 chosen");
   await trim.getByRole("button", { name: "OK" }).click();
   await expect(trim).toBeHidden();
   await expect(part(app)).toHaveCount(4);
@@ -1081,12 +1084,12 @@ test("a trimmed surface keeps its outline when another one is drawn later", asyn
   expect(before.bounds.min[0]).toBeGreaterThan(3);
 
   await chip(app, "Sketch1").dblclick();
-  await expect(curves(app)).toHaveText("4");
+  await expect(curves(app)).toHaveText("8");
   await still(app);
   await room(app);
   await tool(app, "Rectangle").click();
   await click(app, [-12, -6], [-4, 6]);
-  await expect(profiles(app)).toHaveText("2");
+  await expect(profiles(app)).toHaveText("3");
   await panel(app, "Sketch").getByRole("button", { name: "Finish sketch" }).click();
   // The panel closes first; what was made from the sketch comes back with a command of its own.
   await expect.poll(async () => (await state()).timeline.editing ?? null, { timeout: 20_000 }).toBeNull();
