@@ -1206,27 +1206,38 @@ test.only("a lip that has lost its outline gets another one", async ({ app }) =>
   await tool(app, "Rectangle").click();
   await click(app, [-15, -6], [-5, 6]);
   await expect(profiles(app)).toHaveText("1");
-  await click(app, [3, -4], [15, 4]);
+  await click(app, [3, -8], [15, -2]);
   await expect(profiles(app)).toHaveText("2");
+  await click(app, [3, 2], [15, 8]);
+  await expect(profiles(app)).toHaveText("3");
   await panel(app, "Sketch").getByRole("button", { name: "Finish sketch" }).click();
   await guide.getByRole("button", { name: "Make a lip" }).click();
   const lip = panel(app, "Part on surface");
   await lip.getByLabel("Thickness", { exact: true }).fill("2");
   await lip.getByRole("checkbox", { name: "Outline 2" }).uncheck();
+  await lip.getByRole("checkbox", { name: "Outline 3" }).uncheck();
   await lip.getByRole("button", { name: "OK" }).click();
   await expect(lip).toBeHidden({ timeout: 20_000 });
 
-  // As after an edit of the sketch that takes the outline away from its point.
   const at = `/api/v1/projects/${app.url().split("/").pop()}`;
   const state = async () => (await app.request.get(at)).json();
-  const { revision, timeline: { features } } = await state();
-  const { id, type, params } = features.at(-1);
-  const lost = await app.request.post(`${at}/commands`, {
-    headers: { Origin: new URL(app.url()).origin },
-    data: { expectedRevision: revision, requestId: crypto.randomUUID(), command: { action: "edit_feature", id, feature: { type, params: { ...params, points: [[500, 500]] } } } },
-  });
-  expect(lost.ok()).toBe(true);
-  expect((await state()).timeline.features.at(-1).status).toBe("error");
+  const run = async (command: object) => {
+    const answer = await app.request.post(`${at}/commands`, {
+      headers: { Origin: new URL(app.url()).origin },
+      data: { expectedRevision: (await state()).revision, requestId: crypto.randomUUID(), command },
+    });
+    expect(answer.ok()).toBe(true);
+    return (await answer.json()).project.timeline.features;
+  };
+  // The outlines are listed by place and the curves in the order they were drawn: find the one of the lip.
+  let lost = false;
+  for (const first of [0, 4, 8]) {
+    const features = await run({ action: "delete_curves", sketch: (await state()).timeline.features[0].id, curves: [0, 1, 2, 3].map((i) => first + i) });
+    lost = features.at(-1).status === "error";
+    if (lost) break;
+    await run({ action: "undo" });
+  }
+  expect(lost).toBe(true);
   await app.reload();
 
   await chip(app, "PartOnSurface1").dblclick();
