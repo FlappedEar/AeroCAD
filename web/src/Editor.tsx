@@ -682,7 +682,7 @@ export function Editor({ id, leave, onLoggedOut }: {
       )}
 
       {panel === "feature" && (
-        <FeatureDialog key={tool.opened} project={project} tool={tool} chosen={part?.body ?? null} section={section.plane}
+        <FeatureDialog key={`feature-${tool.opened}`} project={project} tool={tool} chosen={part?.body ?? null} section={section.plane}
           view={view} onRun={modelled} onDone={close} onClose={close} />
       )}
 
@@ -692,14 +692,14 @@ export function Editor({ id, leave, onLoggedOut }: {
         <StartSketch project={project} section={section.plane} view={view} onRun={run} onStarted={draw} onClose={close} />
       )}
       {panel === "sketch" && drawing !== null && (
-        <DrawSketch key={drawing} project={project} id={drawing} section={section.plane} view={view} onRun={run} onClose={close}
+        <DrawSketch key={`sketch-${drawing}`} project={project} id={drawing} section={section.plane} view={view} onRun={run} onClose={close}
           onExtrude={async () => {
             await finishSketch(drawing);
             model({ type: "extrude", sketch: drawing });
           }} />
       )}
 
-      <Timeline key={generation} project={project} editing={panel === "feature" ? tool.edit : panel === "sketch" ? (drawing ?? undefined) : undefined} onRun={run} onEdit={edit} />
+      <Timeline key={`timeline-${generation}`} project={project} editing={panel === "feature" ? tool.edit : panel === "sketch" ? (drawing ?? undefined) : undefined} onRun={run} onEdit={edit} />
 
       <div className="notices">
         {!connected && <p className="notice warning" role="status">Connection lost. Reconnecting…</p>}
