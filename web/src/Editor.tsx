@@ -553,7 +553,7 @@ export function Editor({ id, leave, onLoggedOut }: {
     <div className={panel ? "editor with-panel" : "editor"} onDragOver={(e) => e.preventDefault()} onDrop={drop}>
       <header className="toolbar">
         <a href="#/" className="tool" title="All projects"><Icon name="timeline-back" /></a>
-        <h1>{project.name}</h1>
+        <h1 title={project.name}>{project.name}</h1>
         <button className="tool named" title="Import a scan or a CAD file" onClick={() => picker.current!.click()} disabled={busy}>
           <Icon name="import" /> Import
         </button>
@@ -608,7 +608,7 @@ export function Editor({ id, leave, onLoggedOut }: {
           onClick={() => toggle("area")}>
           <Icon name="brush" /> Select area
         </button>
-        <button className="tool named" aria-pressed={panel === "tunnel"} title="Wind tunnel" onClick={() => toggle("tunnel")}>
+        <button className="tool named wind-tool" aria-pressed={panel === "tunnel"} title="Wind tunnel" onClick={() => toggle("tunnel")}>
           <Icon name="wind-tunnel" /> Wind tunnel
         </button>
         <span className="spacer" />
