@@ -108,6 +108,38 @@ def test_a_run_is_handed_over_once_and_survives_a_restart(server, start, jobs):
     assert not list((jobs / "queue").iterdir())
 
 
+def test_plan_and_case_share_the_resolved_tunnel(server, jobs):
+    api = server()
+    state = api.with_scan()
+    solver_answers(jobs)
+    base = f"/api/v1/projects/{state['id']}/simulations"
+    part = state["parts"][0]["id"]
+    settings = dict(incidence=8, yaw=12, density=1.19, viscosityRatio=8.0, turbulenceIntensity=0.02,
+                    domainScale=1.2, referenceArea=0.4, referenceLength=0.2, turbulenceModel="kOmega")
+    body = {"part": part, "expectedRevision": state["revision"], "settings": settings}
+    plan = api.ok(api.http.post(base + "/plan", json=body))
+    assert plan["backgroundCells"] > 0 and len(plan["domainCorners"]) == 8
+    assert plan["flowModel"][2] == pytest.approx(0.1391731)
+    assert not runs(api, state)
+    for wrong in ({"ground": True, "incidence": 1}, {"domainScale": 3}, {"include": [part]},
+                  {"turbulenceModel": "other"}, {"rotatingWheels": True}, {"density": -1}):
+        assert simulate(api, state, **wrong).status_code == 422
+    a = api.ok(simulate(api, state, **settings))
+    assert a["variant"] and a["members"][0]["geometry"] == state["parts"][0]["geometry"]
+    folder = jobs / state["id"] / a["id"]
+    assert "RASModel kOmega;" in (folder / "constant/turbulenceProperties").read_text()
+    assert a["settings"]["referenceArea"] == plan["referenceArea"]
+    assert simulate(api, state, match=a["id"]).status_code == 422
+    assert api.http.get(base + "/" + a["id"] + "/fields/surface").status_code == 409
+    (folder / "solver.json").write_text('{"state":"finished"}')
+    assert api.http.get(base + "/" + a["id"] + "/fields/unknown").status_code == 404
+    assert api.http.get(base + "/" + a["id"] + "/fields/surface").status_code == 422
+    b = api.ok(simulate(api, state, match=a["id"], speed=55))
+    assert a["settings"] == b["settings"]
+    assert (folder / "system/blockMeshDict").read_bytes() == (
+        folder.parent / b["id"] / "system/blockMeshDict").read_bytes()
+
+
 def test_only_the_solver_can_call_a_run_finished(server, jobs):
     api = server()
     state = api.with_scan()

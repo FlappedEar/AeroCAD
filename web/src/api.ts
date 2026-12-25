@@ -303,6 +303,21 @@ export type RunSettings = {
   flowDirection: "+X" | "-X" | "+Y" | "-Y";
   mesh: "coarse" | "medium" | "fine";
   ground: boolean;
+  groundMoving: boolean;
+  groundHeight?: number;
+  rotatingWheels: boolean;
+  yaw: number;
+  incidence: number;
+  density: number;
+  kinematicViscosity: number;
+  turbulenceModel: "kOmegaSST" | "kOmega";
+  turbulenceIntensity: number;
+  viscosityRatio: number;
+  domainScale: number;
+  referenceArea?: number;
+  referenceLength?: number;
+  include: number[];
+  match?: string;
   iterations: number;
   label: string;
 };
@@ -348,6 +363,11 @@ export type Run = {
   part: { id: number; name: string };
   revision: number;
   sourceInDocument: boolean;
+  variant: Variant | null;
+  members: { id: number; name: string; geometry: string }[];
+  geometry: string;
+  match?: string;
+  build?: string;
   settings: RunSettings;
   stage: string;
   progress: number;
@@ -366,11 +386,40 @@ export type Run = {
 
 export type Solver = { available: boolean; openfoam: string | null; processes: number };
 
+export type TunnelPlan = {
+  settings: RunSettings;
+  domainCorners: Vec3[];
+  domainSize: Vec3;
+  flowModel: Vec3;
+  origin: Vec3;
+  referenceArea: number;
+  referenceLength: number;
+  baseCellSize: number;
+  backgroundCells: number;
+  warnings: string[];
+  wheels: number;
+  members: Run["members"];
+};
+export type SectionStack = {
+  axis: string; defaultIndex: number; positions: { kind: string; index: number; mm: number }[];
+};
 export type RunResults = {
+  fields?: { surface: boolean; sections: SectionStack[]; streamlines: boolean };
+  residuals?: Record<string, (number | null)[]>;
+  finalResults?: { available: boolean; reasons: string[] };
   history?: RunHistory;
-  summary: (Forces & { spread: Forces | null }) | null;
-  conditions: { referenceArea: number } | null;
-  quality: { status: string; cells: number | null; warnings: string[] };
+  summary: (Forces & { spread: Forces | null; momentsNm?: Vec3; pressureDragN: number; viscousDragN: number }) | null;
+  conditions: {
+    referenceArea: number; referenceLength: number; frame: { origin: Vec3 }; baseCellSize: number;
+    domain: { min: Vec3; max: Vec3 }; settings: RunSettings; engine: string | null;
+    contextHash: string | null; geometryHash: string;
+  } | null;
+  quality: {
+    status: string; cells: number | null; warnings: string[]; alerts?: string[]; meshLog?: string[];
+    meshOk: boolean | null; failedMeshChecks: number; checks: Record<string, string>;
+    solverConverged: boolean; forcesSettled: boolean; continuityError: number | null; cdDrift: number | null;
+    cdFluctuation: number | null; finalResiduals: Record<string, number | null>;
+  };
 };
 
 /** What the plane cuts of one part. Only closed curves have an area. */
@@ -510,6 +559,14 @@ export const turnByFace = (
 
 export const listSimulations = (id: string): Promise<{ solver: Solver; runs: Run[] }> =>
   json("GET", `/projects/${id}/simulations`);
+export const planSimulation = async (
+  id: string, expectedRevision: number, part: number, settings: RunSettings, signal: AbortSignal,
+): Promise<TunnelPlan> => (await call("POST", `/projects/${id}/simulations/plan`,
+  { expectedRevision, part, settings }, signal)).json();
+
+export const flowField = async (id: string, run: string, kind: string, signal: AbortSignal): Promise<ArrayBuffer> =>
+  (await call("GET", `/projects/${id}/simulations/${run}/fields/${kind}`, undefined, signal)).arrayBuffer();
+
 export const startSimulation = (id: string, expectedRevision: number, part: number, settings: RunSettings): Promise<Run> =>
   once(`/projects/${id}/simulations`, { expectedRevision, part, settings });
 export const getSimulation = (id: string, run: string): Promise<{ run: Run; results: RunResults }> =>

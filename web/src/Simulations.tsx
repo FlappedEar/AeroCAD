@@ -13,10 +13,14 @@ import {
   type Project,
   type Run,
   type RunResults,
-  type RunSettings,
+  planSimulation,
+  type TunnelPlan,
   type Solver,
 } from "./api";
+import { RunChecks } from "./RunChecks";
 import { HistoryPlot } from "./HistoryPlot";
+import { readSettings, WindSetup } from "./WindSetup";
+import { TunnelPreview } from "./WindScene";
 import { Icon } from "./icons";
 
 const ACTIVE = ["queued", "running", "stopping"];
@@ -43,6 +47,7 @@ export function Simulations(props: {
   const [solver, setSolver] = useState<Solver | null>(null);
   const [runs, setRuns] = useState<Run[]>([]);
   const [open, setOpen] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ plan: TunnelPlan; revision: number } | null>(null);
   const [starting, setStarting] = useState(false);
   const [warnings, setWarnings] = useState<string[]>([]);
 
@@ -85,16 +90,15 @@ export function Simulations(props: {
   const start = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
-    const settings: RunSettings = {
-      speed: Number(form.get("speed")),
-      flowDirection: String(form.get("flow")) as RunSettings["flowDirection"],
-      mesh: String(form.get("mesh")) as RunSettings["mesh"],
-      ground: form.has("ground"),
-      iterations: Number(form.get("iterations") || 0),
-      label: String(form.get("label")).trim(),
-    };
+    const settings = readSettings(form);
+    const inspect = (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "preview";
     setStarting(true);
     try {
+      if (inspect) {
+        const plan = await planSimulation(project.id, project.revision, part!.id, settings, new AbortController().signal);
+        setPreview({ plan, revision: project.revision });
+        return;
+      }
       const run = await startSimulation(project.id, project.revision, part!.id, settings);
       setWarnings(run.warnings ?? []);
       await refresh();
@@ -119,24 +123,7 @@ export function Simulations(props: {
         </p>
       )}
       <form onSubmit={start}>
-        <label>Air speed (m/s)<input name="speed" type="number" min="0.1" max="150" step="any" defaultValue="20" required /></label>
-        <label>
-          Air flows towards
-          <select name="flow" defaultValue="+Y">
-            {["+X", "-X", "+Y", "-Y"].map((d) => <option key={d}>{d}</option>)}
-          </select>
-        </label>
-        <label className="wide">
-          Mesh
-          <select name="mesh" defaultValue="coarse">
-            <option value="coarse">Coarse, for a first look</option>
-            <option value="medium">Medium</option>
-            <option value="fine">Fine</option>
-          </select>
-        </label>
-        <label className="wide">Iterations<input name="iterations" type="number" min="1" max="5000" step="1" placeholder="automatic" /></label>
-        <label className="wide">Label<input name="label" maxLength={80} /></label>
-        <label className="check wide"><input name="ground" type="checkbox" /> Moving floor below the part</label>
+        <WindSetup key={project.variants.active + "-" + part?.id} project={project} part={part} runs={runs} />
         {part?.unlikelySize && (
           <p className="wide warning" role="note">
             An unlikely size: the longest side is {part.bounds!.size.reduce((a, b) => Math.max(a, b)).toPrecision(3)} mm. Correct the
@@ -149,10 +136,12 @@ export function Simulations(props: {
             mesh, not on the part. Close it first (Scan tools, Repair), or thicken a surface.
           </p>
         )}
+        <button className="wide" type="submit" value="preview" disabled={!part || starting}>Preview domain</button>
         <button className="primary wide" disabled={!part || !solver?.available || starting}>
           {part ? `Run ${part.name}` : "Select a part to run"}
         </button>
       </form>
+      {preview?.revision === project.revision && <TunnelPreview project={project} plan={preview.plan} close={() => setPreview(null)} />}
       {warnings.map((w) => <p key={w} className="warning" role="status">{w}</p>)}
 
       <h2>Runs</h2>
@@ -203,7 +192,7 @@ function Details({ project, run, onError }: { project: string; run: Run; onError
   const [results, setResults] = useState<RunResults | null>(null);
   const [log, setLog] = useState<string | null>(null);
   useEffect(() => {
-    if (run.state !== "finished" && !(run.state === "running" && run.iteration > 0)) return;
+    if (run.state !== "finished" && run.state !== "failed" && !(run.state === "running" && run.iteration > 0)) return;
     let current = true;
     getSimulation(project, run.id)
       .then((a) => { if (current) setResults(a.results); })
@@ -237,7 +226,7 @@ function Details({ project, run, onError }: { project: string; run: Run; onError
         {!!run.diskBytes && <><dt>Files</dt><dd>{fixed(run.diskBytes / 1e6, 0)} MB</dd></>}
       </dl>
       {results?.history && <HistoryPlot history={results.history} provisional={run.state !== "finished"} />}
-      {summary && results?.quality.warnings.map((w) => <p key={w} className="warning">{w}</p>)}
+      {results && <RunChecks run={run} results={results} />}
       {run.state === "finished" && (
         <p className="muted">
           ± shows the swing over the last 20% of the iterations. Compare only runs with the same settings, and

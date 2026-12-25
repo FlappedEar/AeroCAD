@@ -39,7 +39,7 @@ from .config import Settings
 from .errors import ApiError
 from .features import FeatureId, Number, References
 from .sessions import LEVELS, Sessions
-from .simulations import NewRun, Simulations
+from .simulations import NewRun, PlanRun, Simulations
 from .sketches import CurveIndex, Point
 from .store import FORMAT, MARKER, Store, new_id
 from .worker import WorkerFailed, WorkerLost
@@ -536,6 +536,15 @@ def create_app(settings: Settings) -> FastAPI:
     @app.post("/api/v1/projects/{project}/simulations", status_code=202)
     async def start_simulation(project: str, body: NewRun):
         return await finish(simulations.start(project, body))
+
+    @app.post("/api/v1/projects/{project}/simulations/plan")
+    async def plan_simulation(project: str, body: PlanRun):
+        return await finish(simulations.plan(project, body))
+
+    @app.get("/api/v1/projects/{project}/simulations/{run}/fields/{kind}")
+    async def flow_field(project: str, run: str, kind: str):
+        data = await finish(simulations.field(project, run, kind))
+        return Response(data, media_type="application/octet-stream", headers={"Cache-Control": "private, no-store"})
 
     @app.get("/api/v1/projects/{project}/simulations/{run}")
     async def simulation_results(project: str, run: str):

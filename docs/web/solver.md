@@ -143,3 +143,26 @@ validation; see
 
 The browser test repeats the second row against an installed server:
 `AEROCAD_URL=… AEROCAD_SOLVER=1 AEROCAD_RESTART='<command>' npx playwright test simulation`.
+
+## M6 lab setup and quality
+
+Select a physical body in the active variant. Include any other bodies that contribute to
+the measured load. The solver treats the assembly as one patch. Check the surfaces first.
+The preview uses the same native case planner as the queued job. Its wire box shows
+the actual rounded boundaries and its cells count excludes refinement and boundary layers.
+Automatic frontal area is a projection. Set a common reference area for engineering comparisons.
+
+Yaw turns the stream counterclockwise from above. Positive incidence gives the wind an
+upward component. Only free air accepts incidence. A road moves with the heading component
+of the wind. Turning wheels require a moving road, detected tyres and automatic floor Z.
+The inlet fixes velocity, the outlet fixes zero gauge pressure and the far field slips.
+Air inputs are SI, with intensity entered as a percentage. Use the incompressible preset
+below Mach 0.3. SST and standard k–ω are steady RANS choices.
+
+Check residuals, mesh, mass balance and Cd stability separately from process exit.
+The log plot breaks at missing or non-positive samples. A 100-fold rise across sampled
+windows and a Cd range above 10% trigger review. These screens cannot prove stability.
+Wind X follows the flow, Y points left and Z is their cross product. Downforce equals
+negative lift. The reader translates solver moments to the saved frame origin in model
+millimetres using the SI centre offset crossed with mean force. It omits moments if their
+iterations do not match the forces.

@@ -126,3 +126,30 @@ test("the history follows the solver's separate sample grids and handles missing
   await expect(metric.locator("option")).toHaveCount(3);
   await app.screenshot({ path: test.info().outputPath("mesh-and-history.png") });
 });
+
+test("the Web setup previews the worker tunnel and writes the chosen physics", async ({ app, server }) => {
+  test.skip(!!server.external, "Uses a temporary solver heartbeat");
+  await createWithScan(app, "Configure the tunnel");
+  writeFileSync(path.join(server.jobs, "solver.json"), '{"openfoam":"v2506","run":""}');
+  await part(app).click();
+  await open(app);
+  await app.getByLabel("Yaw (°)").fill("8");
+  await app.getByLabel("Incidence (°)").fill("5");
+  await app.getByLabel("Domain scale").fill("1.2");
+  await app.getByText("Air, turbulence and references").click();
+  await app.getByLabel("RANS model").selectOption("kOmega");
+  await app.getByLabel("Area (m²)").fill("0.045");
+  await app.getByRole("button", { name: "Preview domain" }).click();
+  const view = app.getByRole("dialog", { name: "Computational domain" });
+  await expect(view).toContainText("Aref 0.045 m²");
+  await expect(view.locator("canvas")).toBeVisible();
+  await expect(view).toContainText("yaw 8° · incidence 5°");
+  await view.getByRole("button", { name: "Fit view" }).click();
+  await app.screenshot({ path: test.info().outputPath("tunnel.png") });
+  await view.getByRole("button", { name: "Close" }).click();
+  await app.getByLabel("Lower boundary").selectOption("road");
+  await expect(app.getByLabel("Incidence (°)")).toBeDisabled();
+  await app.getByRole("button", { name: "Run dome_scan" }).click();
+  await expect(app.getByTestId("run")).toContainText("Waiting");
+  utimesSync(path.join(server.jobs, "solver.json"), 1, 1);
+});

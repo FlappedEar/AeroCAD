@@ -6,6 +6,7 @@ browser nor a restart of this server touches a run. docs/web/solver.md describes
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -36,17 +37,35 @@ class RunSettings(BaseModel):
     speed: Annotated[float, Field(gt=0, le=150)] = 20.0
     flowDirection: Literal["+X", "-X", "+Y", "-Y"] = "+Y"
     mesh: Literal["coarse", "medium", "fine"] = "coarse"
+    yaw: Annotated[float, Field(ge=-30, le=30)] = 0.0
+    incidence: Annotated[float, Field(ge=-30, le=30)] = 0.0
+    domainScale: Annotated[float, Field(ge=1, le=2)] = 1.0
+    density: Annotated[float, Field(ge=0.1, le=5)] = 1.205
+    kinematicViscosity: Annotated[float, Field(ge=1e-7, le=0.001)] = 1.5e-5
+    turbulenceModel: Literal["kOmegaSST", "kOmega"] = "kOmegaSST"
+    turbulenceIntensity: Annotated[float, Field(gt=0, le=0.5)] = 0.01
+    viscosityRatio: Annotated[float, Field(gt=0, le=1000)] = 10.0
+    referenceArea: Annotated[float, Field(gt=0, le=10000)] | None = None
+    referenceLength: Annotated[float, Field(gt=0, le=1000)] | None = None
     ground: bool = False
+    groundMoving: bool = True
+    groundHeight: Annotated[float, Field(ge=-1e6, le=1e6)] | None = None
+    rotatingWheels: bool = False
+    include: Annotated[list[PartId], Field(max_length=32)] = []
+    match: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,120}$")] | None = None
     iterations: Annotated[int, Field(ge=0, le=5000)] = 0
     label: Annotated[str, StringConstraints(max_length=80, pattern=r"^[^\x00-\x1f\x7f]*$")] = ""
 
 
-class NewRun(BaseModel):
+class PlanRun(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     expectedRevision: Annotated[int, Field(ge=0)]
-    requestId: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9-]{8,64}$")]
     part: PartId
     settings: RunSettings
+
+
+class NewRun(PlanRun):
+    requestId: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9-]{8,64}$")]
 
 
 def _read(path: Path) -> dict | None:
@@ -54,6 +73,29 @@ def _read(path: Path) -> dict | None:
         return json.loads(path.read_text())
     except (OSError, ValueError):
         return None
+
+
+def indicators(results: dict, view: dict) -> list[str]:
+    """Screen for runaway traces even when a process returned success."""
+    alerts = list(view["warnings"])
+    for key, series in results.get("residuals", {}).items():
+        if key == "iteration" or not series:
+            continue
+        if any(value is None or value < 0 or value >= 1e3 for value in series):
+            alerts.append(f"{key} residual is invalid or extreme. Possible divergence.")
+        elif len(series) >= 12 and min(series[-3:]) > 100 * max(1e-6, *series[-12:-6]):
+            alerts.append(f"{key} residual grew by over two orders of magnitude. Check stability.")
+    if (results["quality"].get("cdFluctuation") or 0) > 0.1:
+        alerts.append("Drag band exceeds 10% of the mean. Inspect oscillation and repeatability.")
+    summary, c = results.get("summary"), results.get("conditions")
+    if summary and c:
+        q_area = 0.5 * c["settings"]["density"] * c["settings"]["speed"] ** 2 * c["referenceArea"]
+        for coef, load in (("cd", "dragN"), ("cl", "liftN"), ("cs", "sideN")):
+            if summary.get(coef) is not None and summary.get(load) is not None and not math.isclose(
+                summary[coef] * q_area, summary[load], rel_tol=5e-4, abs_tol=1e-6
+            ):
+                alerts.append(f"{coef} is inconsistent with {load}, density, speed and reference area.")
+    return alerts
 
 
 class Simulations:
@@ -144,6 +186,12 @@ class Simulations:
             "label": request["settings"]["label"],
             "part": {"id": request["part"], "name": request["partName"]},
             "revision": request["revision"],
+            "geometry": request["geometry"],
+            "variant": request.get("variant"),
+            "members": request.get("members", []),
+            "match": request["settings"].get("match"),
+            "warnings": request.get("warnings", []),
+            "build": request.get("app"),
             "sourceInDocument": native["sourceInDocument"],
             "submitted": request["submitted"] / 1e9,
             "settings": native["settings"],
@@ -186,8 +234,42 @@ class Simulations:
                         runs.append(self._view(folder, native))
             return {"solver": self.service(), "runs": sorted(runs, key=lambda r: -r["submitted"])}
 
+    def _inputs(self, s, project: str, body: PlanRun) -> tuple[dict, list]:
+        ids = [body.part, *body.settings.include]
+        if len(set(ids)) != len(ids):
+            raise ApiError(422, "duplicate_part", "Include each physical part only once")
+        parts = {p["id"]: p for p in s.state["parts"]}
+        if not all(i in parts for i in ids):
+            raise not_found("Part")
+        members = [{k: parts[i][k] for k in ("id", "name", "geometry")} for i in ids]
+        given = body.settings.model_dump(exclude_none=True)
+        if body.settings.match:
+            base = self._folder(project, body.settings.match)
+            if self._state(base)["state"] != "finished":
+                raise ApiError(422, "unfinished", "Choose a finished reference run")
+            saved = _read(base / "request.json")
+            if saved["settings"]["processes"] != self.settings.solver_processes:
+                raise ApiError(422, "resources", "The reference uses a different process count")
+            # The worker obtains the effective settings from the immutable reference case.
+            given = {k: given[k] for k in ("match", "include", "label")}
+        given["processes"] = self.settings.solver_processes
+        return given, members
+
+    async def plan(self, project: str, body: PlanRun) -> dict:
+        async with self.sessions.locked(project) as s:
+            await self.sessions.ready(s)
+            self.sessions.require_current(s, body.expectedRevision)
+            given, members = self._inputs(s, project, body)
+            plan = await self._ask(s, "planRun", params={"id": body.part, **given})
+            plan["members"] = members
+            plan["backgroundCells"] = math.prod(round(x / plan["baseCellSize"]) for x in plan["domainSize"])
+            return plan
+
     async def start(self, project: str, body: NewRun) -> dict:
-        chosen = body.settings.model_dump()
+        # Keep the pre-M6 payload digest for replay of requests across an upgrade.
+        chosen = body.settings.model_dump(exclude_defaults=True)
+        for key in ("speed", "flowDirection", "mesh", "ground", "iterations", "label"):
+            chosen[key] = getattr(body.settings, key)
         payload = hashlib.sha256(
             json.dumps([body.expectedRevision, body.part, chosen], sort_keys=True).encode()
         ).hexdigest()
@@ -214,13 +296,13 @@ class Simulations:
             self.store.require_space(0, self.settings.min_free)
             self._preparing += 1
             try:
-                return await self._prepare(s, project, body, chosen, payload, part)
+                return await self._prepare(s, project, body, payload, part)
             finally:
                 self._preparing -= 1
 
-    async def _prepare(self, s, project: str, body: NewRun, chosen: dict, payload: str, part: dict) -> dict:
+    async def _prepare(self, s, project: str, body: NewRun, payload: str, part: dict) -> dict:
         """Lets the engine write the case, then hands it over."""
-        given = {**chosen, "processes": self.settings.solver_processes}
+        given, members = self._inputs(s, project, body)
         native = await self._ask(s, "prepareRun", params={"id": body.part, **given})
         folder = self.jobs / project / native["id"]
         request = {
@@ -231,6 +313,10 @@ class Simulations:
             "part": body.part,
             "partName": part["name"],
             "geometry": part["geometry"],
+            "variant": next((v for v in s.state["variants"]["items"]
+                             if v["id"] == s.state["variants"]["active"]), None),
+            "members": members,
+            "warnings": [self.sessions.public(w) for w in native.get("warnings", [])],
             "settings": given,
             "submitted": time.time_ns(),
             "app": self.settings.build,
@@ -243,8 +329,7 @@ class Simulations:
         draft.rename(folder / "request.json")
         fsync_dir(folder)
         self._enqueue(folder, request)
-        warnings = [self.sessions.public(w) for w in native.get("warnings", [])]
-        return {**self._view(folder, native), "warnings": warnings}
+        return self._view(folder, native)
 
     async def cancel(self, project: str, run: str) -> dict:
         folder = self._folder(project, run)
@@ -263,7 +348,38 @@ class Simulations:
             # The solver decides whether a run is complete, not the files it left.
             results["summary"] = None
             results["finalResults"] = {"available": False, "reasons": [view["message"] or view["state"]]}
+        if not results["finalResults"]["available"]:
+            results["summary"] = None
+        results["quality"]["alerts"] = indicators(results, view)
+        results["quality"]["meshLog"] = self._mesh_log(folder)
         return {"run": view, "results": json.loads(self.sessions.public(json.dumps(results)))}
+
+    @staticmethod
+    def _mesh_log(folder: Path) -> list[str]:
+        try:
+            with os.fdopen(os.open(folder / "log.checkMesh", os.O_RDONLY | os.O_NOFOLLOW), "rb") as f:
+                f.seek(max(0, os.fstat(f.fileno()).st_size - LOG_BYTES))
+                lines = f.read().decode(errors="replace").splitlines()
+            return [line.strip()[:240] for line in lines if re.search(
+                r"\*\*\*|Failed \d+ mesh|Mesh OK|non-orthogonality|skewness|aspect ratio|volume =", line, re.I
+            )][-20:]
+        except OSError:
+            return []
+
+    async def field(self, project: str, run: str, kind: str) -> bytes:
+        folder = self._folder(project, run)
+        if not re.fullmatch(r"surface|streamlines|section(?:Vertical|Horizontal|[XYZ]_\d{1,2})", kind):
+            raise not_found("Field")
+        if self._state(folder)["state"] != "finished":
+            raise ApiError(409, "unfinished", "Fields need a completed solver run")
+        async with self.sessions.locked(project) as s:
+            worker = await self.sessions.ready(s)
+            try:
+                return (await worker.request_with_payload("flowField", run=run, kind=kind))[1]
+            except WorkerLost as e:
+                raise self.sessions.lost(s, e) from e
+            except WorkerFailed as e:
+                raise ApiError(422, "no_field", self.sessions.public(str(e))) from e
 
     def log(self, project: str, run: str) -> str:
         """The end of the newest log. The solver's files are data: no links are followed."""

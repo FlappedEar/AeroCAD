@@ -301,3 +301,17 @@ dialog::backdrop { background: rgb(0 0 0 / 30%); }
 .history-plot path { fill: none; stroke: var(--accent); stroke-width: 1.6; }
 .history-plot circle { fill: var(--accent); }
 .history-plot .row { justify-content: space-between; font-variant-numeric: tabular-nums; }
+
+/* Web wind tunnel */
+.wind-grid:not([hidden]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.wind-grid label, .wind-dialog label { min-width: 0; }
+.wind-grid p, .wind-dialog p { margin: 0; }
+.panel summary, .wind-dialog summary { cursor: pointer; color: var(--accent); padding: 4px 0; }
+.wind-dialog { width: min(1320px, 96vw); max-height: 94dvh; padding: 16px; }
+.wind-dialog[open] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.wind-dialog header, .wind-info { display: flex; justify-content: space-between; gap: 8px 18px; align-items: center; flex-wrap: wrap; }
+.wind-dialog header h2 { font-size: 17px; }
+.wind-stage { position: relative; overflow: hidden; border-radius: 8px; background: #121e30; color: white; }
+.wind-stage canvas { display: block; width: 100%; height: clamp(280px, 52dvh, 680px); touch-action: none; }
+.wind-fit { position: absolute; right: 12px; bottom: 12px; color: #e7f2ff; background: #243650; border-color: #506078; }
+.wind-hint { position: absolute; bottom: 16px; left: 16px; pointer-events: none; font-size: 12px; color: #b7c8dd; }
