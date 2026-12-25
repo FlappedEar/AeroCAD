@@ -1,0 +1,240 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Run the independent 2D reference on a verified NASA TMR C-grid in the GMK solver lab.
+
+See docs/web/m6.md for sources, units, differences from the 3D preset and invocation.
+The grid and the reference polar are public inputs. No solver samples are fabricated.
+"""
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import re
+import statistics
+import subprocess
+import tempfile
+from pathlib import Path
+
+GRIDS = {
+    113: "669fff259b59ac4df557ad3bfef6be0794ac5eacc0f45ec1ce9715f75dfd1654",
+    225: "66817d6bbc9353cb0ca9867f958da1bcce6485f7d68ec7038362a341bdb0fa8c",
+    449: "52cc31698ec20c00aa1431b16cc5c8724e698fc1d4372752ab19e4ca5c0439e5",
+}
+# Ladson TM 4074, Re 6e6, M 0.15, tripped with 80 grit. (Cl, Cd).
+REFERENCE = {4.04: (0.4316, 0.00823), 10.12: (1.0707, 0.01201)}
+
+
+def write(name, body, kind="dictionary"):
+    p = Path(name)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("FoamFile\n{\n version 2.0;\n format ascii;\n class " + kind + ";\n object " +
+                 p.name + ";\n}\n" + body + "\n")
+
+
+def grid(path):
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() not in GRIDS.values():
+        raise ValueError("Expected the pinned TMR 2D grid, uncompressed")
+    data = raw.split()
+    blocks, ni, nj = map(int, data[:3])
+    assert blocks == 1 and len(data) == 3 + 2 * ni * nj
+    xy = list(zip(map(float, data[3:3 + ni * nj]), map(float, data[3 + ni * nj:])))
+    # i traverses the lower surface upstream, then the upper surface downstream.
+    # Join the two wake cuts point for point, including the sharp trailing edge.
+    wake = (ni - 1) * 3 // 14
+    indices, points = [], []
+    for i, point in enumerate(xy):
+        if ni - 1 - wake <= i < ni:
+            assert math.dist(xy[ni - 1 - i], point) < 1e-8
+            indices.append(ni - 1 - i)
+        else:
+            indices.append(len(points))
+            points.append(point)
+    span = len(points)
+    patches = {"foil": [], "far": [], "outlet": [], "sides": []}
+    internal, pending = [], {}
+    for j in range(nj - 1):
+        for i in range(ni - 1):
+            cell = j * (ni - 1) + i
+            k = j * ni + i
+            corners = [indices[p] for p in (k, k+1, k+1+ni, k+ni)]
+            patches["sides"].append((cell, corners[::-1]))
+            patches["sides"].append((cell, [v + span for v in corners]))
+            for a, b in zip(corners, corners[1:] + corners[:1]):
+                face = [a, b, b + span, a + span]
+                if (b, a) in pending:
+                    owner, reverse, _ = pending.pop((b, a))
+                    internal.append((owner, cell, reverse))
+                else:
+                    # Surface and wake edges lie on the first row.
+                    patch = "foil" if a <= ni - 2 - wake and b <= ni - 2 - wake else (
+                        "far" if k + ni >= (nj - 1) * ni and a >= span - ni and b >= span - ni else "outlet")
+                    pending[a, b] = (cell, face, patch)
+    for cell, face, patch in pending.values():
+        patches[patch].append((cell, face))
+    assert len(patches["foil"]) == ni - 1 - 2 * wake
+    assert len(patches["outlet"]) == 2 * (nj - 1)
+    assert len(patches["far"]) == ni - 1
+    internal.sort()
+    faces = [f for _, _, f in internal]
+    owners = [o for o, _, _ in internal]
+    neighbours = [n for _, n, _ in internal]
+    boundary = []
+    for name, items in patches.items():
+        kind = {"foil": "wall", "sides": "empty"}.get(name, "patch")
+        boundary.append(f"{name} {{ type {kind}; nFaces {len(items)}; startFace {len(faces)}; }}")
+        owners.extend(o for o, _ in items)
+        faces.extend(f for _, f in items)
+
+    def mesh_file(name, kind, entries):
+        write("constant/polyMesh/" + name, f"{len(entries)}\n(\n" + "\n".join(map(str, entries)) + "\n)", kind)
+
+    mesh_file("points", "vectorField", [f"({x} {y} {z})" for z in [0, 0.1] for x, y in points])
+    mesh_file("faces", "faceList", ["4(" + " ".join(map(str, f)) + ")" for f in faces])
+    mesh_file("owner", "labelList", owners)
+    mesh_file("neighbour", "labelList", neighbours)
+    mesh_file("boundary", "polyBoundaryMesh", boundary)
+    return (ni - 1) * (nj - 1)
+
+
+def case(angle, steps):
+    alpha = math.radians(angle)
+    c, s = math.cos(alpha), math.sin(alpha)
+    u = 50
+    nu = u / 6e6
+    k = 1.5 * (u * 0.00052) ** 2
+    omega = k / (nu * 0.009)
+    write("constant/transportProperties", f"transportModel Newtonian;\nnu {nu};")
+    write("constant/turbulenceProperties",
+          "simulationType RAS;\nRAS { RASModel kOmegaSST; turbulence on; printCoeffs on; }")
+    write("system/controlDict", f"""
+application simpleFoam;
+startFrom startTime;
+startTime 0;
+stopAt endTime;
+endTime {steps};
+deltaT 1;
+writeControl timeStep;
+writeInterval {steps};
+writePrecision 10;
+functions
+{{
+    forceCoeffs
+    {{
+        type forceCoeffs;
+        libs (forces);
+        writeControl timeStep;
+        writeInterval 1;
+        log no;
+        patches (foil);
+        rho rhoInf;
+        rhoInf 1.205;
+        magUInf {u};
+        lRef 1;
+        Aref 0.1;
+        CofR (0.25 0 0);
+        dragDir ({c} {s} 0);
+        liftDir ({-s} {c} 0);
+        pitchAxis (0 0 1);
+    }}
+}}""")
+    write("system/fvSchemes", """
+ddtSchemes { default steadyState; }
+gradSchemes { default Gauss linear; }
+divSchemes
+{
+    default none;
+    div(phi,U) bounded Gauss linearUpwind grad(U);
+    div(phi,k) bounded Gauss upwind;
+    div(phi,omega) bounded Gauss upwind;
+    div((nuEff*dev2(T(grad(U))))) Gauss linear;
+}
+laplacianSchemes { default Gauss linear corrected; }
+interpolationSchemes { default linear; }
+snGradSchemes { default corrected; }
+wallDist { method meshWave; }
+""")
+    write("system/fvSolution", """
+solvers
+{
+    p { solver GAMG; smoother GaussSeidel; tolerance 1e-8; relTol 0.01; }
+    "(U|k|omega)" { solver smoothSolver; smoother symGaussSeidel; tolerance 1e-9; relTol 0.1; }
+}
+SIMPLE
+{
+    nNonOrthogonalCorrectors 1;
+    residualControl { p 1e-5; U 1e-6; "(k|omega)" 1e-6; }
+}
+relaxationFactors { fields { p 0.3; } equations { U 0.7; k 0.6; omega 0.6; } }
+""")
+    for field, dims, value, wall in [
+        ("U", "0 1 -1", f"({c*u} {s*u} 0)", "noSlip"),
+        ("p", "0 2 -2", "0", "zeroGradient"),
+        ("k", "0 2 -2", k, "kqRWallFunction"),
+        ("omega", "0 0 -1", omega, "omegaWallFunction"),
+        ("nut", "0 2 -1", nu * 0.009, "nutUSpaldingWallFunction"),
+    ]:
+        far = "inletOutlet; inletValue $internalField"
+        outlet = "zeroGradient"
+        if field == "p":
+            far, outlet = "zeroGradient", "fixedValue"
+        if field == "nut":
+            far = outlet = "calculated"
+        write("0/" + field, f"""
+dimensions [{dims} 0 0 0 0];
+internalField uniform {value};
+boundaryField
+{{
+    foil {{ type {wall}; value $internalField; }}
+    far {{ type {far}; value $internalField; }}
+    outlet {{ type {outlet}; value $internalField; }}
+    sides {{ type empty; }}
+}}""", "volVectorField" if field == "U" else "volScalarField")
+
+
+def execute(binary):
+    with open("log." + binary, "w") as log:
+        proc = subprocess.run([binary], stdout=log, stderr=subprocess.STDOUT, timeout=1200)
+    output = Path("log." + binary).read_text()
+    if proc.returncode:
+        raise RuntimeError(output[-1600:])
+    return output
+
+
+def solve(path, angle, steps):
+    cells = grid(path)
+    case(angle, steps)
+    check = execute("checkMesh")
+    print(check[-850:], flush=True)
+    if "Mesh OK." not in check:
+        raise ValueError("Mesh gate failed")
+    log = execute("simpleFoam")
+    residuals = dict(re.findall(r"Solving for (\w+), Initial residual = ([^,]+)", log))
+    table = Path("postProcessing/forceCoeffs/0/coefficient.dat").read_text().splitlines()
+    header = next(row[1:].split() for row in table if row.startswith("# Time"))
+    data = [list(map(float, row.split())) for row in table if row.strip() and not row.startswith("#")]
+    if len(data) < 50 or not all(math.isfinite(x) for row in data for x in row):
+        raise ValueError("Insufficient or invalid force history")
+    result = {"grid": path.name, "cells": cells, "angle": angle, "steps": len(data),
+              "residuals": residuals, "converged": "solution converged" in log,
+              "continuity": re.findall("sum local = ([^,]+)", log)[-1]}
+    for field, ref in zip(("Cl", "Cd"), REFERENCE[angle]):
+        tail = [row[header.index(field)] for row in data[-len(data)//5:]]
+        mean = statistics.mean(tail)
+        result[field] = {"mean": mean, "band": max(tail) - min(tail), "ref": ref, "errorPct": 100*(mean/ref - 1)}
+    print("GMK-NACA", json.dumps(result), flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("grid", type=Path)
+    parser.add_argument("--angle", type=float, choices=REFERENCE, default=4.04)
+    parser.add_argument("--steps", type=int, default=1200)
+    args = parser.parse_args()
+    if os.environ.get("WM_PROJECT_VERSION") != "v2506":
+        raise RuntimeError("Run inside the GMK OpenFOAM v2506 lab")
+    source = args.grid.resolve()
+    with tempfile.TemporaryDirectory() as work:
+        os.chdir(work)
+        solve(source, args.angle, args.steps)
