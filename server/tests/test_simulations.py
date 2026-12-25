@@ -570,6 +570,9 @@ def finished_box(server, jobs, last):
         (directory / (file + ".dat")).write_text(
             "# Time " + header + "\n" + "".join(f"{i} {row}\n" for i in range(1, last + 1))
         )
+    wall = case / "postProcessing/yPlus/0/yPlus.dat"
+    wall.parent.mkdir(parents=True)
+    wall.write_text(f"# Time patch min max average\n{last} part 35 175 100\n")
     return api, state, case, f"/api/v1/projects/{state['id']}/simulations"
 
 
@@ -707,3 +710,24 @@ def test_load_integrity_at_unsampled_steps(server, jobs, row, reason):
     assert result["summary"] is None and runs(api, state)[0]["final"] is None
     assert result["current"] and not result["finalResults"]["available"]
     assert any(reason in message and "398" in message for message in result["finalResults"]["reasons"])
+
+
+def test_y_plus_is_separate_from_mesh_and_load_integrity(server, jobs):
+    api, _, case, url = finished_box(server, jobs, 300)
+    path = case / "postProcessing/yPlus/0/yPlus.dat"
+
+    def quality():
+        result = api.ok(api.http.get(url + "/" + case.name))["results"]
+        assert result["finalResults"]["available"] and result["quality"]["meshOk"]
+        return result["quality"]
+
+    assert not quality()["alerts"]
+    path.write_text("300 part 30 100 50\n300 part 40 400 110\n")
+    q = quality()
+    assert q["yPlus"]["part"] == {"min": 40, "max": 400, "mean": 110}
+    assert "part y+ mean 110" in " ".join(q["alerts"])
+    for bad in ("299 part 30 100 70\n", "300 part 30 120 nan\n", "300 part 30 120 80", "300 part 60 40 20\n"):
+        path.write_text(bad)
+        assert "Missing final y+" in " ".join(quality()["alerts"])
+    path.unlink()
+    assert quality()["yPlus"] == {}

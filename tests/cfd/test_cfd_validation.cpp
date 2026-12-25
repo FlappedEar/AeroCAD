@@ -183,9 +183,6 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
                 text.replace(at, before.size(), after);
                 std::ofstream(path) << text;
             };
-            replace("controlDict", "functions\n{", "functions\n{\n"
-                    "    yPlus { type yPlus; libs (fieldFunctionObjects); writeControl writeTime; "
-                    "executeControl writeTime; useWallFunction false; }");
             if (std::string_view(probe) == "surface") {
                 REQUIRE(level == "medium");
                 replace("snappyHexMeshDict", "part { level (4 5)", "part { level (5 6)");
@@ -205,10 +202,6 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
                 }
             }
             REQUIRE(proc.exitCode().value_or(-1) == 0);
-            std::ifstream yPlus(dir / "postProcessing/yPlus/0/yPlus.dat");
-            for (std::string line; std::getline(yPlus, line);)
-                if (line.find("part") != std::string::npos || line.find("ground") != std::string::npos)
-                    std::cout << "GMK-WALL " << level << " " << probe << " " << line << std::endl;
         }
         auto st = runs.status(id);
         while (st->state == cfd::RunState::Running &&
@@ -218,6 +211,14 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
         }
         INFO(level << ": " << st->message);
         REQUIRE(st->state == cfd::RunState::Finished);
+        std::ifstream yPlus(tmp.path() / id / "postProcessing/yPlus/0/yPlus.dat");
+        bool measuredWall = false;
+        for (std::string line; std::getline(yPlus, line);)
+            if (line.find("part") != std::string::npos || line.find("ground") != std::string::npos) {
+                measuredWall = measuredWall || line.find("part") != std::string::npos;
+                std::cout << "GMK-WALL " << level << " " << (probe ? probe : "preset") << " " << line << std::endl;
+            }
+        CHECK(measuredWall);
         const auto minutes =
             std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count() / 60.0;
         const auto r = runs.results(id);

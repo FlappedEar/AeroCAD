@@ -549,6 +549,10 @@ std::string controlDict(const Settings& s, const CaseInfo& info)
       << ";\n            }\n        }\n        satisfiedAction end;\n    }\n"
       << "    solverInfo\n    {\n        type solverInfo;\n        libs (utilityFunctionObjects);\n"
       << "        fields (U p k omega);\n        writeResidualFields no;\n    }\n"
+      // Sample wall shear at the written solution. Avoid inferring y+ from a mesh
+      // level or the log-law patch's own model for the velocity profile.
+      << "    yPlus\n    {\n        type yPlus;\n        libs (fieldFunctionObjects);\n"
+      << "        executeControl writeTime;\n        writeControl writeTime;\n        useWallFunction false;\n    }\n"
       // Total pressure (CAD-165) for the wake isosurface. p is kinematic and zero far
       // upstream, so total(p) = 0 is where the flow has lost all of its dynamic pressure:
       // the "Cp0 = 0" surface of motorsport CFD, independent of the speed.
