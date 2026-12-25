@@ -216,7 +216,13 @@ def solve(path, angle, steps):
     ):
         raise ValueError("Unexpected mesh defect")
     log = execute("simpleFoam")
-    residuals = dict(re.findall(r"Solving for (\w+), Initial residual = ([^,]+)", log))
+    # Use the first pressure correction at the last iteration.
+    residuals = {}
+    last = re.split(r"(?m)^Time = \d+\s*$", log)[-1]
+    for key, value in re.findall(r"Solving for (\w+), Initial residual = ([^,]+)", last):
+        residuals.setdefault(key, float(value))
+    if not {"Ux", "Uy", "p", "k", "omega"}.issubset(residuals):
+        raise ValueError("Incomplete final solver log")
     table = Path("postProcessing/forceCoeffs/0/coefficient.dat").read_text().splitlines()
     header = next(row[1:].split() for row in table if re.match(r"#\s*Time\s", row))
     data = [list(map(float, row.split())) for row in table if row.strip() and not row.startswith("#")]
@@ -236,7 +242,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("grid", type=Path)
     parser.add_argument("--angle", type=float, choices=REFERENCE, default=4.04)
-    parser.add_argument("--steps", type=int, default=1200)
+    parser.add_argument("--steps", type=int, default=1800)
     args = parser.parse_args()
     if os.environ.get("WM_PROJECT_VERSION") != "v2506":
         raise RuntimeError("Run inside the GMK OpenFOAM v2506 lab")

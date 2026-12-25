@@ -44,21 +44,12 @@ CMD ["node", "node_modules/@playwright/test/cli.js", "test", "--workers=2"]
 """
 
 
-def suites(job, src):
-    with job.step("cpp-worker-integration"):
-        image = job.project + ":units"
-        job.build(src, "units", image, UNITS.replace("JOBS", str(job.state["jobs"])))
-        run(*job.container(image, "python3", "-m", "unittest", "discover", "-s", "tests/tools"))
-        # Discovery writes CTest files at run time.
-        cmd = "ctest --test-dir build --output-on-failure --no-tests=error -LE 'gui|openfoam' -j 3"
-        run(*job.container(image, "sh", "-ec", "build/bin/test_worker && " + cmd))
-    if job.state["mode"] == "build":
-        with job.step("openfoam-box"):
-            compose = (src / "deploy/web/compose.yaml").read_text()
-            solver = re.search(r"image: (opencfd/openfoam-default:\d+@sha256:[a-f0-9]{64})", compose)[1]
-            extra = (
-                UNITS.replace("JOBS", str(job.state["jobs"]))
-                + f"""
+def wind_image(job, src):
+    compose = (src / "deploy/web/compose.yaml").read_text()
+    solver = re.search(r"image: (opencfd/openfoam-default:\d+@sha256:[a-f0-9]{64})", compose)[1]
+    extra = (
+        UNITS.replace("JOBS", str(job.state["jobs"]))
+        + f"""
 FROM {solver} AS wind
 USER root
 RUN apt-get -o Dir::Etc::sourcelist=sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update \\
@@ -70,9 +61,23 @@ WORKDIR /tmp
 ENTRYPOINT []
 CMD ["/usr/bin/test_cfd", "[openfoam]"]
 """
-            )
-            image = job.project + ":wind"
-            job.build(src, "wind", image, extra)
+    )
+    image = job.project + ":wind"
+    job.build(src, "wind", image, extra)
+    return image
+
+
+def suites(job, src):
+    with job.step("cpp-worker-integration"):
+        image = job.project + ":units"
+        job.build(src, "units", image, UNITS.replace("JOBS", str(job.state["jobs"])))
+        run(*job.container(image, "python3", "-m", "unittest", "discover", "-s", "tests/tools"))
+        # Discovery writes CTest files at run time.
+        cmd = "ctest --test-dir build --output-on-failure --no-tests=error -LE 'gui|openfoam' -j 3"
+        run(*job.container(image, "sh", "-ec", "build/bin/test_worker && " + cmd))
+    if job.state["mode"] == "build":
+        with job.step("openfoam-box"):
+            image = wind_image(job, src)
             run(*job.container(image))
         with job.step("openfoam-ahmed"):
             run(*job.container(image, "/usr/bin/test_cfd_validation", "[validation]"))
@@ -292,3 +297,57 @@ RUN --mount=type=bind,from=occt,source=/packages,target=/packages \
     recipe = recipe.replace("WORKDIR /src\n", overlay + "WORKDIR /src\n", 1)
     recipe = recipe.replace("COPY --from=engine /app /app", overlay + "COPY --from=engine /app /app", 1)
     return source.replace("BASE", match[1]).replace("JOBS", str(jobs)) + recipe
+
+
+def study(job, src):
+    """Repeat the two public references without a release image or a staging project."""
+    import gzip
+    import io
+    import zipfile
+
+    with job.step("openfoam-ahmed"):
+        image = wind_image(job, src)
+        for levels, scale in (("coarse,medium,medium", "1"), ("medium", "1.5")):
+            run(*job.container(image, "env", "AEROCAD_VALIDATION_MESH=" + levels,
+                               "AEROCAD_VALIDATION_DOMAIN=" + scale, "/usr/bin/test_cfd_validation", "[validation]"))
+    with job.step("naca-grids"):
+        # Only the three fixed files are used. No archive paths become host paths.
+        url = "https://www.nasa.gov/wp-content/uploads/2026/02/naca0012-grids.zip"
+        with urllib.request.urlopen(url, timeout=90) as response:
+            data = response.read(256 * 1024**2)
+        require(len(data) < 256 * 1024**2, "Unexpected NASA archive size")
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            for size in ("113-33", "225-65", "449-129"):
+                name = "n0012_" + size + ".p2dfmt"
+                entry = name + (".gz" if size == "449-129" else "")
+                matches = [f for f in archive.infolist() if f.filename.split("/")[-1] == entry]
+                require(len(matches) == 1 and matches[0].file_size < 4 * 1024**2, "Unexpected grid")
+                raw = archive.read(matches[0])
+                if entry.endswith(".gz"):
+                    with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
+                        raw = stream.read(4 * 1024**2)
+                path = job.work / name
+                path.write_bytes(raw)
+                path.chmod(0o644)
+    with job.step("openfoam-naca"):
+        compose = (src / "deploy/web/compose.yaml").read_text()
+        solver = re.search(r"image: (opencfd/openfoam-default:\d+@sha256:[a-f0-9]{64})", compose)[1]
+        tag = job.project + ":naca"
+        job.build(src, "naca", tag, f"""
+FROM {solver} AS naca
+USER root
+RUN apt-get -o Dir::Etc::sourcelist=sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update \\
+ && apt-get install -y --no-install-recommends python3
+USER 10001:10001
+WORKDIR /tmp
+ENV HOME=/tmp
+COPY deploy/web/lab/naca.py /tmp/naca.py
+ENTRYPOINT ["/bin/bash","-c"]
+""")
+        for size, angle in (("113-33", 4.04), ("225-65", 4.04), ("449-129", 4.04), ("225-65", 10.12)):
+            path = job.work / ("n0012_" + size + ".p2dfmt")
+            # A reference sample can miss convergence. naca.py records it as such.
+            run("docker", "run", "--rm", "--label", "aerolab=" + job.key, "--network", "none",
+                "--cpus", "2", "--memory", "3g", "--pids-limit", "384", "-v", f"{path}:/tmp/{path.name}:ro",
+                tag, "source /usr/lib/openfoam/openfoam2506/etc/bashrc > /dev/null && "
+                f"python3 naca.py {path.name} --angle {angle}", timeout=1300)

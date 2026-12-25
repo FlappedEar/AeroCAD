@@ -310,6 +310,11 @@ class Job:
             self.work.mkdir()
             with self.step("checkout"):
                 src = self.source(self.state["commit"])
+        if self.state["mode"] == "study":
+            import checks
+
+            checks.study(self, src)
+            return
         self.package(src, self.out / "bundle")
         self.update(manifest=digest(self.out / "bundle/manifest.json"))
         if self.state["mode"] != "quick":
@@ -543,7 +548,7 @@ def expire():
 
 
 def lab(args):
-    if args.command in ("build", "quick", "test"):
+    if args.command in ("build", "quick", "test", "study"):
         Job(time.strftime("%Y%m%dT%H%M%S", time.gmtime()) + "-" + secrets.token_hex(5)).submit(args)
     elif args.command == "clean":
         with (BASE / "builds/queue.lock").open("a") as lock, (BASE / "builds/occt.lock").open("a") as occt:
@@ -559,7 +564,7 @@ def lab(args):
         job = Job(args.job)
         require(job.state, "No such job")
         if args.command == "screenshot":
-            files = list((job.out / "browser").rglob("result.png"))
+            files = list((job.out / "browser").rglob(args.view + ".png"))
             require(
                 len(files) == 1 and not files[0].is_symlink() and files[0].resolve().is_relative_to(job.out),
                 "Expected one solver result screenshot",
@@ -587,7 +592,7 @@ def cli():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("host")
     sub = p.add_subparsers(dest="command", required=True)
-    for name in ("build", "quick", "test"):
+    for name in ("build", "quick", "test", "study"):
         cmd = sub.add_parser(name)
         cmd.add_argument("commit")
         cmd.add_argument("--jobs", type=int, choices=range(1, 9), default=5)
@@ -601,7 +606,10 @@ def cli():
     logs = sub.add_parser("logs")
     logs.add_argument("job")
     logs.add_argument("-n", "--lines", type=int, default=80)
-    sub.add_parser("screenshot").add_argument("job")
+    screenshot = sub.add_parser("screenshot")
+    screenshot.add_argument("job")
+    screenshot.add_argument("--view", choices=("result", "tracks", "pressure", "velocity", "comparison",
+                                               "loads", "residuals"), default="result")
     logs.add_argument("-f", "--follow", action="store_true")
     ship = sub.add_parser("ship", allow_abbrev=False)
     ship.add_argument("job")
@@ -613,7 +621,7 @@ def cli():
         p.error("Supply a positive number of lines")
     if args.command == "ship" and not re.fullmatch(SHA, args.commit):
         p.error("Supply full commit SHA")
-    if args.command in ("build", "quick", "test") and (
+    if args.command in ("build", "quick", "test", "study") and (
         not re.fullmatch(SHA, args.commit)
         or (
             args.previous

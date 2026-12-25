@@ -60,6 +60,9 @@ class Lab(unittest.TestCase):
     def test_only_full_sha_before_ssh(self):
         for args in (
             ["quick", "HEAD"],
+            ["study", "main"],
+            ["study", SHA, "--previous", "a" * 40],
+            ["screenshot", KEY, "--view", "../../other"],
             ["build", SHA[:10]],
             ["build", SHA, "--previous", SHA],
             ["build", SHA, "--jobs", "100"],

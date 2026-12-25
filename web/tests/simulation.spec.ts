@@ -92,6 +92,10 @@ test("a real run goes on without the browser and through a restart of the server
   await later.screenshot({ path: test.info().outputPath("result.png") });
   await expect(run.getByRole("region", { name: "Convergence" })).toContainText("Last sample");
   await expect(run.getByRole("region", { name: "Numerical checks" })).toContainText("N·m");
+  const convergence = run.getByRole("region", { name: "Convergence" });
+  await convergence.getByRole("combobox").selectOption("Ux");
+  await convergence.scrollIntoViewIfNeeded();
+  await later.screenshot({ path: test.info().outputPath("residuals.png") });
   await run.getByRole("button", { name: "Inspect flow" }).click();
   const view = later.getByRole("dialog", { name: "Flow inspection" });
   await expect(view.locator("canvas")).toBeVisible();
