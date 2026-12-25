@@ -2365,6 +2365,33 @@ def test_verify_names_a_feature_that_this_engine_cannot_rebuild(start, settings)
     assert "fillet" in json.dumps(result).lower(), "nobody is told that a step of this project fails"
 
 
+def test_verify_takes_a_project_whose_step_no_longer_makes_its_body(start, settings):
+    """An engine with a new limit must not stop the update of the whole server. A lost part still does."""
+    api = start()
+    id = api.create()["id"]
+    api.ok(add(api, id, 0, "box", size=[20, 10, 6]))
+    failing = api.ok(add(api, id, 1, "box", size=[0, 10, 6]))["project"]
+    assert [f["status"] for f in failing["timeline"]["features"]] == ["ok", "error"]
+    api.ok(api.save(id, 2))
+    other = api.create()["id"]
+    api.ok(add(api, other, 0, "box", size=[20, 10, 6]))
+    api.ok(api.save(other, 1))
+    start.stop(api)
+
+    def saved_with(project, parts):
+        with contextlib.closing(sqlite3.connect(settings.data / "catalogue.sqlite")) as db, db:
+            summary = json.dumps({"parts": parts, "triangles": 24})
+            db.execute("UPDATE revisions SET summary = ? WHERE project = ?", (summary, project))
+
+    saved_with(id, 2)  # as if the second box had worked in the version before
+    result = asyncio.run(verify.verify(settings, settings.data))
+    assert result["ok"], result
+    assert any("1 of 2 saved parts" in line for line in result["failing"])
+    saved_with(other, 2)
+    result = asyncio.run(verify.verify(settings, settings.data))
+    assert not result["ok"] and other in result["problems"][0]
+
+
 def test_a_lost_catalogue_does_not_delete_the_uploaded_scans(start, settings):
     api = start()
     id = api.with_scan()["id"]
