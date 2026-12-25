@@ -360,9 +360,16 @@ test("a sketch lies over a scan or a curved body, and stands across the scan for
   await panel(app, "Cylinder").getByLabel("Height").fill("90");
   await app.keyboard.press("Enter");
   await expect(chip(app, "Cylinder1")).toBeVisible();
-  await app.keyboard.press("F6");
+  // Fit all includes the two old sketches. Its centre ray can miss this 10 mm radius.
+  await expect(part(app).filter({ hasText: "Body1" })).toHaveAttribute("aria-pressed", "true");
+  await expect(view(app)).toHaveAttribute("data-loading", "0");
+  await app.getByRole("button", { name: "Front", exact: true }).first().dispatchEvent("click");
+  await app.getByRole("button", { name: "Zoom to selection" }).click();
   await still(app);
   await pick();
+  const project = await (await app.request.get("/api/v1/projects/" + app.url().split("/").pop())).json();
+  const cylinder = project.parts.find((p: { kind: string }) => p.kind === "body");
+  expect(project.timeline.features.at(-1).over).toEqual({ part: cylinder.id, across: false });
   await tool(app, "Circle").click();
   await click(app, [0, 0], [4, 0]);
   await expect(profiles(app)).toHaveText("1");

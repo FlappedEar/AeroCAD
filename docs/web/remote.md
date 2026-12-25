@@ -88,6 +88,8 @@ Retrieve each public PNG with `screenshot JOB --view NAME`. Valid names are `tun
 `residuals`, `pressure`, `velocity`, `tracks`, `loads` and `comparison`. The M6 audit adds `legacy`,
 `history`, `assembly`, `restored`, `refusal`, `narrow`, `scale`, `limits`, `records` and `loading`.
 Only the original reproduction job has `stale`. The combined suite also captures `outline`.
+For a failed browser job, `deploy/web/remote gmk logs "$job" --browser-errors` prints
+the retained Playwright page context for up to ten cases from the public lab fixtures.
 The browser requests restarts via a marker file. It has no Docker socket.
 An example from the public fixture on CAD-327 follows.
 

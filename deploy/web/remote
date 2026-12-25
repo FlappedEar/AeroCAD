@@ -591,6 +591,12 @@ def lab(args):
         elif args.command == "cancel":
             require(job.state["status"] in {"preparing", "queued", "running"}, "Job already finished")
             run("systemctl", "--user", "stop", job.unit)
+        elif args.command == "logs" and args.browser_errors:
+            folder = job.out / "browser"
+            for path in sorted(folder.rglob("error-context.md"))[:10]:
+                require(path.resolve() == path and path.is_file(), "Unexpected browser evidence")
+                with path.open(encoding="utf-8", errors="replace") as stream:
+                    print(path.relative_to(folder), stream.read(32000), sep="\n")
         elif args.command == "logs":
             tail = ["tail", "-n", str(args.lines)]
             if args.follow:
@@ -630,6 +636,7 @@ def cli():
                  "limits", "records", "loading", "outline"),
     )
     logs.add_argument("-f", "--follow", action="store_true")
+    logs.add_argument("--browser-errors", action="store_true", help="read retained Playwright failure context")
     ship = sub.add_parser("ship", allow_abbrev=False)
     ship.add_argument("job")
     ship.add_argument("commit")
