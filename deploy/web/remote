@@ -324,8 +324,13 @@ class Job:
                 with self.step("migration-browser"):
                     image = self.project + ":browser"
                     self.build(src, "browser", image, checks.BROWSER)
-                    run(*self.container(image, "node", "node_modules/@playwright/test/cli.js",
-                                        "test", "simulation", "--workers=2"))
+                    output = self.out / "browser" / "audit"
+                    output.mkdir(parents=True)
+                    output.chmod(0o777)
+                    command = self.container(image)
+                    command[-1:-1] = ["-v", f"{output}:/audit"]
+                    run(*command, "node", "node_modules/@playwright/test/cli.js",
+                        "test", "simulation", "--workers=2", "--output=/audit/results")
                 checks.rehearse(self, src)
                 return
             checks.suites(self, src)
@@ -617,7 +622,8 @@ def cli():
     screenshot = sub.add_parser("screenshot")
     screenshot.add_argument("job")
     screenshot.add_argument("--view", choices=("result", "tunnel", "tracks", "pressure", "velocity", "comparison",
-                                               "loads", "residuals", "legacy", "stale", "assembly", "restored", "scale", "narrow", "history", "refusal"), default="result")
+                                               "loads", "residuals", "legacy", "stale", "assembly", "restored", "scale", "narrow", "history", "refusal",
+                                               "limits", "records", "loading"), default="result")
     logs.add_argument("-f", "--follow", action="store_true")
     ship = sub.add_parser("ship", allow_abbrev=False)
     ship.add_argument("job")
