@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Heat maps: a part coloured by its distance to another one, or by its wall thickness.
 import type { Page } from "@playwright/test";
-import { BOX, createWithScan, expect, importFile, test } from "./server";
+import { BOX, createWithScan, expect, importFile, save, test } from "./server";
 
 /** The colour in the middle of the view. */
 async function middle(page: Page) {
@@ -96,13 +96,24 @@ test("a body is coloured by its wall thickness, an open scan is refused", async 
   await expect(app.getByTestId("viewport")).toHaveAttribute("data-heat", "");
 });
 
-test("the toolbar fits a small window", async ({ app }) => {
-  await createWithScan(app, "Narrow");
-  for (const width of [1280, 1024, 768]) {
-    await app.setViewportSize({ width, height: 700 });
-    const save = (await app.getByRole("button", { name: "Save" }).boundingBox())!;
-    expect(save.x + save.width, `${width}`).toBeLessThanOrEqual(width);
-    await expect(app.getByRole("button", { name: "Heat map" })).toBeVisible();
+test("the toolbar keeps the project, Wind tunnel and Save in view across label breakpoints", async ({ app }) => {
+  await createWithScan(app, "Upgrade fixture");
+  const wind = app.getByRole("button", { name: "Wind tunnel", exact: true });
+  const button = app.getByRole("button", { name: "Save", exact: true });
+  await wind.click();
+  for (const saved of [false, true]) {
+    if (saved) await save(app);
+    for (const width of [768, 959, 960, 1023, 1024, 1279, 1280, 1361, 1440, 1679, 1680, 1920]) {
+      await app.setViewportSize({ width, height: 800 });
+      const heading = (await app.getByRole("heading", { name: "Upgrade fixture" }).boundingBox())!;
+      expect(heading.width, `project at ${width}`).toBeGreaterThan(40);
+      const box = (await button.boundingBox())!;
+      expect(box.x + box.width, `save at ${width}`).toBeLessThanOrEqual(width);
+      await expect(app.getByTestId("save-state")).toBeInViewport({ ratio: 1 });
+      await expect(wind).toBeInViewport({ ratio: 1 });
+      await expect(app.getByRole("button", { name: "Heat map" })).toBeVisible();
+      if (width >= 960) expect((await wind.boundingBox())!.width).toBeGreaterThan(80);
+    }
   }
 });
 

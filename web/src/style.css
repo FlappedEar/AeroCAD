@@ -78,8 +78,20 @@ label { display: grid; gap: 4px; }
 .toolbar { border-bottom: 1px solid var(--border); }
 .toolbar h1 { margin: 0 12px 0 4px; overflow: hidden; text-overflow: ellipsis; }
 .toolbar .primary { margin-left: 12px; }
-/* Only icons where the names would push Save out of the window; they stay readable for a screen reader. */
-@media (max-width: 1360px) { .toolbar .named { font-size: 0; gap: 0; } }
+/* Reserve room for the project name and Save. Icon-only tools retain their accessible names. */
+@media (max-width: 1679px) {
+  .toolbar .named:not([aria-haspopup]):not(.wind-tool) { font-size: 0; gap: 0; }
+}
+@media (max-width: 1279px) {
+  .toolbar .named[aria-haspopup] { font-size: 0; gap: 0; }
+}
+@media (max-width: 1023px) {
+  .toolbar { gap: 2px; }
+  .toolbar .tool { padding-inline: 3px; }
+}
+@media (max-width: 959px) {
+  .toolbar .wind-tool { font-size: 0; gap: 0; }
+}
 footer { gap: 16px; border-top: 1px solid var(--border); font-size: 11px; color: var(--muted); overflow: hidden; }
 footer button, footer select { height: 18px; padding: 0 6px; font-size: 11px; width: auto; }
 footer label { display: flex; align-items: center; gap: 4px; flex: none; }
