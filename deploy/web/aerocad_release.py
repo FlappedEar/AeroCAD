@@ -352,7 +352,8 @@ class Staging:
                     say("That did not start. Going back")
                     if old != stable:  # the version that was cut off may have changed the data since
                         self.need_readable_by(self.release(stable))
-                    self.write_state(before_update | {"history": state["history"]})
+                    was = before_update | {"history": state["history"]}
+                    self.write_state({k: was[k] for k in state if k in was})  # the same file as before
                     self.recall()
                     self.go_back(self.release(stable), e)
                 self.compose(release, "down")
