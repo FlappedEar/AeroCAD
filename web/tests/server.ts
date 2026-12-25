@@ -24,6 +24,8 @@ export class Server {
   /** What the server shares with the solver service. */
   readonly jobs = path.join(this.folder, "jobs");
   private process?: ChildProcess;
+  /** Tests since the start. */
+  used = 0;
 
   constructor(private readonly port: number) {
     this.url = this.external ?? `http://127.0.0.1:${port}`;
@@ -35,6 +37,7 @@ export class Server {
   }
 
   async start() {
+    this.used = 0;
     if (!this.external)
       this.process = spawn(PYTHON, ["-m", "aerocad_server"], {
         cwd: path.join(REPO, "server"),
@@ -112,7 +115,8 @@ export const test = base.extend<{ app: Page }, { server: Server }>({
   ],
   app: async ({ browser, server }, use) => {
     // Unsaved projects of other tests count towards the limit of open projects.
-    if (server.external) await server.restart();
+    if (server.external || server.used >= 25) await server.restart();
+    ++server.used;
     const page = await newSession(browser, server);
     const errors: Error[] = [];
     page.on("pageerror", (e) => errors.push(e));

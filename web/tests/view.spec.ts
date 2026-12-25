@@ -224,7 +224,8 @@ test("the view is as sharp as the screen after the pixel ratio changes", async (
   });
   expect(await ratio()).toBeCloseTo(1, 1);
   const cdp = await app.context().newCDPSession(app);
-  await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 2, mobile: false });
+  // As after a zoom of the browser: fewer and bigger CSS pixels. The emulation tells nobody of another ratio alone.
+  await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 2, mobile: false });
   await expect.poll(() => app.evaluate(() => devicePixelRatio)).toBe(2);
   await expect.poll(ratio).toBeCloseTo(2, 1);
 });
