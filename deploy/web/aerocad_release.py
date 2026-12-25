@@ -286,7 +286,54 @@ class Staging:
 
     # --- commands ------------------------------------------------------------------------
 
-    def deploy(self, bundle: Path, watch: list[str]):
+    def need_idle(self, commit: str):
+        need(
+            self.state["current"] == commit and "before" not in self.state,
+            f"Expected a completed installation of {commit}. Check status before continuing",
+        )
+        try:
+            with urllib.request.urlopen(self.url() + "/api/ready", timeout=20) as response:
+                ready = json.load(response)
+        except (OSError, ValueError) as e:
+            raise Problem(f"Cannot confirm readiness of the running server: {e}") from e
+        need(
+            ready.get("status") == "ready" and ready.get("build", {}).get("commit") == commit,
+            f"The running server must be ready on {commit}",
+        )
+        need(ready["unsavedProjects"] == 0, "Save all projects and close all tabs before updating")
+        queue = self.root / "jobs" / "queue"
+        need(
+            not self.solver_run() and not (queue.exists() and any(queue.iterdir())),
+            "Wait for the solver and queue to be idle",
+        )
+
+    def update(self, bundle: Path, previous: str):
+        """Operator update of a running installation. Keep one state token across all three locks."""
+        release = Release(bundle)
+        need(
+            re.fullmatch(r"[a-f0-9]{40}", previous) and previous != release.commit,
+            "Supply the distinct previous commit from the rehearsal",
+        )
+        self.need_idle(previous)
+        self.preflight(release)
+        snapshot = self.backup()
+        self.restore_check(snapshot)
+        self.deploy(bundle, [], previous=previous)
+        status = self.status()
+        need(
+            status["commit"] == status["imageCommit"] == release.commit
+            and status["answers"]
+            and status["health"] == "healthy"
+            and status["previous"] == previous,
+            "Check status: the installed application differs from the verified update",
+        )
+        need(
+            not self.solver or status["solver"] == "healthy",
+            "The application was updated but the solver is not healthy. Check status and the solver log",
+        )
+        say(f"Verified {release.commit}, previous {previous}, backup {snapshot}")
+
+    def deploy(self, bundle: Path, watch: list[str], previous: str | None = None):
         release = Release(bundle)
         old = self.known["current"]
         if old == release.commit:
@@ -300,6 +347,8 @@ class Staging:
         neighbours = self.neighbours()
         self.create_folders()
         with self.lock():
+            if previous is not None:
+                self.need_idle(previous)
             say("Loading the image")
             run("docker", "load", "-i", release.folder / "image.tar.gz", timeout=900)
             say(f"Image {self.check_image(release)}")
@@ -321,7 +370,7 @@ class Staging:
             state = self.state
             before_update = state.get("before") or {k: v for k, v in state.items() if k != "history"}
             stable = before_update["current"]
-            previous = before_update["previous"] if stable == release.commit else stable
+            rollback_target = before_update["previous"] if stable == release.commit else stable
             choices = {
                 "address": self.address,
                 "login": self.login,
@@ -332,6 +381,8 @@ class Staging:
                 self.need_readable_by(release)
                 copy = self.snapshot()
                 self.need_opened_by(release, copy)
+                if previous is not None:
+                    self.need_idle(previous)
                 if old != release.commit:
                     choices["snapshot"] = copy.name  # kept until the next update
                 # Before the start: cut off after it, `rollback` must return to this version.
@@ -339,7 +390,7 @@ class Staging:
                     "deploy",
                     release.commit,
                     current=release.commit,
-                    previous=previous,
+                    previous=rollback_target,
                     before=before_update,
                     **choices,
                 )
@@ -361,7 +412,7 @@ class Staging:
             if old:
                 self.write_state({k: v for k, v in self.state.items() if k != "before"})
             else:
-                self.record("deploy", release.commit, current=release.commit, previous=previous, **choices)
+                self.record("deploy", release.commit, current=release.commit, previous=rollback_target, **choices)
             self.drop_old_releases()
             say(f"Running: commit {release.commit}, open {self.url()}")
             self.update_solver(release)
@@ -502,6 +553,7 @@ class Staging:
             )
         )
         name, problems = release.commit[:7], result["problems"]
+        need(result.get("ok") is (not problems), f"Inconsistent verification result from {name}")
         parts = [p for p in problems if PARTS_DIFFER.match(p)]
         found = f"{name} cannot open this copy as it was saved: {'; '.join(problems)}"
         need(len(parts) == len(problems), found)
@@ -760,28 +812,41 @@ class Staging:
             )
             yield call
 
-    def backup(self, repository: str | None = None, rclone: Path | None = None):
+    def backup(self, repository: str | None = None, rclone: Path | None = None) -> str:
         with self.lock():
             if repository:
                 self.configure_backup(repository, rclone)
             with self.restic() as restic:
                 folder = self.snapshot()
-                restic("backup", "--host", PROJECT, "--tag", PROJECT, ".", cwd=folder)
+                output = restic("backup", "--json", "--host", PROJECT, "--tag", PROJECT, ".", cwd=folder)
+                try:
+                    summary = json.loads(output.splitlines()[-1])
+                    snapshot = summary["snapshot_id"]
+                    need(
+                        summary.get("message_type") == "summary" and re.fullmatch("[0-9a-f]{64}", snapshot),
+                        "Invalid backup summary",
+                    )
+                except (IndexError, ValueError, KeyError, TypeError) as e:
+                    raise Problem("No backup summary with a snapshot ID") from e
                 restic("check", "--read-data-subset", "10%")
-                last = json.loads(restic("snapshots", "--json", "--latest", "1"))[-1]
-        say(f"Backup {last['short_id']} of {last['time'][:19]} stored and checked")
+                stored = json.loads(restic("snapshots", "--json", snapshot))
+                need(len(stored) == 1 and stored[0]["id"] == snapshot, "The new backup was not found")
+        say(f"Backup {snapshot} of {stored[0]['time'][:19]} stored and checked")
+        return snapshot
 
-    def restore_check(self):
-        """Restores the newest backup into a new folder and opens every project in the engine."""
+    def restore_check(self, snapshot: str = "latest"):
+        """Restore a specified backup or the newest staging backup into a fresh folder."""
+        need(snapshot == "latest" or re.fullmatch("[0-9a-f]{64}", snapshot), "Invalid snapshot ID")
         with self.lock(), self.restic() as restic:
-            folder = self.root / "checks" / time.strftime("%Y%m%d-%H%M%S")
-            folder.mkdir()
-            restic("restore", "latest", "--host", PROJECT, "--target", folder)
+            folder = Path(tempfile.mkdtemp(prefix="restore-", dir=self.root / "checks"))
+            restic("restore", snapshot, "--host", PROJECT, "--tag", PROJECT, "--target", folder, "--verify")
             for path in [folder, *folder.rglob("*")]:
-                os.chown(path, UID, UID)
+                need(not path.is_symlink(), "Unexpected link in backup")
+                os.chown(path, UID, UID, follow_symlinks=False)
+            need((folder / MARKER).is_file(), "Missing data marker")
             self.need_opened_by(self.release(self.state["current"]), folder)
             shutil.rmtree(folder)
-        say("The newest backup can be restored")
+        say(f"Verified restore of {snapshot} backup")
 
 
 def http_status(url: str) -> int | str:
@@ -808,6 +873,9 @@ def main() -> int:
         sub.add_argument("--address", help="address of this machine to listen on; remembered")
         sub.add_argument("--login", choices=["password", "none"], help="whether the page asks; remembered")
         sub.add_argument("--solver", choices=["on", "off"], help="whether simulations can run; remembered")
+    sub = commands.add_parser("update")
+    sub.add_argument("bundle", type=Path)
+    sub.add_argument("--previous", required=True, help="exact commit used for the upgrade rehearsal")
     sub = commands.add_parser("backup")
     sub.add_argument("--repository", help="restic repository, needed the first time")
     sub.add_argument("--rclone-config", type=Path)
@@ -817,7 +885,9 @@ def main() -> int:
         action="store_true",
         help="go back although projects open there with another number of parts",
     )
-    for name in ("status", "restore-check", "set-password"):
+    sub = commands.add_parser("restore-check")
+    sub.add_argument("--snapshot", default="latest", help="full restic snapshot ID")
+    for name in ("status", "set-password"):
         commands.add_parser(name)
     args = parser.parse_args()
     os.umask(0o022)
@@ -842,8 +912,12 @@ def main() -> int:
         need(staging.state["current"], "AeroCAD staging is not installed")
         if args.command == "status":
             print(json.dumps(staging.status(), indent=1))
+        elif args.command == "update":
+            staging.update(args.bundle.resolve(), args.previous)
         elif args.command == "backup":
             staging.backup(args.repository, args.rclone_config)
+        elif args.command == "restore-check":
+            staging.restore_check(args.snapshot)
         elif args.command == "rollback":
             staging.rollback(args.accept_parts)
         else:

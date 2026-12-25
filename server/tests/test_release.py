@@ -5,6 +5,7 @@ of the data are checked by the real verify and the real engine."""
 import contextlib
 import fcntl
 import importlib.util
+import io
 import itertools
 import json
 import os
@@ -396,7 +397,8 @@ init) [ ! -e "$RESTIC_REPOSITORY/key" ] || { echo "config already initialized" >
   mkdir -p "$RESTIC_REPOSITORY" && cp "$RESTIC_PASSWORD_FILE" "$RESTIC_REPOSITORY/key"
   [ ! -e lost ] || { rm lost; echo "no connection" >&2; exit 1; } ;;
 cat) opens; cat "$RESTIC_REPOSITORY/config" 2> /dev/null || echo '{"id": "one"}' ;;
-snapshots) opens; echo '[{"short_id": "1", "time": "2026-12-24T08:00:00"}]' ;;
+backup) opens; echo '{"message_type":"summary","snapshot_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}' ;;
+snapshots) opens; echo '[{"id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "time": "2026-12-24T08:00:00"}]' ;;
 *) opens ;;
 esac
 """
@@ -453,6 +455,48 @@ def test_backups_never_go_to_a_repository_of_somebody_else(restic, root, tmp_pat
     (target / "config").write_text('{"id": "two"}')
     with pytest.raises(tool.Problem, match="another backup repository"):
         staging.backup()
+
+
+def test_update_restores_the_exact_backup_and_stops_before_changing_a_busy_server(
+    restic, root, tmp_path, monkeypatch
+):
+    staging = tool.Staging(root)
+    target = str(tmp_path / "backups")
+    snapshot = staging.backup(target)
+    assert snapshot == "a" * 64
+    bundle = tmp_path / "candidate"
+    bundle.mkdir()
+    (bundle / "manifest.json").write_text(json.dumps({"commit": TWO}))
+    ready = {"status": "ready", "build": {"commit": ONE}, "unsavedProjects": 0}
+    monkeypatch.setattr(tool.urllib.request, "urlopen", lambda *a, **kw: io.StringIO(json.dumps(ready)))
+    checked = []
+
+    def restore(snapshot):
+        checked.append(snapshot)
+        ready["unsavedProjects"] = 1  # work resumed while the backup was being checked
+
+    monkeypatch.setattr(staging, "restore_check", restore)
+    with pytest.raises(tool.Problem, match="Expected a completed installation"):
+        staging.update(bundle, "3" * 40)
+    queue = root / "jobs/queue"
+    queue.mkdir(exist_ok=True)
+    entry = queue / "test"
+    entry.touch()
+    with pytest.raises(tool.Problem, match="queue"):
+        staging.update(bundle, ONE)
+    entry.unlink()
+    assert not checked
+    with pytest.raises(tool.Problem, match="Save all projects"):
+        staging.update(bundle, ONE)
+    assert checked == [snapshot]
+    assert staging.state["current"] == ONE
+
+
+def test_a_different_snapshot_cannot_confirm_a_backup(restic, root, tmp_path):
+    binary = restic / "restic"
+    binary.write_text(binary.read_text().replace('{"id": "' + "a" * 64, '{"id": "' + "b" * 64))
+    with pytest.raises(tool.Problem, match="new backup was not found"):
+        tool.Staging(root).backup(str(tmp_path / "backups"))
 
 
 def cut_off(patch):
