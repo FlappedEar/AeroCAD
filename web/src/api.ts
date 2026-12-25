@@ -337,7 +337,8 @@ export type Measurement = {
   interferenceVolume?: number;
 };
 
-type Forces = { cd: number; cl: number; dragN: number; liftN: number };
+type Forces = { cd: number; cl: number; cs: number | null; dragN: number; liftN: number; sideN: number | null };
+export type RunHistory = Partial<Record<keyof Forces | "iteration" | "forceIteration", (number | null)[] | null>>;
 
 export type Run = {
   id: string;
@@ -366,6 +367,7 @@ export type Run = {
 export type Solver = { available: boolean; openfoam: string | null; processes: number };
 
 export type RunResults = {
+  history?: RunHistory;
   summary: (Forces & { spread: Forces | null }) | null;
   conditions: { referenceArea: number } | null;
   quality: { status: string; cells: number | null; warnings: string[] };

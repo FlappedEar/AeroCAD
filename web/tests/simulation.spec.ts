@@ -18,6 +18,17 @@ test("a run is started, followed and cancelled; the files say what the solver do
   await open(app);
   await expect(app.getByTestId("solver")).toContainText("OpenFOAM v2506");
   await part(app).click();
+  const mesh = app.getByRole("combobox", { name: "Mesh" });
+  for (const width of [960, 1280]) {
+    await app.setViewportSize({ width, height: 800 });
+    await mesh.selectOption("medium");
+    await mesh.selectOption("coarse");
+    expect(await mesh.evaluate((el: HTMLSelectElement) => {
+      const ctx = document.createElement("canvas").getContext("2d")!;
+      ctx.font = getComputedStyle(el).font;
+      return el.clientWidth >= ctx.measureText(el.selectedOptions[0]!.text).width + 40;
+    })).toBe(true);
+  }
   await app.getByLabel("Air speed (m/s)").fill("30");
   await app.getByLabel("Label").fill("A");
   await app.getByRole("button", { name: "Run dome_scan" }).click();
@@ -69,6 +80,49 @@ test("a real run goes on without the browser and through a restart of the server
   await run.getByRole("button", { name: "dome_scan" }).click();
   await expect(run).toContainText("Mesh cells");
   await expect(run).toContainText(/Drag\d+\.\d+ ± \d+\.\d+ N/);
+  const plot = run.getByRole("region", { name: "Iteration history" });
+  await expect(plot.getByRole("img", { name: "Drag (N) by iteration" })).toBeVisible();
+  await plot.getByRole("combobox").selectOption("cd");
+  await expect(plot.getByRole("img", { name: "Cd by iteration" })).toBeVisible();
+  await plot.getByRole("slider").press("Home");
+  await expect(plot.getByRole("slider")).toHaveValue("0");
+  await plot.getByRole("button", { name: "Latest" }).click();
+  await expect(plot.getByRole("slider")).not.toHaveValue("0");
+  await plot.scrollIntoViewIfNeeded();
   await later.screenshot({ path: test.info().outputPath("result.png") });
   await later.context().close();
+});
+
+test("the history follows the solver's separate sample grids and handles missing values", async ({ app }) => {
+  await createWithScan(app, "History");
+  const run = {
+    id: "history-fixture", state: "finished", revision: 1, sourceInDocument: true, label: "Trial",
+    settings: { speed: 20, mesh: "coarse" }, part: { name: "dome_scan" },
+  };
+  await app.route("**/simulations", (route) => route.fulfill({ json: {
+    solver: { available: true, openfoam: "v2506", processes: 4 }, runs: [run],
+  } }));
+  await app.route("**/simulations/history-fixture", (route) => route.fulfill({ json: { run, results: {
+    history: { forceIteration: [2, 4, 6], dragN: [1, null, 2], liftN: [-1, -1, -1],
+      iteration: [7, 9], cd: [0.2, 0.3], cl: [], cs: null },
+    quality: { status: "ok", warnings: [] }, summary: null,
+  } } }));
+  await open(app);
+  await app.getByRole("button", { name: /Trial/ }).click();
+  const plot = app.getByRole("region", { name: "Iteration history" });
+  const control = plot.getByRole("slider");
+  const metric = plot.getByRole("combobox");
+  await expect(plot).toContainText("Iteration 6 · 2 N");
+  await expect(plot.locator("path")).toHaveAttribute("d", /^M[^L]+M[^L]+$/);
+  await control.press("Home");
+  await expect(control).toHaveAttribute("aria-valuetext", "Iteration 2 · 1 N");
+  await metric.selectOption("liftN");
+  await expect(plot).toContainText("Iteration 6 · -1 N");
+  await expect(plot.locator("path")).not.toHaveAttribute("d", /NaN|Infinity/);
+  await metric.selectOption("cd");
+  await expect(plot).toContainText("Iteration 9 · 0.3");
+  await control.press("Home");
+  await expect(plot).toContainText("Iteration 7 · 0.2");
+  await expect(metric.locator("option")).toHaveCount(3);
+  await app.screenshot({ path: test.info().outputPath("mesh-and-history.png") });
 });

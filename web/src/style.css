@@ -293,3 +293,11 @@ dialog::backdrop { background: rgb(0 0 0 / 30%); }
 .variant-diff { max-height: 34vh; overflow-y: auto; }
 .variant-diff > * { padding: 6px; background: var(--hover); border-radius: 4px; }
 .variants .muted { font-size: 12px; }
+
+.history-plot { margin: 8px 0; padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--field); }
+.history-plot svg { width: 100%; display: block; cursor: crosshair; }
+.history-plot line { stroke: var(--border-strong); }
+.history-plot text { fill: var(--muted); font-size: 11px; }
+.history-plot path { fill: none; stroke: var(--accent); stroke-width: 1.6; }
+.history-plot circle { fill: var(--accent); }
+.history-plot .row { justify-content: space-between; font-variant-numeric: tabular-nums; }

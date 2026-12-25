@@ -16,6 +16,7 @@ import {
   type RunSettings,
   type Solver,
 } from "./api";
+import { HistoryPlot } from "./HistoryPlot";
 import { Icon } from "./icons";
 
 const ACTIVE = ["queued", "running", "stopping"];
@@ -125,7 +126,7 @@ export function Simulations(props: {
             {["+X", "-X", "+Y", "-Y"].map((d) => <option key={d}>{d}</option>)}
           </select>
         </label>
-        <label>
+        <label className="wide">
           Mesh
           <select name="mesh" defaultValue="coarse">
             <option value="coarse">Coarse, for a first look</option>
@@ -133,7 +134,7 @@ export function Simulations(props: {
             <option value="fine">Fine</option>
           </select>
         </label>
-        <label>Iterations<input name="iterations" type="number" min="1" max="5000" step="1" placeholder="automatic" /></label>
+        <label className="wide">Iterations<input name="iterations" type="number" min="1" max="5000" step="1" placeholder="automatic" /></label>
         <label className="wide">Label<input name="label" maxLength={80} /></label>
         <label className="check wide"><input name="ground" type="checkbox" /> Moving floor below the part</label>
         {part?.unlikelySize && (
@@ -202,10 +203,15 @@ function Details({ project, run, onError }: { project: string; run: Run; onError
   const [results, setResults] = useState<RunResults | null>(null);
   const [log, setLog] = useState<string | null>(null);
   useEffect(() => {
-    if (run.state === "finished") getSimulation(project, run.id).then((a) => setResults(a.results)).catch(onError);
-  }, [project, run.id, run.state, onError]);
-  const summary = results?.summary;
-  const swing = (key: "cd" | "cl" | "dragN" | "liftN", digits: number) =>
+    if (run.state !== "finished" && !(run.state === "running" && run.iteration > 0)) return;
+    let current = true;
+    getSimulation(project, run.id)
+      .then((a) => { if (current) setResults(a.results); })
+      .catch((e) => { if (current) onError(e); });
+    return () => { current = false; };
+  }, [project, run.id, run.state, run.iteration, onError]);
+  const summary = run.state === "finished" ? results?.summary : null;
+  const swing = (key: "cd" | "cl" | "cs" | "dragN" | "liftN" | "sideN", digits: number) =>
     summary && `${fixed(summary[key], digits)} ± ${fixed(summary.spread?.[key], digits)}`;
   return (
     <div className="wide">
@@ -214,12 +220,14 @@ function Details({ project, run, onError }: { project: string; run: Run; onError
           <>
             <dt>Cd</dt><dd>{swing("cd", 3)}</dd>
             <dt>Cl</dt><dd>{swing("cl", 3)}</dd>
+            {summary.cs != null && <><dt>Cs</dt><dd>{swing("cs", 3)}</dd></>}
             <dt>Drag</dt><dd>{swing("dragN", 2)} N</dd>
             <dt>Lift</dt><dd>{swing("liftN", 2)} N</dd>
+            {summary.sideN != null && <><dt>Side force</dt><dd>{swing("sideN", 2)} N</dd></>}
             <dt>Reference area</dt><dd>{fixed(results.conditions && results.conditions.referenceArea * 1e4, 1)} cm²</dd>
           </>
         )}
-        {results && <><dt>Checks</dt><dd data-testid="quality">{results.quality.status}</dd></>}
+        {summary && <><dt>Checks</dt><dd data-testid="quality">{results?.quality.status}</dd></>}
         {results?.quality.cells && <><dt>Mesh cells</dt><dd>{results.quality.cells.toLocaleString("en-US")}</dd></>}
         <dt>Run</dt><dd>{run.id}</dd>
         <dt>Project revision</dt><dd>{run.revision}{!run.sourceInDocument && ", the part has changed since"}</dd>
@@ -228,10 +236,11 @@ function Details({ project, run, onError }: { project: string; run: Run; onError
         {!!run.peakMemoryBytes && <><dt>Memory</dt><dd>{fixed(run.peakMemoryBytes / 1e9, 2)} GB</dd></>}
         {!!run.diskBytes && <><dt>Files</dt><dd>{fixed(run.diskBytes / 1e6, 0)} MB</dd></>}
       </dl>
-      {results?.quality.warnings.map((w) => <p key={w} className="warning">{w}</p>)}
+      {results?.history && <HistoryPlot history={results.history} provisional={run.state !== "finished"} />}
+      {summary && results?.quality.warnings.map((w) => <p key={w} className="warning">{w}</p>)}
       {run.state === "finished" && (
         <p className="muted">
-          ± is the swing over the last 20% of the iterations, not the error. Compare only runs with the same settings, and
+          ± shows the swing over the last 20% of the iterations. Compare only runs with the same settings, and
           repeat an important one with a finer mesh.
         </p>
       )}

@@ -1,8 +1,8 @@
 # AeroCAD Web: solver
 
 Wind tunnel runs are solved by OpenFOAM in a container of its own, next to the application. A run goes on when the
-browser is closed and when the application is restarted or updated. This is a prototype for the way a run is
-started, followed and ended; the full set-up form, charts and 3D fields follow in milestone M6. What the numbers mean
+browser is closed and when the application is restarted or updated. Open a run to inspect its force and coefficient history.
+Field views, streamlines, matched A/B comparisons and additional settings remain in M6. What the numbers mean
 and how far to trust them is described in [Wind tunnel (CFD)](../cfd.md).
 
 ```
@@ -15,6 +15,19 @@ solver    OpenFOAM v2506 and one shell script (deploy/web/solver.sh); no network
 
 The case is written, and status and results are read, by the same code as in the desktop application. The solver
 script only starts `Allrun` of a prepared case, watches it and records what became of it.
+
+## Reading the history
+
+The Web panel displays up to 200 native samples per history. Choose drag, lift or side force
+in N, or the dimensionless Cd, Cl or Cs. The solver can write forces and coefficients at
+different iterations. Each plot uses its own iteration column. Missing data leaves a gap.
+Move the pointer over the plot or use the slider and arrow keys to inspect a sample. *Latest*
+returns to the newest sample. Running results are provisional. A stopped or interrupted run
+has no final summary. The final spread covers the last 20% of iterations.
+
+A component study on a bumper cannot establish the drag of an entire vehicle. Compare runs
+only with matched inputs and inspect solver quality and mesh sensitivity before interpreting
+a change.
 
 ## A run
 
