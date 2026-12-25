@@ -16,7 +16,7 @@ The implementation column tracks browser coverage. Independent review, merge and
 | Part list, rename, visibility | `document.parts/bounds`, `part.rename/set_visible` | in-place editing, row order (`PartsPanel`) | M2 | done |
 | Undo, redo | `edit.*` | merging of dialog steps, history ids (`AppController`) | M2 | done |
 | View navigation | `view.*` | whole camera: orbit about the picked point, zoom to the pointer, ViewCube, schemes (`CameraController`, `ViewCube`) | M2 | done, also for touch (two-finger swipe to pan: a browser cannot tell a touchpad from a wheel) |
-| Display of big scans | none | level of detail, smooth normals, cache, moving a reduced mesh (`ScanController`, `MeshGeometry`) | M2 | done (no lighter mesh while the view moves: not needed, see [Browser client](client.md#drawing-big-scans)) |
+| Display of big scans | none | level of detail, smooth normals, cache, moving a reduced mesh (`ScanController`, `MeshGeometry`) | M2 | progressive mesh display is implemented. Full-detail orbit on the GMK software renderer needs follow-up in CAD-386. See [measurements](gmk-2026-12-25.md). |
 | Isolate, colour, duplicate, remove, place | `part.*` | context menu, isolation state in the saved view | M2 | done |
 | Picking | `view.pick`, `selection.pick_region` | ray casts, pick filters, snap to mesh (`AppController`, `PickFilter`) | M2-M3 | done |
 | Mesh checks and repair | `mesh.*`, `part.check/convert_units/face_orientation` | cached checks in the background, size and open-mesh warnings (`AppController`) | M3 | done |

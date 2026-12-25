@@ -6,6 +6,8 @@ Reference commit [9dc769b](https://github.com/FlappedEar/AeroCAD/commit/9dc769b2
 
 ## GMK Web checkpoint · 25 December 2026
 
+See [GMK results and public browser evidence](docs/web/gmk-2026-12-25.md).
+
 - M4 candidate `4ed31f8` passed all 13 GMK stages in `20261225T074711-f7dc1e9d48`
   with upgrade from `90c43dc`, restore and rollback. CAD-380 and CAD-381 passed the additional
   snapshot and replay checks. Dry verification succeeded. Use the live installation receipt

@@ -38,7 +38,12 @@ The full plan with milestones M0 to M8 is [PLAN.md](https://github.com/FlappedEa
 | All features, construction planes and axes, user parameters | in review, see [Browser client](client.md#features) | CAD-346 |
 | Sketches on scans and curved faces, all sketch curves | in review, see [Browser client](client.md#sketches) | CAD-346 |
 | Moving a body of the timeline with handles | in review, see [Browser client](client.md) | CAD-346 |
-| Solver prototype | runs real OpenFOAM on the home server, see [Solver](solver.md) | CAD-312 |
+| Variant switching and design differences | [Browser workflow](client.md#design-variants-cad-377) | CAD-377, CAD-382, CAD-384 |
+| Parts and fins on a scan, trimming, outline selection | [Aero parts](client.md#make-a-lip-or-a-fin-on-a-scan) | CAD-366, CAD-383 |
+| Checked STL and STEP downloads | [Export trial](client.md#check-a-file-and-try-it-in-a-new-project) | CAD-378 |
+| Wind tunnel | real OpenFOAM, restart and [iteration history](solver.md#reading-the-history) | CAD-312, CAD-372, CAD-385 |
+
+See the [25 December GMK checks](gmk-2026-12-25.md) for the commits and test scope.
 
 What each workflow still needs is in the [parity matrix](parity.md).
 

@@ -87,6 +87,7 @@ nav:
       - Browser client: web/client.md
       - Solver: web/solver.md
       - Remote builds and tests: web/remote.md
+      - GMK checks on 25 December 2026: web/gmk-2026-12-25.md
       - Staging deployment: web/deployment.md
       - Scheduled backups and recovery: web/automated-backup.md
       - Parity matrix: web/parity.md

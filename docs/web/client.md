@@ -243,8 +243,10 @@ Swiping with two fingers on a touchpad to pan is not there yet: a browser does n
 
 Parts up to 400 000 triangles arrive complete. A bigger scan appears first with at most 400 000 triangles
 and then with 1.5 million; *Show full detail* loads all of them. A reduced picture always says so.
-There is no lighter mesh while the view moves: 3.6 million triangles take 4.8 ms per frame on an Apple M2 Pro, and a weaker
-computer has the 1.5 million that are the default.
+The current level stays on screen while the camera moves. Earlier measurements on an Apple M2 Pro
+gave 4.8 ms per frame on 3.6 million triangles. The [GMK headless run](gmk-2026-12-25.md)
+showed much slower full-detail navigation with software rendering. Keep the reduced level while
+positioning the camera on a slow client.
 The reduction affects only the picture. A click for a tool is sent as a ray and the engine finds what it hits on the
 original geometry, so the same click gives the same point at every level of detail. On 3.2 million triangles the first
 click takes 2.1 s, because the engine builds a search index, and the next ones about 20 ms. The section moves with 60
