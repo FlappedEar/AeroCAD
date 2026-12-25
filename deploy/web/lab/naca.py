@@ -34,10 +34,10 @@ def write(name, body, kind="dictionary"):
 
 def grid(path):
     raw = path.read_bytes()
-    if hashlib.sha256(raw).hexdigest() not in GRIDS.values():
-        raise ValueError("Expected the pinned TMR 2D grid, uncompressed")
     data = raw.split()
     blocks, ni, nj = map(int, data[:3])
+    if hashlib.sha256(raw).hexdigest() != GRIDS.get(ni) or path.name != f"n0012_{ni}-{nj}.p2dfmt":
+        raise ValueError("Expected the matching pinned TMR 2D grid, uncompressed")
     assert blocks == 1 and len(data) == 3 + 2 * ni * nj
     xy = list(zip(map(float, data[3:3 + ni * nj]), map(float, data[3 + ni * nj:])))
     # i traverses the lower surface upstream, then the upper surface downstream.
@@ -95,7 +95,34 @@ def grid(path):
     mesh_file("owner", "labelList", owners)
     mesh_file("neighbour", "labelList", neighbours)
     mesh_file("boundary", "polyBoundaryMesh", boundary)
-    return (ni - 1) * (nj - 1)
+    # Preserve the C-grid logical indexing in order to locate actual checkMesh
+    # flags. The owner of a face is just one of its adjacent cells.
+    def locate(labels):
+        indices = [divmod(label, ni - 1) for label in labels]
+        over_foil = [(j, i) for j, i in indices if wake <= i < ni - 1 - wake]
+        return {"count": len(indices), "foilColumns": len(over_foil),
+                "wakeColumns": len(indices) - len(over_foil),
+                "touchingFoil": sum(j == 0 for j, i in over_foil),
+                "rowRange": [min(j for j, i in indices), max(j for j, i in indices)]}
+
+    def flagged_cells():
+        result = {}
+        for name in ("highAspectRatioCells", "nonOrthoFaces"):
+            paths = list(Path(".").glob("*/polyMesh/sets/" + name))
+            if not paths:
+                continue
+            text = paths[0].read_text().split("}", 1)[-1]
+            body = re.search(r"(\d+)\s*\(([\s0-9]*)\)", text)
+            if not body:
+                raise ValueError("Invalid checkMesh set " + name)
+            labels = list(map(int, body[2].split()))
+            if len(labels) != int(body[1]):
+                raise ValueError("Incomplete checkMesh set " + name)
+            if labels:
+                result[name] = locate(labels if name.endswith("Cells") else [owners[i] for i in labels])
+        return result
+
+    return (ni - 1) * (nj - 1), flagged_cells
 
 
 def case(angle, steps, fixed_steps, low_re, reynolds):
@@ -222,13 +249,13 @@ def execute(binary):
     with open("log." + binary, "w") as log:
         proc = subprocess.run([binary], stdout=log, stderr=subprocess.STDOUT, timeout=1200)
     output = Path("log." + binary).read_text()
-    if proc.returncode:
+    if proc.returncode or not re.search(r"(?m)^End\s*$", output):
         raise RuntimeError(output[-1600:])
     return output
 
 
 def solve(path, angle, steps, fixed_steps, low_re, reynolds):
-    cells = grid(path)
+    cells, flagged_cells = grid(path)
     case(angle, steps, fixed_steps, low_re, reynolds)
     check = execute("checkMesh")
     print(check[-850:], flush=True)
@@ -240,6 +267,9 @@ def solve(path, angle, steps, fixed_steps, low_re, reynolds):
         and "Cell volumes OK" in check and "Face pyramids OK" in check and "Non-orthogonality check OK" in check
     ):
         raise ValueError("Unexpected mesh defect")
+    locations = flagged_cells()
+    if defects and "highAspectRatioCells" not in locations:
+        raise ValueError("Missing checkMesh aspect ratio set")
     log = execute("simpleFoam")
     # Use the first pressure correction at the last iteration.
     residuals = {}
@@ -301,7 +331,7 @@ def solve(path, angle, steps, fixed_steps, low_re, reynolds):
     wall = Path("postProcessing/yPlus/0/yPlus.dat").read_text()
     result["yPlus"] = list(map(float, next(row.split()[-3:] for row in reversed(wall.splitlines())
                                           if "foil" in row)))
-    result.update(reynolds=reynolds, fixedSteps=fixed_steps, lowReWall=low_re,
+    result.update(flagLocations=locations, reynolds=reynolds, fixedSteps=fixed_steps, lowReWall=low_re,
                   meshDetail=[line.strip() for line in check.splitlines() if "non-orthog" in line.lower()])
     print("GMK-NACA", json.dumps(result, allow_nan=False), flush=True)
 
