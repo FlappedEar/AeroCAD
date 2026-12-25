@@ -7,6 +7,7 @@ import hashlib
 import json
 import logging
 import re
+import secrets
 import shutil
 import sqlite3
 import time
@@ -105,6 +106,7 @@ class Session:
         self.restored: Path | None = None  # the one this session went on with, until it is safe elsewhere
         self.uncopied: float | None = None  # since when there are changes without a copy
         self.changed_at: dict[int, tuple[str, int]] = {}  # part -> geometry and its first revision
+        self.export_checks: dict[str, tuple] = {}
         self.checks: dict[str, dict] = {}  # geometry -> what the mesh check found
         self.task: dict | None = None  # the one that is running, or how the last one ended
         self.finished: int | None = None  # the revision that the last one made
@@ -118,6 +120,7 @@ class Session:
         return self.revision != self.clean
 
     def take_state(self, state: dict) -> None:
+        self.export_checks.clear()
         self.state = state
         self.changed_at = {
             p["id"]: known
@@ -668,6 +671,51 @@ class Sessions:
     async def selection(self, project: str, part: int, revision: int) -> tuple[dict, bytes]:
         """The selected triangles of the original mesh as a mesh to draw over the part."""
         return await self._look(project, revision, "selection", part=part, maxTriangles=LEVELS[2])
+
+    async def export(
+        self, project: str, expected: int, part: int, format: str,
+        check: str | None = None, accept_warnings: bool = False, path: Path | None = None,
+    ) -> dict:
+        """Check or write one part. The worker's native state never comes from the client."""
+        async with self.locked(project) as s:
+            worker = await self.ready(s)
+            self.require_current(s, expected)
+            if s.following or s.state["timeline"]["editing"] is not None:
+                raise ApiError(409, "export_busy", "Finish the current task or sketch first")
+            if not any(p["id"] == part and p["kind"] in ("imported", "body") for p in s.state["parts"]):
+                raise not_found("Part")
+            variant = s.state["variants"]["active"]
+            selection = (expected, variant, part, format)
+            params = {"ids": [part], "format": format}
+            try:
+                if path is None:
+                    report = await worker.execute("document.export_check", params)
+                    token = None
+                    if report["canExport"]:
+                        token = secrets.token_hex(16)
+                        # Keep independent tabs usable, without retaining unbounded history.
+                        if len(s.export_checks) >= 16:
+                            del s.export_checks[next(iter(s.export_checks))]
+                        s.export_checks[token] = (selection, report["state"], report["warnings"])
+                    return {
+                        "check": token,
+                        "variant": variant,
+                        "summary": report["summary"],
+                        "part": report["parts"][0],
+                    }
+                approval = s.export_checks.get(check)
+                if not approval or approval[0] != selection:
+                    raise ApiError(409, "export_changed", "Check this part and format again")
+                if approval[2] and not accept_warnings:
+                    raise ApiError(422, "export_warnings", "Review and accept the export warnings first")
+                await worker.execute(
+                    "document.export", dict(params, path=str(path), expectedState=approval[1])
+                )
+                return {}
+            except WorkerFailed as e:
+                raise ApiError(422, "command_failed", self.public(str(e))) from e
+            except WorkerLost as e:
+                raise self.lost(s, e) from e
 
     async def compare_variants(self, project: str, a: int, b: int, expected: int) -> dict:
         if a == b:

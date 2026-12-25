@@ -441,6 +441,24 @@ export const compareVariants = async (
 ): Promise<Differences> =>
   (await call("POST", `/projects/${id}/variants/compare`, { expectedRevision, a, b }, signal)).json();
 
+export type ExportSelection = { expectedRevision: number; part: number; format: "stl" | "step" };
+export type ExportReport = {
+  check: string | null;
+  variant: number;
+  summary: string;
+  part: {
+    id: number; name: string; warnings: string[]; errors: string[];
+    watertight?: boolean; validBrep?: boolean; volume?: number | null;
+  };
+};
+
+export const checkExport = async (id: string, selection: ExportSelection, signal: AbortSignal): Promise<ExportReport> =>
+  (await call("POST", `/projects/${id}/export-check`, selection, signal)).json();
+
+export const downloadExport = async (
+  id: string, selection: ExportSelection, check: string, acceptWarnings: boolean, signal: AbortSignal,
+): Promise<Blob> => (await call("POST", `/projects/${id}/export`, { ...selection, check, acceptWarnings }, signal)).blob();
+
 export const saveProject = (id: string, expectedRevision: number): Promise<Project> =>
   json("POST", `/projects/${id}/save`, { expectedRevision });
 

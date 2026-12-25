@@ -28,6 +28,7 @@ import { FeatureDialog, type Tool } from "./FeatureDialog";
 import { featureIcon, KINDS, kindOf, type Menu } from "./features";
 import { HeatMap, useHeat, type HeatAt } from "./HeatMap";
 import { Icon } from "./icons";
+import { ExportPanel, exportable } from "./ExportPanel";
 import { ACCEPT, ImportDialog, useImport } from "./Import";
 import { Measure } from "./Measure";
 import { Move, type Unapplied } from "./Move";
@@ -96,7 +97,7 @@ export function Editor({ id, leave, onLoggedOut }: {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [connected, setConnected] = useState(true);
   const [files, setFiles] = useState<File[]>([]);
-  const [panel, setPanel] = useState<"tunnel" | "measure" | "section" | "heat" | "scan" | "area" | "move" | "feature" | "sketch" | "parameters" | null>(null);
+  const [panel, setPanel] = useState<"export" | "tunnel" | "measure" | "section" | "heat" | "scan" | "area" | "move" | "feature" | "sketch" | "parameters" | null>(null);
   const [cut, setCut] = useState<SectionAt | null>(null);
   const [heat, setHeat] = useState<HeatAt | null>(null);
   const [menu, setMenu] = useState<MenuAt | null>(null);
@@ -532,6 +533,10 @@ export function Editor({ id, leave, onLoggedOut }: {
         <button className="tool named" title="Import a scan or a CAD file" onClick={() => picker.current!.click()} disabled={busy}>
           <Icon name="import" /> Import
         </button>
+        <button className="tool named" aria-pressed={panel === "export"} title="Check and export a part"
+          onClick={() => toggle("export")} disabled={busy || editing !== null || !project.parts.some(exportable)}>
+          <Icon name="export" /> Export
+        </button>
         <button
           className="tool"
           aria-label="Undo"
@@ -662,6 +667,10 @@ export function Editor({ id, leave, onLoggedOut }: {
           setMenu(at);
         }}
         onError={(text) => setNotice({ text, kind: "error" })} />
+      {panel === "export" && (
+        <ExportPanel key={`${project.id}-${project.revision}-${project.variants.active}`} project={project}
+          selected={selected} onSelect={setSelected} onClose={close} busy={busy} />
+      )}
       {panel === "tunnel" && <Simulations project={project} part={part} onClose={close} onError={fail} />}
       {panel === "measure" && <Measure project={project} section={section.plane} view={view} onRun={run} onClose={close} />}
       {panel === "scan" && (

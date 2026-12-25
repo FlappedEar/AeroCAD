@@ -2175,3 +2175,50 @@ def test_variant_commands_are_scoped_and_undoable(api):
     assert modified["change"] == "modified" and modified["id"] == number
     assert {"path": "/size/2", "op": "replace", "value": 9} in modified["fields"]
     assert "patch" not in modified
+
+
+def test_export_requires_the_checked_part_format_and_revision(start, settings):
+    api = start()
+    first = api.with_scan()
+    id = first["id"]
+    url = f"/api/v1/projects/{id}/export"
+    scan = {"expectedRevision": 1, "part": first["parts"][0]["id"], "format": "stl"}
+    for field in ({"format": "3mf"}, {"path": "/tmp/out"}, {"ids": [1]}, {"print": True}):
+        assert error(api.http.post(url + "-check", json=scan | field)) == (422, "invalid_request")
+    failed = api.ok(api.http.post(url + "-check", json=scan | {"format": "step"}))
+    assert failed["part"]["errors"] and failed["check"] is None
+    warned = api.ok(api.http.post(url + "-check", json=scan))
+    assert warned["part"]["warnings"] and not warned["part"]["watertight"]
+    body = scan | {"check": warned["check"]}
+    assert error(api.http.post(url, json=body)) == (422, "export_warnings")
+    body["acceptWarnings"] = True
+    assert error(api.http.post(url, json=body | {"format": "step"})) == (409, "export_changed")
+    assert error(api.http.post(url, json=body | {"path": "/tmp/out"})) == (422, "invalid_request")
+    answer = api.http.post(url, json=body)
+    assert answer.status_code == 200 and len(answer.content) > 84
+    assert "private, no-store" in answer.headers["cache-control"]
+    assert api.get(id) == first
+    box = api.ok(add(api, id, 1, "box", size=[23, 12, 4]))["project"]
+    assert error(api.http.post(url, json=body)) == (409, "stale_revision")
+    assert error(api.http.post(url + "-check", json=scan)) == (409, "stale_revision")
+    body["expectedRevision"] = 2
+    assert error(api.http.post(url, json=body)) == (409, "export_changed")
+    selection = {"expectedRevision": 2, "part": box["parts"][-1]["id"], "format": "step"}
+    report = api.ok(api.http.post(url + "-check", json=selection))
+    assert report["part"]["validBrep"] and report["part"]["watertight"]
+    step = selection | {"check": report["check"]}
+    assert error(api.http.post(url, json=step | {"part": scan["part"]})) == (409, "export_changed")
+    answer = api.http.post(url, json=step)
+    assert answer.content.startswith(b"ISO-10303-21") and "attachment" in answer.headers["content-disposition"]
+    assert not list((settings.data / "scratch").glob("tmp*"))
+    other = api.with_scan("Other")
+    api.ok(add(api, other["id"], 1, "box", size=[23, 12, 4]))
+    assert error(api.http.post(url.replace(id, other["id"]), json=step)) == (409, "export_changed")
+    api.ok(api.save(id, 2))
+    start.stop(api)
+    api = start()
+    assert error(api.http.post(url, json=step)) == (409, "export_changed")
+    checked = api.ok(api.http.post(url + "-check", json=selection))
+    api.ok(api.command(id, 2, action="duplicate_variant"))
+    changed = step | {"expectedRevision": 3, "check": checked["check"]}
+    assert error(api.http.post(url, json=changed)) == (409, "export_changed")

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Sketches: what clicks draw, what they snap to, and the solids that are made from the closed areas.
 import type { Page } from "@playwright/test";
-import { createWithScan, expect, newSession, part, save, saveState, shown, test } from "./server";
+import { createWithScan, expect, importFile, newSession, part, save, saveState, shown, test } from "./server";
 
 const view = (page: Page) => page.getByTestId("viewport");
 const panel = (page: Page, name: string) => page.getByRole("complementary", { name, exact: true });
@@ -900,4 +900,91 @@ test("a delayed A preview cannot cover B or leave its editor open", async ({ app
   await expect(view(app)).not.toHaveAttribute("data-preview", /.+/);
   await expect(part(app)).toHaveText("dome_scan");
   await expect(chip(app, "Box1")).toHaveCount(0);
+});
+
+test("check and download a modified lip, then reimport STL and STEP in millimetres", async ({ app }) => {
+  await createWithScan(app, "Export a lip");
+  await app.getByRole("button", { name: "Duplicate variant" }).click();
+  await expect(app.getByLabel("Active variant")).toHaveValue("2");
+  await open(app, "Create", "Sketch");
+  const box = (await view(app).boundingBox())!;
+  await app.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(curves(app)).toHaveText("0");
+  await still(app);
+  await tool(app, "Rectangle").click();
+  await click(app, [-15, -10], [15, 10]);
+  await expect(profiles(app)).toHaveText(["1"]);
+  await panel(app, "Sketch").getByRole("button", { name: "Finish sketch" }).click();
+  await open(app, "Create", "Part on surface");
+  const lip = panel(app, "Part on surface");
+  await lip.getByLabel("Thickness", { exact: true }).fill("2");
+  await lip.getByLabel("Ridge height").fill("1");
+  await lip.getByLabel("End thickness").fill("1.5");
+  await lip.getByLabel("Fade out").fill("5");
+  await lip.getByRole("button", { name: "OK" }).click();
+  await expect(lip).toBeHidden({ timeout: 20_000 });
+  await save(app);
+
+  const state = async () => (await app.request.get(`/api/v1/projects/${app.url().split("/").pop()}`)).json();
+  const original = await state();
+  const solid = original.parts.find((p: { kind: string }) => p.kind === "body");
+  const dialog = panel(app, "Export");
+  const choose = dialog.getByLabel("Part to export");
+  const format = dialog.getByLabel("File format");
+  const check = dialog.getByRole("button", { name: "Check export" });
+  const download = dialog.getByRole("button", { name: /Download/ });
+  await app.getByRole("button", { name: "Export", exact: true }).click();
+  await expect(dialog).toContainText(original.variants.items[1].name);
+  await choose.selectOption(String(original.parts[0].id));
+  await format.selectOption("step");
+  await check.click();
+  await expect(dialog.getByRole("alert")).toContainText("STEP needs exact geometry");
+  await expect(download).toHaveCount(0);
+  await format.selectOption("stl");
+  await check.click();
+  const accept = dialog.getByRole("checkbox");
+  await expect(download).toBeDisabled();
+  await accept.check();
+  await expect(download).toBeEnabled();
+  await choose.selectOption(String(solid.id));
+  const files = [];
+  for (const ext of ["stl", "step"]) {
+    await format.selectOption(ext);
+    await expect(download).toHaveCount(0);
+    await check.click();
+    await expect(download).toBeVisible({ timeout: 20_000 });
+    await expect(dialog).toContainText("Watertight mesh · Yes");
+    if (await accept.count()) {
+      await expect(accept).not.toBeChecked();
+      await accept.check();
+    }
+    await app.screenshot({ path: test.info().outputPath(`export-${ext}.png`) });
+    const waiting = app.waitForEvent("download");
+    await download.click();
+    const file = await waiting;
+    expect(file.suggestedFilename()).toBe(`part-${solid.id}.${ext}`);
+    const path = test.info().outputPath(file.suggestedFilename());
+    await file.saveAs(path);
+    files.push({ ext, path });
+  }
+  expect((await state()).revision).toBe(original.revision);
+  for (const { ext, path } of files) {
+    await app.getByTitle("All projects").click();
+    await create(app, `Imported lip ${ext}`);
+    await importFile(app, path);
+    await expect(part(app)).toHaveCount(1, { timeout: 20_000 });
+    const opened = await state();
+    expect(opened.units).toBe("mm");
+    const [copy] = opened.parts;
+    expect(copy.exact).toBe(ext === "step");
+    for (const axis of [0, 1, 2]) {
+      expect(Math.abs(copy.bounds.size[axis] - solid.bounds.size[axis])).toBeLessThanOrEqual(0.1);
+    }
+    await app.getByRole("button", { name: "Export", exact: true }).click();
+    await format.selectOption(ext);
+    await check.click();
+    await expect(dialog).toContainText("Watertight mesh · Yes");
+    if (ext === "step") await expect(dialog).toContainText("Valid B-rep · Yes");
+    await save(app);
+  }
 });

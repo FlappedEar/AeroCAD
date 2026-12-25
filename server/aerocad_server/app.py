@@ -8,6 +8,8 @@ import logging
 import os
 import sqlite3
 import struct
+import tempfile
+from pathlib import Path
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
@@ -82,6 +84,33 @@ class NewTask(_Body):
 
 class Save(_Body):
     expectedRevision: Annotated[int, Field(ge=0)]
+
+
+class ExportSelection(Save):
+    part: PartId
+    format: Literal["stl", "step"]
+
+
+class Download(ExportSelection):
+    check: Annotated[str, StringConstraints(pattern="^[a-f0-9]{32}$")]
+    acceptWarnings: bool = False
+
+
+class ExportFile(FileResponse):
+    """Own the private output until transfer ends, even if the client disconnects."""
+
+    def __init__(self, folder: tempfile.TemporaryDirectory, name: str, media_type: str):
+        self.folder = folder
+        super().__init__(
+            Path(folder.name) / name, filename=name, media_type=media_type,
+            headers={"Cache-Control": "private, no-store"},
+        )
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self.folder.cleanup()
 
 
 class CompareVariants(_Body):
@@ -419,6 +448,27 @@ def create_app(settings: Settings) -> FastAPI:
     @app.post("/api/v1/projects/{project}/variants/compare")
     async def compare_variants(project: str, body: CompareVariants):
         return await finish(sessions.compare_variants(project, body.a, body.b, body.expectedRevision))
+
+    @app.post("/api/v1/projects/{project}/export-check")
+    async def check_export(project: str, body: ExportSelection):
+        return await finish(sessions.export(project, body.expectedRevision, body.part, body.format))
+
+    async def write_export(project: str, body: Download):
+        name = f"part-{body.part}.{body.format}"
+        folder = tempfile.TemporaryDirectory(dir=sessions.scratch)
+        try:
+            await sessions.export(
+                project, body.expectedRevision, body.part, body.format,
+                body.check, body.acceptWarnings, Path(folder.name) / name,
+            )
+            return ExportFile(folder, name, f"model/{body.format}")
+        except BaseException:
+            folder.cleanup()
+            raise
+
+    @app.post("/api/v1/projects/{project}/export", response_class=FileResponse)
+    async def download(project: str, body: Download):
+        return await finish(write_export(project, body))
 
     @app.post("/api/v1/projects/{project}/measure")
     async def measure(project: str, body: Measure):
