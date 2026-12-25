@@ -4,6 +4,18 @@
 
 Reference commit [9dc769b](https://github.com/FlappedEar/AeroCAD/commit/9dc769b21b727f536f3ec629ba0882b4e4e2af8e). Local HEAD and origin/main matched this revision at handoff. Recheck before starting. The owner has selected a browser-only product with server-side CAD and CFD on GMK.
 
+## GMK Web checkpoint · 25 December 2026
+
+- M4 candidate `4ed31f8` passed all 13 GMK stages in `20261225T074711-f7dc1e9d48`
+  with upgrade from `90c43dc`, restore and rollback. CAD-380 and CAD-381 passed the additional
+  snapshot and replay checks. Dry verification succeeded. Use the live installation receipt
+  and CAD-307 to determine deployment status. Keep M5 and M6 off staging.
+- M5 adds variants (CAD-377), checked STL and STEP downloads (CAD-378), outline selection,
+  surface trimming and guidance (CAD-383). See [the browser trial](docs/web/client.md#check-a-file-and-try-it-in-a-new-project).
+  Keep engineering evidence separate from public fixtures. The round-trip tolerance is 0.1 mm per axis.
+- M6 starts with the mesh form and inspection of force and coefficient histories. The remaining
+  work includes field views, streamlines, comparison controls and the matched component study.
+
 ## Integration checkpoint · 24 December 2026
 
 Codex has taken over CAD-346. The review stack through CAD-345 includes the earlier Web fixes.

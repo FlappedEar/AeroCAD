@@ -2246,6 +2246,17 @@ def test_trim_by_sketch_uses_only_chosen_outlines_and_reopens(start):
 
     for change in ({"profiles": [-1]}, {"profiles": []}, {"profiles": [0, 0]}, {"keep": "all"}, {"path": "file"}):
         assert error(trim(**change)) == (422, "invalid_request")
+    before = api.get(id)
+    preview = api.http.post(
+        f"/api/v1/projects/{id}/preview",
+        json={
+            "expectedRevision": 5,
+            "command": {"action": "add_feature", "feature": {"type": "trim_by_sketch", "params": params}},
+        },
+    )
+    assert preview.is_success, preview.text
+    assert len(read_mesh(preview)[0]["parts"]) == 1
+    assert api.get(id) == before
     made = api.ok(trim())["project"]
     assert made["parts"][-1]["exact"]
     assert made["parts"][-1]["bounds"]["size"][0] == pytest.approx(6, abs=0.05)

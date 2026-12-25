@@ -826,6 +826,7 @@ def to_command(action: _Action, project: str, store: Store, state: dict) -> tupl
         case AddFeature():
             kind = action.feature.type
             name = {
+                "trim_by_sketch": "surface.trim_by_sketch",
                 "part_on_surface": "surface.part_from_sketch",
                 "fin_on_surface": "surface.fin_from_sketch",
             }.get(kind, f"feature.{kind}")

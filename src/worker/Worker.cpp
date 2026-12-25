@@ -776,7 +776,8 @@ Frame Worker::preview(const Json& request)
 {
     const std::string name = request.at("name").get<std::string>();
     const auto* info = m_session.registry().info(name);
-    const bool surface = name == "surface.part_from_sketch" || name == "surface.fin_from_sketch";
+    const bool surface = name == "surface.part_from_sketch" || name == "surface.fin_from_sketch" ||
+                         name == "surface.trim_by_sketch";
     if (info == nullptr || !info->modifiesDocument || !(name.starts_with("feature.") || surface))
         throw std::runtime_error("No preview of " + name);
     struct Before {

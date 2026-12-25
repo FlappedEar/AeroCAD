@@ -103,7 +103,7 @@ individual sketch curves or aerodynamic forces. Save the project to keep all its
 | Menu | Features |
 |---|---|
 | *Create* | Extrude, Revolve, Sweep, Loft, Part on surface, Fin on surface, Rib, Web, Box, Cylinder, Sphere, Torus, Coil, Pipe, Hole, Thread, Mirror, Rectangular pattern, Circular pattern, Pattern on path, Boundary fill |
-| *Modify* | Press pull, Fillet, Chamfer, Shell, Draft, Scale, Combine, Split body, Split face, Replace face, Delete face, Move body, Align, Parameters |
+| *Modify* | Trim surface, Press pull, Fillet, Chamfer, Shell, Draft, Scale, Combine, Split body, Split face, Replace face, Delete face, Move body, Align, Parameters |
 | *Construct* | Plane, Midplane, Tangent plane, Plane along path, Axis |
 
 - Wherever a plane is asked for, choose XY, XZ or YZ, or click a flat face or a construction plane. For an axis choose X, Y or Z, or
@@ -176,10 +176,34 @@ whose root crosses the surface line. Finish and select *Create* → *Fin on surf
 and root fillet. Increase the count to set the spacing, or mirror across a symmetry plane.
 Check the preview and warnings, especially where a fillet has to shrink.
 
-Both tools start from the last sketch. Choose a different one if needed. A new part uses every closed
-profile and follows the surface recorded by that sketch. *Cancel* discards the preview. *OK* adds one
+Both tools start from the selected or most recent sketch. Use *On the scan* for shortcuts.
+All closed outlines start selected. Click in the view or use the outline list to change the selection.
+Each outline shows its area in mm². The result follows the surface recorded by the sketch. *Cancel* discards the preview. *OK* adds one
 timeline step, including any repeated fins. Double-click the step to change its dimensions.
 
+
+### Trim a surface
+
+Fit a surface on the scan and draw a closed sketch over it. In *Modify* → *Trim surface* choose
+the exact surface, sketch and outlines. Keep the inside or outside and decide whether to extend
+the fitted surface to the projected boundary. The original remains available. Double-click the
+trim step to change the selection. Use *Offset or thicken* on the result to add clearance or thickness.
+
+### Check a file and try it in a new project
+
+1. Switch to the desired variant. Select one part and open *Export*. Confirm its name, number
+   and revision. A hidden part can still be selected explicitly.
+2. Choose binary STL for triangles or STEP for exact geometry. Click *Check export*. Mesh-only
+   scans cannot be written as STEP. Inspect the warnings, including any checks the engine could
+   not finish. An open scan may be useful for reference but does not enclose a printable volume.
+3. Correct the design or acknowledge the displayed warnings before downloading. A change to the
+   selection, format or project requires a fresh check. Save the project independently.
+4. Create an empty project for each file. Import STL in millimetres. STEP includes its units.
+   Compare the three dimensions against the source. The Web trial allows at most 0.1 mm per axis.
+   Check the imported part for a watertight mesh and, for STEP, a valid B-rep.
+
+A successful round trip says nothing about the strength or printability of a particular wall.
+File sets and 3MF are scheduled for M7.
 
 ## Navigation
 
