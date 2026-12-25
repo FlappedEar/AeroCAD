@@ -3,7 +3,7 @@
 Wind tunnel runs are solved by OpenFOAM in a container of its own, next to the application. A run goes on when the
 browser is closed and when the application is restarted or updated. Open a run to inspect its force and coefficient history.
 See [setting up a case](#m6-lab-setup-and-quality) for the M6 controls, field views and matched comparisons.
-Read [Wind tunnel (CFD)](../cfd.md) before interpreting loads.
+Read [Wind tunnel (CFD)](../cfd.md) and the [M6 reference results](m6.md#public-reference-studies) before interpreting loads.
 
 ```
 browser   Wind tunnel panel: settings, state, progress, results, cancel

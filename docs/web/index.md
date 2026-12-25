@@ -43,7 +43,8 @@ The full plan with milestones M0 to M8 is [PLAN.md](https://github.com/FlappedEa
 | Checked STL and STEP downloads | [Export trial](client.md#check-a-file-and-try-it-in-a-new-project) | CAD-378 |
 | Wind tunnel | [Case setup, checks, WebGL flow inspection and matched comparisons](solver.md#m6-lab-setup-and-quality) with the standalone OpenFOAM service | CAD-312, CAD-372, CAD-385, CAD-387–393 |
 
-See the [25 December GMK checks](gmk-2026-12-25.md) for the commits and test scope.
+See the [M6 wind tunnel report](m6.md) for the complete CFD workflow, public reference results and recovery evidence.
+The [earlier GMK checks](gmk-2026-12-25.md) cover M4, M5 and the first M6 history plot.
 
 What each workflow still needs is in the [parity matrix](parity.md).
 
