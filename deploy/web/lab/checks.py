@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Extra Docker build targets and isolated acceptance tests for Web commits."""
 
+import hashlib
 import json
+import math
 import os
 import re
 import subprocess as sp
@@ -201,6 +203,22 @@ def project_request(port, path, data=None):
         return json.load(reply)
 
 
+def lip_state(port, project):
+    """Keep the exact browser mesh. BREP reload can change double coordinates below 1e-12 mm."""
+    for part in project["parts"]:
+        if part["kind"] != "body":
+            continue
+        url = (f"http://127.0.0.1:{port}/api/v1/projects/{project['id']}/parts/{part['id']}"
+               f"/mesh?revision={project['revision']}&lod=0")
+        with urllib.request.urlopen(url, timeout=30) as reply:
+            length = int.from_bytes(reply.read(4), "little")
+            layout = json.loads(reply.read(length))
+            payload = reply.read()
+        require(payload and layout["triangleCount"] == part["triangles"] > 0, "Incomplete lip mesh")
+        part["meshSha256"] = hashlib.sha256(payload).hexdigest()
+    return project
+
+
 def seed(src, port, with_variants=False, red=False):
     """Saves a project with a scan. `with_variants`: also a lip made on it, with another thickness in a
     second variant, which the version before must still open after a rollback. `red`: the lip has lost its
@@ -244,40 +262,59 @@ def seed(src, port, with_variants=False, red=False):
 
         made = command(action="add_feature", feature=feature(2))["timeline"]["features"][-1]["id"]
         command(action="duplicate_variant", name="Thicker")
-        thicker = command(action="edit_feature", id=made, feature=feature("lip * 2"))
+        thicker = lip_state(port, command(action="edit_feature", id=made, feature=feature("lip * 2")))
         active = command(action="toggle_variant")
         if red:
             active = command(lost=True, action="delete_curves", sketch=sketch, curves=[0, 1, 2, 3])
     post(project + "/save", {"expectedRevision": revision})
     if with_variants:
-        return active, thicker
+        return lip_state(port, active), thicker
 
 
-def verify_lip(port, fixture, *, legacy=False):
+def verify_lip(port, fixture, *, legacy=False, baseline=None):
     """Compare the pre-save states, including the inactive result, after an actual engine change."""
     active, thicker = fixture
     path = "/" + active["id"]
-    actual = project_request(port, path)
+    actual = lip_state(port, project_request(port, path))
     require(not actual["dirty"] and not actual.get("recovery"), "Lip reopened with pending edits")
     require(actual["savedRevision"] == actual["revision"] == active["revision"], "Lip revision changed")
+
+    def bounds(a, b):
+        require(all(math.isclose(x, y, abs_tol=1e-9, rel_tol=0) for key in ("min", "max", "size")
+                    for x, y in zip(a[key], b[key], strict=True)), f"Lip bounds changed: {a} vs {b}")
 
     def compare(expected, found, fields):
         for field in fields:
             require(found[field] == expected[field],
                     f"{active['name']} {field} changed: {found[field]} vs {expected[field]}")
+        bounds(expected["bounds"], found["bounds"])
+        for before, after in zip(expected["parts"], found["parts"], strict=True):
+            # Compare imports and sketches exactly. For a rebuilt body the double-precision
+            # digest can differ. Keep its full-resolution mesh bytes and all other metadata.
+            if before["kind"] == "body":
+                bounds(before["bounds"], after["bounds"])
+                before, after = (dict(p) for p in (before, after))
+                for p in (before, after):
+                    del p["geometry"], p["bounds"]
+            require(before == after, f"Lip part changed: {before} vs {after}")
 
-    compare(active, actual, ("id", "name", "bounds", "parts"))
+    compare(active, actual, ("id", "name"))
+    if baseline:
+        require(actual["parts"] == baseline["parts"], "Saved lip changed between engine restarts")
     if legacy:
         print("M4 read the saved lip with the same geometry and part metadata", flush=True)
         return  # The old engine must never edit an M6 project.
-    compare(active, actual, ("timeline", "variants"))
+    require(actual["timeline"] == active["timeline"] and actual["variants"] == active["variants"],
+            "Saved lip timeline or variants changed")
+    if not baseline:
+        return actual  # The first M6 reopen, before backup. No changes.
     require(active["parts"] != thicker["parts"], "The lip fixture must distinguish A and B")
     for wanted in (thicker, active):
         actual = project_request(port, path + "/commands", {
             "expectedRevision": actual["revision"], "requestId": str(uuid.uuid4()),
             "command": {"action": "toggle_variant"},
         })["project"]
-        compare(wanted, actual, ("bounds", "parts", "timeline", "variants"))
+        compare(wanted, lip_state(port, actual), ("timeline", "variants"))
     print(f"Verified A/B/A for {active['name']}, saved revision {active['revision']}", flush=True)
 
 
@@ -352,6 +389,8 @@ def rehearse(job, src):
             exercise_solver(job, port, "upgrade")
         exercise_solver(job, port)
         verify(bundle)
+        if migrate:
+            saved_lip = verify_lip(port, lips)
     with job.step("backup-restore"):
         release("backup", "--repository", job.data / "restic")
         release("restore-check")
@@ -363,6 +402,17 @@ def rehearse(job, src):
         # more than was saved. That must not leave the operator without a way back.
         red = seed(src, port, with_variants=True, red=True)
         red_id = red[0]["id"]
+        if migrate:
+            run("docker", "restart", "gmk-" + job.project, timeout=55)
+            for attempt in range(60):
+                try:
+                    verify(bundle)
+                    break
+                except RuntimeError:
+                    if attempt == 59:
+                        raise
+                    time.sleep(1)
+            saved_red = verify_lip(port, red)
         try:
             release("rollback", tool=installed, stderr=sp.PIPE)
         except sp.CalledProcessError as error:
@@ -379,13 +429,13 @@ def rehearse(job, src):
         verify(old)
         if migrate:
             exercise_solver(job, port, "rollback")
-            verify_lip(port, lips, legacy=True)
+            verify_lip(port, lips, legacy=True, baseline=saved_lip)
         release("rollback", tool=installed)
         verify(bundle)
         if migrate:
             exercise_solver(job, port, "return")
-            verify_lip(port, lips)
-            verify_lip(port, red)
+            verify_lip(port, lips, baseline=saved_lip)
+            verify_lip(port, red, baseline=saved_red)
 
 
 def compile_occt(recipe, jobs):
