@@ -51,7 +51,6 @@ export class Server {
           AEROCAD_REQUIRE_MARKER: "0",
           AEROCAD_MIN_FREE: "0",
           AEROCAD_COMMAND_TIMEOUT: "30", // an operation that hangs is reported by the test that asked for it
-          AEROCAD_MAX_WORKERS: "32", // the tests leave unsaved projects behind
         },
       });
     await expect(async () => expect((await fetch(`${this.url}/api/ready`)).status).toBe(200)).toPass({ timeout: 40_000 });
@@ -100,20 +99,27 @@ export class Server {
   }
 }
 
-export const test = base.extend<{ app: Page }, { server: Server }>({
-  server: [
-    async ({}, use, info) => {
-      const server = new Server(8900 + info.parallelIndex);
+export const test = base.extend<{ app: Page; server: Server }>({
+  // An unrelated case must never inherit an unsaved project or consume a worker slot
+  // in the next one. Browser contexts alone cannot isolate the gateway's catalogue.
+  server: async ({}, use, info) => {
+    const server = new Server(8900 + info.parallelIndex);
+    try {
       await server.start();
       await use(server);
+    } finally {
       await server.stop();
-    },
-    { scope: "worker" },
-  ],
+    }
+  },
   app: async ({ browser, server }, use) => {
     // Unsaved projects of other tests count towards the limit of open projects.
     if (server.external) await server.restart();
     const page = await newSession(browser, server);
+    if (!server.external) {
+      const initial = await page.request.get("/api/v1/projects");
+      expect(initial.status()).toBe(200);
+      expect((await initial.json()).projects, "new server catalogue").toEqual([]);
+    }
     const errors: Error[] = [];
     page.on("pageerror", (e) => errors.push(e));
     await use(page);
