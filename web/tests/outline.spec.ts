@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Sketches: what clicks draw, what they snap to, and the solids that are made from the closed areas.
 import type { Page } from "@playwright/test";
-import { createWithScan, expect, importFile, newSession, part, save, saveState, shown, test } from "./server";
+import { createWithScan, expect, part, test } from "./server";
 
 const view = (page: Page) => page.getByTestId("viewport");
 const panel = (page: Page, name: string) => page.getByRole("complementary", { name, exact: true });
@@ -10,13 +10,7 @@ const chip = (page: Page, name: string) => timeline(page).getByRole("button", { 
 const curves = (page: Page) => page.getByTestId("curves");
 const profiles = (page: Page) => page.getByTestId("profiles");
 const tool = (page: Page, name: string) => page.getByRole("toolbar", { name: "Sketch tools" }).getByRole("button", { name, exact: true });
-const size = (page: Page) => page.getByTestId("size");
 
-async function create(page: Page, name: string) {
-  await page.getByLabel("Name of the new project").fill(name);
-  await page.keyboard.press("Enter");
-  await expect(timeline(page)).toBeVisible();
-}
 
 async function open(page: Page, menu: "Create" | "Modify", kind: string) {
   await page.getByRole("button", { name: menu, exact: true }).click();
