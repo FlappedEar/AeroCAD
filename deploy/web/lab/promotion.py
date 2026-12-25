@@ -83,10 +83,19 @@ def ship(host, call, commit, apply):
         if hashlib.sha256(content).hexdigest() != data["files"][name]:
             raise ValueError(f"{name} does not match local Git")
         trusted[name] = content
-    print("Verified", state["job"], commit, state["imageId"], state["manifest"])
+    rehearsed = state.get("previous") or "an unnamed version"
+    print("Verified", state["job"], commit, state["imageId"], state["manifest"], "update from", rehearsed)
     if not apply:
         print("Dry run. No staging access.")
         return
+    installed = json.loads(sp.check_output(["ssh", "-T", host, "cat /srv/apps/aerocad-staging/state.json"]))[
+        "current"
+    ]
+    if installed not in (commit, state.get("previous")):
+        raise ValueError(
+            f"The update was rehearsed from {rehearsed}, but {installed} is installed. "
+            f"Build again with --previous {installed}"
+        )
     folder = sp.check_output(
         ["ssh", host, "umask 077; mktemp -d /var/tmp/aerocad-XXXXXXXXXX"], text=True
     ).strip()

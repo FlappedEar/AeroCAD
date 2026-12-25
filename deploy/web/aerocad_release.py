@@ -305,23 +305,10 @@ class Staging:
             target = self.root / "releases" / release.commit
             if release.folder != target:
                 target.mkdir(parents=True, exist_ok=True)
-                for name in ("compose.yaml", "manifest.json", "solver.sh"):
+                # With this tool: `remote ship` deletes the bundle, and a way back must not need Git.
+                for name in ("compose.yaml", "manifest.json", "solver.sh", "aerocad_release.py"):
                     write(target / name, (release.folder / name).read_text(), 0o644)
             release = Release(target)
-            if old:
-                self.need_readable_by(release)
-                self.need_opened_by(release, self.snapshot())
-            say(f"Starting on {self.address}, {'with' if self.login else 'without'} a login")
-            try:
-                self.start(release)
-            except (Problem, subprocess.TimeoutExpired) as e:
-                self.show_log()
-                if old:
-                    say("That did not start. Going back")
-                    self.recall()
-                    self.go_back(self.release(old), e)
-                self.compose(release, "down")
-                raise Problem(f"{e}. Nothing is running, the data is kept in {self.data}") from e
             previous = self.state["previous"] if old == release.commit else old
             choices = {
                 "address": self.address,
@@ -329,7 +316,30 @@ class Staging:
                 "port": self.port,
                 "solver": self.solver,
             }
-            self.record("deploy", release.commit, current=release.commit, previous=previous, **choices)
+            before_update = self.state
+            if old:
+                self.need_readable_by(release)
+                copy = self.snapshot()
+                self.need_opened_by(release, copy)
+                if old != release.commit:
+                    choices["snapshot"] = copy.name  # kept until the next update
+                # Before the start: cut off after it, `rollback` must return to this version.
+                self.record("deploy", release.commit, current=release.commit, previous=previous, **choices)
+            say(f"Starting on {self.address}, {'with' if self.login else 'without'} a login")
+            try:
+                self.start(release)
+            except (Problem, subprocess.TimeoutExpired) as e:
+                self.show_log()
+                if old:
+                    say("That did not start. Going back")
+                    write(self.state_file, json.dumps(before_update, indent=1), 0o644)
+                    self.known = self.state
+                    self.recall()
+                    self.go_back(self.release(old), e)
+                self.compose(release, "down")
+                raise Problem(f"{e}. Nothing is running, the data is kept in {self.data}") from e
+            if not old:
+                self.record("deploy", release.commit, current=release.commit, previous=previous, **choices)
             self.drop_old_releases()
             say(f"Running: commit {release.commit}, open {self.url()}")
             self.update_solver(release)
@@ -466,6 +476,8 @@ class Staging:
             )
         )
         need(result["ok"], f"{release.commit[:7]} cannot open this copy: {result['problems']}")
+        for step in result.get("failing", []):
+            say(f"Warning: {release.commit[:7]} cannot rebuild a step of a {step}")
         say(
             f"{release.commit[:7]} opened the copy: {result['opened']} saved projects of {result['projects']}, "
             f"{result['files']} files with matching checksums"
@@ -640,7 +652,9 @@ class Staging:
             except BaseException:
                 shutil.rmtree(draft, ignore_errors=True)
                 raise
-        for old in sorted((self.root / "snapshots").glob("2*"))[:-KEEP_SNAPSHOTS]:
+        pinned = self.state.get("snapshot")
+        others = [p for p in sorted((self.root / "snapshots").glob("2*")) if p.name != pinned]
+        for old in others[:-KEEP_SNAPSHOTS]:
             shutil.rmtree(old)
         say(f"Snapshot {folder.name}: {len(files)} files")
         return folder

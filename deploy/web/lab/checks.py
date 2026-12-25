@@ -161,7 +161,9 @@ def exercise_solver(job, port):
                 child.kill()
 
 
-def seed(src, port):
+def seed(src, port, with_variants=False):
+    """Saves a project with a scan. `with_variants`: also a lip made on it, with another thickness in a
+    second variant, which the version before must still open after a rollback."""
     origin = f"http://127.0.0.1:{port}"
 
     def post(path, data):
@@ -181,15 +183,38 @@ def seed(src, port):
     asset = post(
         project + "/assets?name=dome_scan.stl", (src / "tests/data/models/dome_scan.stl").read_bytes()
     )
-    result = post(
-        project + "/commands",
-        {
-            "expectedRevision": 0,
-            "requestId": str(uuid.uuid4()),
-            "command": {"action": "import", "asset": asset["id"]},
-        },
-    )
-    post(project + "/save", {"expectedRevision": result["project"]["revision"]})
+    revision = 0
+
+    def command(**action):
+        nonlocal revision
+        body = {"expectedRevision": revision, "requestId": str(uuid.uuid4()), "command": action}
+        state = post(project + "/commands", body)["project"]
+        revision = state["revision"]
+        failed = [f["name"] for f in state["timeline"]["features"] if f["status"] == "error"]
+        require(not failed, f"Steps of the fixture failed: {failed}")
+        return state
+
+    scan = command(action="import", asset=asset["id"])["parts"][0]
+    if with_variants:
+        low, high = scan["bounds"]["min"], scan["bounds"]["max"]
+        point = [(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, high[2]]
+        on = {"part": scan["id"], "point": point, "across": False}
+        sketch = command(action="create_sketch", on=on)["timeline"]["features"][-1]["id"]
+        for corner in ([-15, -10], [10, 10]):
+            rectangle = {"type": "rectangle", "corner": corner, "width": 12, "height": 8}
+            command(action="add_curves", sketch=sketch, curves=[rectangle])
+        command(action="set_parameter", name="unused", expression="3 mm")
+        command(action="set_parameter", name="lip", expression="2 mm")
+        lip = {"sketch": sketch, "side": "outside", "points": [[-9, -6]]}
+
+        def feature(thickness):
+            return {"type": "part_on_surface", "params": lip | {"thickness": thickness}}
+
+        made = command(action="add_feature", feature=feature(2))["timeline"]["features"][-1]["id"]
+        command(action="duplicate_variant", name="Thicker")
+        command(action="edit_feature", id=made, feature=feature("lip * 2"))
+        command(action="toggle_variant")
+    post(project + "/save", {"expectedRevision": revision})
 
 
 def rehearse(job, src):
@@ -208,7 +233,7 @@ def rehearse(job, src):
     )
     shim.chmod(0o700)
 
-    def release(*args):
+    def release(*args, tool=bundle):
         run(
             "rootlesskit",
             "--net=host",
@@ -217,7 +242,7 @@ def rehearse(job, src):
             "-B",
             "-c",
             INSTALL,
-            bundle / "aerocad_release.py",
+            tool / "aerocad_release.py",
             job.project,
             "--root",
             root,
@@ -244,6 +269,7 @@ def rehearse(job, src):
     with job.step("upgrade"):
         release("deploy-staging", bundle, "--solver", "on")
         verify(bundle)
+        seed(src, port, with_variants=True)
     with job.step("openfoam"):
         exercise_solver(job, port)
         verify(bundle)
@@ -251,9 +277,12 @@ def rehearse(job, src):
         release("backup", "--repository", job.data / "restic")
         release("restore-check")
     with job.step("rollback"):
-        release("rollback")
+        # With the installed tool, as on the server: the bundle is gone there after an update. The
+        # version before opens a copy of every project first.
+        installed = root / "releases" / src.name
+        release("rollback", tool=installed)
         verify(old)
-        release("rollback")
+        release("rollback", tool=installed)
         verify(bundle)
 
 
