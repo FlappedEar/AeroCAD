@@ -581,7 +581,8 @@ TEST_CASE("Allrun keeps the engine of reused solver results (CAD-84)", "[cfd]")
     TempDir foam;
     fs::create_directories(foam.path() / "bin/tools");
     write(foam.path() / "bin/tools/RunFunctions",
-          "runApplication() { [ -f \"log.$1\" ] && return 0; echo ran > \"log.$1\"; }\n"
+          "runApplication() { [ -f \"log.$1\" ] && return 0; echo ran > \"log.$1\"; "
+          "if [ \"$1\" = checkMesh ]; then printf 'Mesh OK.\\nEnd\\n' >> log.checkMesh; fi; }\n"
           "runParallel() { runApplication \"$@\"; }\n"
           "restore0Dir() { :; }\n");
     for (const int processes : {1, 2}) {
@@ -2844,3 +2845,31 @@ TEST_CASE("Web numerical checks use the original residual windows (CAD-396)", "[
         CHECK(q.warnings.front().find(excursion == "growth" ? "grew" : "extreme") != std::string::npos);
     }
 }
+
+#ifndef _WIN32
+TEST_CASE("Web Allrun refuses an aborted mesh check before potentialFoam (CAD-400)", "[cfd]")
+{
+    TempDir foam;
+    write(foam.path() / "bin/tools/RunFunctions",
+          "runApplication() { if [ \"$1\" = checkMesh ]; then return \"$CHECK_EXIT\"; fi; echo ran > \"log.$1\"; }\n"
+          "runParallel() { runApplication \"$@\"; }\n"
+          "restore0Dir() { :; }\n");
+    cfd::CaseGeometry g;
+    g.part = box({0, 0, 0}, {100, 50, 20});
+    for (const int processes : {1, 2}) {
+        TempDir tmp;
+        cfd::Settings s;
+        s.processes = processes;
+        cfd::writeCase(tmp.path(), g, s);
+        for (const std::string log : {"Checking geometry...\n", "Mesh OK.\n", "Mesh OK.\nEnd\n"}) {
+            write(tmp.path() / "log.checkMesh", log);
+            const auto code = log.ends_with("End\n") ? "1" : "0";
+            const std::string cmd = "WM_PROJECT_DIR=\"" + foam.path().string() + "\" CHECK_EXIT=" + code +
+                                    " sh \"" + (tmp.path() / "Allrun").string() + "\"";
+            CHECK(std::system(cmd.c_str()) != 0);
+            CHECK(slurp(tmp.path() / "aerocad.status") == "failed check\n");
+            CHECK_FALSE(fs::exists(tmp.path() / "log.potentialFoam"));
+        }
+    }
+}
+#endif

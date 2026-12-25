@@ -11,6 +11,7 @@ runParallel() { runApplication "$@"; }
 runApplication() {
   echo "$1 $$" > "log.$1"
   echo "$1" >> applications
+  if [ "$1" = checkMesh ]; then printf 'Mesh OK.\nEnd\n' >> log.checkMesh; fi
   [ "$1" = simpleFoam ] || return 0
   # Like the ranks of mpirun: another process group in the same session.
   perl -e 'setpgrp; exec "sleep", "300"' & echo $! > rank

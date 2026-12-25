@@ -751,7 +751,8 @@ std::string allrun(int processes)
          "# checkMesh marks failed checks with \"***\". These defects make the solver diverge or\n"
          "# crash, so the run stops before it; other reports (non-orthogonality, skewness, aspect\n"
          "# ratio, face tets, ...) are warnings.\n"
-         "meshok() { ! grep -qE '[*]{3}("
+         "meshok() { grep -qE 'Mesh OK[.]|Failed [0-9]+ mesh checks?[.]' log.checkMesh &&\n"
+         "    grep -qE '^End[[:space:]]*$' log.checkMesh && ! grep -qE '[*]{3}("
       << kFatalMeshChecks
       << ")' log.checkMesh 2>/dev/null; }\n\n"
          "step features;   runApplication surfaceFeatureExtract || fail features\n"
@@ -759,7 +760,7 @@ std::string allrun(int processes)
     if (processes > 1) {
         t << "step decompose;  runApplication decomposePar -force || fail decompose\n"
              "step mesh;       runParallel snappyHexMesh -overwrite || fail mesh\n"
-             "step check;      runParallel checkMesh -constant\n"
+             "step check;      runParallel checkMesh -constant || fail check\n"
              "meshok || fail check\n"
              "restore0Dir -processor\n"
              "step initialise; runParallel potentialFoam -writephi || fail initialise\n"
@@ -770,7 +771,7 @@ std::string allrun(int processes)
              "runApplication reconstructPar -latestTime || fail reconstruct\n";
     } else {
         t << "step mesh;       runApplication snappyHexMesh -overwrite || fail mesh\n"
-             "step check;      runApplication checkMesh -constant\n"
+             "step check;      runApplication checkMesh -constant || fail check\n"
              "meshok || fail check\n"
              "restore0Dir\n"
              "step initialise; runApplication potentialFoam -writephi || fail initialise\n"
