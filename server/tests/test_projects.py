@@ -2370,9 +2370,12 @@ def test_verify_takes_a_project_whose_step_no_longer_makes_its_body(start, setti
     api = start()
     id = api.create()["id"]
     api.ok(add(api, id, 0, "box", size=[20, 10, 6]))
-    failing = api.ok(add(api, id, 1, "box", size=[0, 10, 6]))["project"]
+    api.ok(api.command(id, 1, action="set_parameter", name="width", expression="30"))
+    api.ok(add(api, id, 2, "box", size=["width", 10, 6]))
+    failing = api.ok(api.command(id, 3, action="remove_parameter", name="width"))["project"]
     assert [f["status"] for f in failing["timeline"]["features"]] == ["ok", "error"]
-    api.ok(api.save(id, 2))
+    assert len(failing["parts"]) == 1
+    api.ok(api.save(id, 4))
     other = api.create()["id"]
     api.ok(add(api, other, 0, "box", size=[20, 10, 6]))
     api.ok(api.save(other, 1))
