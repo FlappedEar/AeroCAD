@@ -261,7 +261,8 @@ export function FeatureDialog({ project, tool, chosen, section, view, onRun, onD
         const at = onPlane(sketch.plane, ray.origin, ray.direction);
         const profile = at && profileAt(sketch, at);
         if (profile === null) return setMessage("There is no closed area of the sketch here.");
-        const old = (values.points ?? []) as Vec2[];
+        // A point that is in no outline any more is dropped with the first new choice: nothing shows it.
+        const old = ((values.points ?? []) as Vec2[]).filter((p) => profileAt(sketch, p) !== null);
         const others = old.filter((p) => profileAt(sketch, p) !== profile);
         return take(others.length < old.length ? others : [...old, at]);
       }
@@ -592,7 +593,10 @@ function Input({ field, value, bodies, known, sketches, planes, axes, sketch, pa
             <div className="constraints">
               {sketch.profiles.map(({ layout }, i) => <label key={i} className="check">
                 <input type="checkbox" checked={within.includes(i)} onChange={(e) =>
-                  onChange(e.target.checked ? [...list, inside(sketch, i)] : (list as unknown as Vec2[]).filter((p) => profileAt(sketch, p) !== i))} />
+                  onChange([ // without points that are in no outline any more
+                    ...(list as unknown as Vec2[]).filter((p) => ![i, null].includes(profileAt(sketch, p))),
+                    ...(e.target.checked ? [inside(sketch, i)] : []),
+                  ])} />
                 Outline {i + 1} · {layout.area.toFixed(2)} mm²
               </label>)}
             </div>

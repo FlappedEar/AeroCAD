@@ -6,7 +6,8 @@
 Every revision and upload must be there with its checksum, and the last save of every project must
 be in the catalogue and open in the engine with the number of parts and triangles recorded there.
 Parts made in the project, such as a fitted surface, get new triangles when it is opened, so with such
-parts only their number counts. A project that was never saved has nothing to open and is no problem.
+parts only their number counts. Where a step fails in this engine its parts are missing: that is told, but
+it is no damage. A project that was never saved has nothing to open and is no problem.
 """
 
 import asyncio
@@ -65,14 +66,17 @@ async def verify(settings: Settings, root: Path) -> dict:
                 await worker.execute("project.open", {"path": str(path)})
                 state = await worker.request("state")
                 parts = state["parts"]
-                for feature in state["timeline"]["features"]:
-                    if feature["status"] == "error":
-                        failing.append(f"project {row['project']}: {feature['name']}: {feature['error']}")
+                errors = [f for f in state["timeline"]["features"] if f["status"] == "error"]
+                failing += [f"project {row['project']}: {f['name']}: {f['error']}" for f in errors]
                 found = {"parts": len(parts), "triangles": sum(p["triangles"] for p in parts)}
                 expected = json.loads(row["summary"])
                 if any(p["kind"] != "imported" for p in parts):
                     expected["triangles"] = found["triangles"]
-                if found != expected:
+                if errors and found["parts"] < expected["parts"]:
+                    failing.append(
+                        f"project {row['project']}: {found['parts']} of {expected['parts']} saved parts are there"
+                    )
+                elif found != expected:
                     problems.append(f"project {row['project']}: {found}, expected {row['summary']}")
             except (WorkerFailed, WorkerLost) as e:
                 problems.append(f"project {row['project']} does not open: {e}")

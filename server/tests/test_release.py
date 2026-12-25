@@ -480,6 +480,75 @@ def test_a_rollback_after_an_interrupted_update_returns_to_the_version_before_it
     assert tool.Staging(root).state["current"] == TWO
 
 
+def test_a_repeated_update_that_does_not_start_goes_back(docker, deploy, root, monkeypatch):
+    """Not to the version that was cut off, which is the one that does not start."""
+    three = "3" * 40
+    deploy(ONE)
+    deploy(TWO)
+    before = tool.Staging(root).state
+    with monkeypatch.context() as patch:
+        cut_off(patch)
+        with pytest.raises(KeyboardInterrupt):
+            deploy(three)
+    (docker / "broken").write_text(json.dumps([three]))
+    with pytest.raises(tool.Problem, match=f"{TWO[:7]} runs again"):
+        deploy(three)
+    assert running(docker)[0] == TWO
+    after = tool.Staging(root).state
+    assert (after["current"], after["previous"]) == (TWO, ONE)
+    assert {k: v for k, v in after.items() if k != "history"} == {
+        k: v for k, v in before.items() if k != "history"
+    }
+
+
+def test_an_interrupted_update_can_be_repeated(docker, deploy, root, monkeypatch):
+    three = "3" * 40
+    deploy(ONE)
+    deploy(TWO)
+    with monkeypatch.context() as patch:
+        cut_off(patch)
+        with pytest.raises(KeyboardInterrupt):
+            deploy(three)
+    deploy(three)
+    state = tool.Staging(root).state
+    assert (state["current"], state["previous"]) == (three, TWO)
+    assert "before" not in state
+    tool.Staging(root).rollback()
+    assert running(docker)[0] == TWO
+
+
+def test_a_rollback_can_accept_other_parts_but_no_damage(docker, deploy, root, start, capsys):
+    """A step that fails here can work in the version before, which then finds more parts than were saved."""
+    deploy(ONE)
+    deploy(TWO)
+    api = start(data=root / "data")
+    id = api.with_scan()["id"]
+    api.ok(api.save(id, 1))
+    start.stop(api)
+
+    def change(sql):
+        with contextlib.closing(sqlite3.connect(root / "data/catalogue.sqlite")) as db, db:
+            db.execute(sql)
+
+    change("""UPDATE revisions SET summary = '{"parts": 0, "triangles": 0}'""")
+    with pytest.raises(tool.Problem, match="--accept-parts"):
+        tool.Staging(root).rollback()
+    assert running(docker)[0] == TWO
+    tool.Staging(root).rollback(accept_parts=True)
+    assert running(docker)[0] == ONE
+    assert f"Accepted: {ONE[:7]} opens project {id}" in capsys.readouterr().out
+
+    # As many parts, but others: not what the option is for.
+    change("""UPDATE revisions SET summary = '{"parts": 1, "triangles": 7}'""")
+    with pytest.raises(tool.Problem, match="'triangles'") as refused:
+        tool.Staging(root).rollback(accept_parts=True)
+    assert "--accept-parts" not in str(refused.value)
+    change("DELETE FROM revisions")
+    with pytest.raises(tool.Problem, match="is not in the catalogue"):
+        tool.Staging(root).rollback(accept_parts=True)
+    assert running(docker)[0] == ONE
+
+
 def test_an_interrupted_rollback_can_be_repeated(docker, deploy, root, monkeypatch):
     """Passes already; a fix of the test above must not turn the repeat into a return."""
     deploy(ONE)

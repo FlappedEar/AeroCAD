@@ -1195,6 +1195,51 @@ test("a lip stays on its outline when the sketch gets another one before it", as
   }
 });
 
+test("a lip that has lost its outline gets another one", async ({ app }) => {
+  await createWithScan(app, "Lost outline");
+  const guide = app.getByRole("region", { name: "On the scan" });
+  await guide.getByRole("button", { name: "Draw on scan" }).click();
+  const box = (await view(app).boundingBox())!;
+  await app.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(curves(app)).toHaveText("0");
+  await still(app);
+  await tool(app, "Rectangle").click();
+  await click(app, [-15, -6], [-5, 6]);
+  await expect(profiles(app)).toHaveText("1");
+  await click(app, [3, -4], [15, 4]);
+  await expect(profiles(app)).toHaveText("2");
+  await panel(app, "Sketch").getByRole("button", { name: "Finish sketch" }).click();
+  await guide.getByRole("button", { name: "Make a lip" }).click();
+  const lip = panel(app, "Part on surface");
+  await lip.getByLabel("Thickness", { exact: true }).fill("2");
+  await lip.getByRole("checkbox", { name: "Outline 2" }).uncheck();
+  await lip.getByRole("button", { name: "OK" }).click();
+  await expect(lip).toBeHidden({ timeout: 20_000 });
+
+  // As after an edit of the sketch that takes the outline away from its point.
+  const at = `/api/v1/projects/${app.url().split("/").pop()}`;
+  const state = async () => (await app.request.get(at)).json();
+  const { revision, timeline: { features } } = await state();
+  const { id, type, params } = features.at(-1);
+  const lost = await app.request.post(`${at}/commands`, {
+    headers: { Origin: new URL(app.url()).origin },
+    data: { expectedRevision: revision, requestId: crypto.randomUUID(), command: { action: "edit_feature", id, feature: { type, params: { ...params, points: [[500, 500]] } } } },
+  });
+  expect(lost.ok()).toBe(true);
+  expect((await state()).timeline.features.at(-1).status).toBe("error");
+  await app.reload();
+
+  await chip(app, "PartOnSurface1").dblclick();
+  await expect(lip).toContainText("0 of 2 chosen");
+  await lip.getByRole("checkbox", { name: "Outline 1" }).check();
+  await expect(lip).toContainText("1 of 2 chosen");
+  await lip.getByRole("button", { name: "OK" }).click();
+  await expect(lip).toBeHidden({ timeout: 20_000 });
+  const step = (await state()).timeline.features.at(-1);
+  expect(step.status).toBe("ok");
+  expect(step.params.points).toHaveLength(1);
+});
+
 test("a lip stands out of the scan unless told otherwise", async ({ app }) => {
   await createWithScan(app, "Outside by default");
   const guide = app.getByRole("region", { name: "On the scan" });

@@ -35,6 +35,10 @@ MARKER = ".aerocad-data"
 GB = 10**9
 KEEP_RELEASES = 3
 KEEP_SNAPSHOTS = 3
+# What aerocad_server.verify says when a project opens with other parts than were saved.
+PARTS_DIFFER = re.compile(
+    r"""project \w+: \{'parts': (\d+), 'triangles': \d+\}, expected \{"parts": (?!\1,)\d"""
+)
 
 
 class Problem(Exception):
@@ -50,11 +54,12 @@ def say(message):
     print(f"[{time.strftime('%H:%M:%S')}] {message}", flush=True)
 
 
-def run(*command, timeout=300, **kwargs) -> str:
+def run(*command, timeout=300, codes=(0,), **kwargs) -> str:
+    """The output. With another exit code than these, or with an error that says nothing, a Problem."""
     done = subprocess.run(
         [str(c) for c in command], check=False, capture_output=True, text=True, timeout=timeout, **kwargs
     )
-    if done.returncode:
+    if done.returncode not in codes or (done.returncode and not done.stdout.strip()):
         raise Problem(f"{command[0]} {command[1]} failed: {(done.stderr + done.stdout).strip()[-1500:]}")
     return done.stdout
 
@@ -117,6 +122,9 @@ class Staging:
             *state["history"],
             {"time": time.strftime("%FT%T%z"), "action": action, "commit": commit},
         ]
+        self.write_state(state)
+
+    def write_state(self, state: dict):
         write(self.state_file, json.dumps(state, indent=1), 0o644)
         self.known = self.state
 
@@ -309,14 +317,17 @@ class Staging:
                 for name in ("compose.yaml", "manifest.json", "solver.sh", "aerocad_release.py"):
                     write(target / name, (release.folder / name).read_text(), 0o644)
             release = Release(target)
-            previous = self.state["previous"] if old == release.commit else old
+            # What to return to. After an update that was cut off, that is the version before it.
+            state = self.state
+            before_update = state.get("before") or {k: v for k, v in state.items() if k != "history"}
+            stable = before_update["current"]
+            previous = before_update["previous"] if stable == release.commit else stable
             choices = {
                 "address": self.address,
                 "login": self.login,
                 "port": self.port,
                 "solver": self.solver,
             }
-            before_update = self.state
             if old:
                 self.need_readable_by(release)
                 copy = self.snapshot()
@@ -324,7 +335,14 @@ class Staging:
                 if old != release.commit:
                     choices["snapshot"] = copy.name  # kept until the next update
                 # Before the start: cut off after it, `rollback` must return to this version.
-                self.record("deploy", release.commit, current=release.commit, previous=previous, **choices)
+                self.record(
+                    "deploy",
+                    release.commit,
+                    current=release.commit,
+                    previous=previous,
+                    before=before_update,
+                    **choices,
+                )
             say(f"Starting on {self.address}, {'with' if self.login else 'without'} a login")
             try:
                 self.start(release)
@@ -332,33 +350,37 @@ class Staging:
                 self.show_log()
                 if old:
                     say("That did not start. Going back")
-                    write(self.state_file, json.dumps(before_update, indent=1), 0o644)
-                    self.known = self.state
+                    if old != stable:  # the version that was cut off may have changed the data since
+                        self.need_readable_by(self.release(stable))
+                    self.write_state(before_update | {"history": state["history"]})
                     self.recall()
-                    self.go_back(self.release(old), e)
+                    self.go_back(self.release(stable), e)
                 self.compose(release, "down")
                 raise Problem(f"{e}. Nothing is running, the data is kept in {self.data}") from e
-            if not old:
+            if old:
+                self.write_state({k: v for k, v in self.state.items() if k != "before"})
+            else:
                 self.record("deploy", release.commit, current=release.commit, previous=previous, **choices)
             self.drop_old_releases()
             say(f"Running: commit {release.commit}, open {self.url()}")
             self.update_solver(release)
         self.report_neighbours(before, neighbours)
 
-    def rollback(self):
+    def rollback(self, accept_parts: bool = False):
         with self.lock():
             state = self.state
             need(state["previous"], "There is no previous version")
             current, previous = self.release(state["current"]), self.release(state["previous"])
             self.check_image(previous)
             self.need_readable_by(previous)
-            self.need_opened_by(previous, self.snapshot())
+            self.need_opened_by(previous, self.snapshot(), accept_parts)
             say(f"Going back from {current.commit[:7]} to {previous.commit[:7]}")
             try:
                 self.start(previous)
             except (Problem, subprocess.TimeoutExpired) as e:
                 self.show_log()
                 self.go_back(current, e)
+            self.write_state({k: v for k, v in state.items() if k != "before"})
             self.record("rollback", previous.commit, current=previous.commit, previous=current.commit)
         say(f"Running: commit {previous.commit}, open {self.url()}")
 
@@ -461,8 +483,10 @@ class Staging:
             "from before the update into a new folder and start the old version there (docs/web/deployment.md)",
         )
 
-    def need_opened_by(self, release: Release, folder: Path):
-        """Opens every saved project of a copy in the engine of that release."""
+    def need_opened_by(self, release: Release, folder: Path, accept_parts: bool | None = None):
+        """Opens every saved project of a copy in the engine of that release. An older engine may build a
+        step that failed in the newer one, and then finds another number of parts than was saved. Only
+        that can be accepted, and only by a rollback; damage and projects that do not open cannot."""
         mount = f"type=bind,source={folder},target=/copy,readonly"
         result = json.loads(
             self.once(
@@ -473,11 +497,26 @@ class Staging:
                 "/copy",
                 options=["--mount", mount],
                 timeout=3600,
+                codes=(0, 1),
             )
         )
-        need(result["ok"], f"{release.commit[:7]} cannot open this copy: {result['problems']}")
+        name, problems = release.commit[:7], result["problems"]
+        parts = [p for p in problems if PARTS_DIFFER.match(p)]
+        found = f"{name} cannot open this copy as it was saved: {'; '.join(problems)}"
+        need(len(parts) == len(problems), found)
+        need(
+            accept_parts or not parts,
+            f"{found}. Every project opens, but with other parts than were saved. Look at these projects"
+            + (
+                ". `rollback --accept-parts` goes back all the same, and the saved files stay as they are"
+                if accept_parts is False
+                else ", and save them again when a step that failed there now works"
+            ),
+        )
+        for project in parts:
+            say(f"Accepted: {name} opens {project}")
         for step in result.get("failing", []):
-            say(f"Warning: {release.commit[:7]} cannot rebuild a step of a {step}")
+            say(f"Warning: a step fails in {name}: {step}")
         say(
             f"{release.commit[:7]} opened the copy: {result['opened']} saved projects of {result['projects']}, "
             f"{result['files']} files with matching checksums"
@@ -770,7 +809,13 @@ def main() -> int:
     sub = commands.add_parser("backup")
     sub.add_argument("--repository", help="restic repository, needed the first time")
     sub.add_argument("--rclone-config", type=Path)
-    for name in ("status", "restore-check", "rollback", "set-password"):
+    sub = commands.add_parser("rollback")
+    sub.add_argument(
+        "--accept-parts",
+        action="store_true",
+        help="go back although projects open there with another number of parts",
+    )
+    for name in ("status", "restore-check", "set-password"):
         commands.add_parser(name)
     args = parser.parse_args()
     os.umask(0o022)
@@ -797,6 +842,8 @@ def main() -> int:
             print(json.dumps(staging.status(), indent=1))
         elif args.command == "backup":
             staging.backup(args.repository, args.rclone_config)
+        elif args.command == "rollback":
+            staging.rollback(args.accept_parts)
         else:
             getattr(staging, args.command.replace("-", "_"))()
         return 0

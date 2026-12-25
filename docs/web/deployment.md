@@ -85,6 +85,12 @@ loaded again. What M4 does with a project that was saved by M5:
   the step, and would use **all** outlines if it has to compute it again, for example after an edit of the
   sketch. Do not edit such steps before M5 is back.
 - The file of a saved revision is never changed, so M5 finds it as it was.
+- A lip, fin or trim that lost its outline fails in M5, but M4 builds it from all outlines and finds more
+  parts than were saved. The rollback then stops and names the projects. Look at them; repair the step, or
+  go back all the same with `rollback --accept-parts`. Damaged files and projects that do not open still stop it.
+
+After an update that was cut off, run `status`. Then either repeat the update, which returns to `<old>` when
+`<new>` does not start, or run `rollback`.
 
 ## Other commands
 
@@ -101,7 +107,7 @@ sudo python3 -I /srv/apps/aerocad-staging/releases/<commit>/aerocad_release.py <
 | `status` | Commit, image, health, restarts, snapshots, last actions as JSON |
 | `backup` | Snapshot, then store it in the separate restic repository and check it |
 | `restore-check` | Restore the newest backup into a **new** folder and open every saved project in the engine. After a failure the folder stays in `checks/` |
-| `rollback` | Snapshot, let the previous version open every saved project of that copy, then start it. A second rollback returns |
+| `rollback` | Snapshot, let the previous version open every saved project of that copy, then start it. A second rollback returns. `--accept-parts` goes back although projects open there with another number of parts |
 | `set-password` | Change the password of the page and log every browser out |
 
 The first backup names the target: `backup --repository rclone:<remote>:<folder> --rclone-config <file>`. The

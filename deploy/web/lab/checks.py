@@ -161,9 +161,10 @@ def exercise_solver(job, port):
                 child.kill()
 
 
-def seed(src, port, with_variants=False):
+def seed(src, port, with_variants=False, red=False):
     """Saves a project with a scan. `with_variants`: also a lip made on it, with another thickness in a
-    second variant, which the version before must still open after a rollback."""
+    second variant, which the version before must still open after a rollback. `red`: the lip has lost its
+    outline and is saved as a step that fails."""
     origin = f"http://127.0.0.1:{port}"
 
     def post(path, data):
@@ -185,13 +186,13 @@ def seed(src, port, with_variants=False):
     )
     revision = 0
 
-    def command(**action):
+    def command(lost=False, **action):
         nonlocal revision
         body = {"expectedRevision": revision, "requestId": str(uuid.uuid4()), "command": action}
         state = post(project + "/commands", body)["project"]
         revision = state["revision"]
         failed = [f["name"] for f in state["timeline"]["features"] if f["status"] == "error"]
-        require(not failed, f"Steps of the fixture failed: {failed}")
+        require(bool(failed) == lost, f"Failed steps of the fixture: {failed}")
         return state
 
     scan = command(action="import", asset=asset["id"])["parts"][0]
@@ -214,6 +215,10 @@ def seed(src, port, with_variants=False):
         command(action="duplicate_variant", name="Thicker")
         command(action="edit_feature", id=made, feature=feature("lip * 2"))
         command(action="toggle_variant")
+        if red:
+            away = feature(2)
+            away["params"]["points"] = [[500, 500]]
+            command(lost=True, action="edit_feature", id=made, feature=away)
     post(project + "/save", {"expectedRevision": revision})
 
 
@@ -280,7 +285,14 @@ def rehearse(job, src):
         # With the installed tool, as on the server: the bundle is gone there after an update. The
         # version before opens a copy of every project first.
         installed = root / "releases" / src.name
-        release("rollback", tool=installed)
+        # A version that does not know chosen outlines builds the lip that failed here, so it finds a part
+        # more than was saved. That must not leave the operator without a way back.
+        seed(src, port, with_variants=True, red=True)
+        try:
+            release("rollback", tool=installed)
+        except sp.CalledProcessError:
+            verify(bundle)
+            release("rollback", "--accept-parts", tool=installed)
         verify(old)
         release("rollback", tool=installed)
         verify(bundle)

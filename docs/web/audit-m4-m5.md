@@ -24,6 +24,8 @@ reproduction. The tests ran against the unmodified M5 first and had to fail, the
 | New browser tests on unmodified M5 | test-only | 27 failed, job `20261225T162917-a335506730`; two of them, about outlines, for a wrong reason, see the next row |
 | These two, corrected, on unmodified M5 | test-only | both failed because the part moved to another outline (CAD-416), job `20261225T165913-c2bfd82ea5` |
 
+| Sharpness test, on unmodified M5 | test-only | failed as expected, job `20261225T172324-b777ef004b` |
+
 So M5 passed every check it had, and still had problems that lose work. Tests of single workflows did not
 cover long sessions, big fits, copies, two windows and edits of earlier steps.
 
@@ -83,9 +85,17 @@ only ran against the corrections.
 | Issue | Priority | Problem |
 |---|---|---|
 | [CAD-423](https://kozucharkadiusz.atlassian.net/browse/CAD-423) | High | After `ship --apply` the server had no tool for rollback, status or backup |
+| [CAD-446](https://kozucharkadiusz.atlassian.net/browse/CAD-446) | High | One saved project with a failing step could stop the rollback or the update of the whole server |
 | [CAD-439](https://kozucharkadiusz.atlassian.net/browse/CAD-439) | Medium | An interrupted update rolled back to the wrong version; failing steps and the rehearsed version were not checked |
 
 Each issue has the reproduction, the correction and the names of its tests.
+
+### Found in the corrections themselves
+
+A last read of the changes of this audit, by a reviewer without its conclusions but on the same side, found three
+defects. They are corrected: the refused rollback (CAD-446), a lip whose lost outline could not be replaced in
+the browser when the sketch has several (CAD-416), and a repeated update that did not return to the version
+before (CAD-439).
 
 ## Not corrected
 
