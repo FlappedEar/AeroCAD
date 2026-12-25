@@ -150,9 +150,9 @@ divSchemes
     div(phi,omega) bounded Gauss upwind;
     div((nuEff*dev2(T(grad(U))))) Gauss linear;
 }
-laplacianSchemes { default Gauss linear corrected; }
+laplacianSchemes { default Gauss linear limited corrected 0.5; }
 interpolationSchemes { default linear; }
-snGradSchemes { default corrected; }
+snGradSchemes { default limited corrected 0.5; }
 wallDist { method meshWave; }
 """)
     write("system/fvSolution", """
@@ -207,20 +207,26 @@ def solve(path, angle, steps):
     case(angle, steps)
     check = execute("checkMesh")
     print(check[-850:], flush=True)
-    if "Mesh OK." not in check:
-        raise ValueError("Mesh gate failed")
+    # The published C-grid joins a y+ wall spacing to a 500-chord wake. Preserve the
+    # original cells for this diagnostic. Never treat a stretched grid as a clean pass.
+    defects = [line.strip() for line in check.splitlines() if "***" in line]
+    if "Mesh OK." not in check and not (
+        "Failed 1 mesh checks." in check and len(defects) == 1 and "High aspect ratio cells" in defects[0]
+        and "Cell volumes OK" in check and "Face pyramids OK" in check and "Non-orthogonality check OK" in check
+    ):
+        raise ValueError("Unexpected mesh defect")
     log = execute("simpleFoam")
     residuals = dict(re.findall(r"Solving for (\w+), Initial residual = ([^,]+)", log))
     table = Path("postProcessing/forceCoeffs/0/coefficient.dat").read_text().splitlines()
-    header = next(row[1:].split() for row in table if row.startswith("# Time"))
+    header = next(row[1:].split() for row in table if re.match(r"#\s*Time\s", row))
     data = [list(map(float, row.split())) for row in table if row.strip() and not row.startswith("#")]
     if len(data) < 50 or not all(math.isfinite(x) for row in data for x in row):
         raise ValueError("Insufficient or invalid force history")
-    result = {"grid": path.name, "cells": cells, "angle": angle, "steps": len(data),
+    result = {"meshWarnings": defects, "grid": path.name, "cells": cells, "angle": angle, "steps": len(data),
               "residuals": residuals, "converged": "solution converged" in log,
               "continuity": re.findall("sum local = ([^,]+)", log)[-1]}
     for field, ref in zip(("Cl", "Cd"), REFERENCE[angle]):
-        tail = [row[header.index(field)] for row in data[-len(data)//5:]]
+        tail = [row[header.index(field)] for row in data[-(len(data)//5):]]
         mean = statistics.mean(tail)
         result[field] = {"mean": mean, "band": max(tail) - min(tail), "ref": ref, "errorPct": 100*(mean/ref - 1)}
     print("GMK-NACA", json.dumps(result), flush=True)
