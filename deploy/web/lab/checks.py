@@ -216,9 +216,7 @@ def seed(src, port, with_variants=False, red=False):
         command(action="edit_feature", id=made, feature=feature("lip * 2"))
         command(action="toggle_variant")
         if red:
-            away = feature(2)
-            away["params"]["points"] = [[500, 500]]
-            command(lost=True, action="edit_feature", id=made, feature=away)
+            command(lost=True, action="delete_curves", sketch=sketch, curves=[0, 1, 2, 3])
     post(project + "/save", {"expectedRevision": revision})
 
 
