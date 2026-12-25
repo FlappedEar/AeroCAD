@@ -54,6 +54,33 @@ changes anything.
 Running it again with the same bundle keeps the container and the data; it only takes another snapshot. Another
 build of the installed commit is refused, because its image would replace the one to go back to.
 
+## Prepared M5 and M6 update
+
+Use the reviewed, combined Web commit and its full build from the installed M4 version.
+Run `deploy/web/remote gmk ship "$job" "$sha"` first. Add `--prepare` to keep a private
+copy under the operator's home directory on GMK. Both commands leave staging untouched.
+The preparation prints the installer checksum and a single operator command for that copy.
+The package survives lab cleanup. Keep it private and retain the independent release receipt.
+
+Schedule a quiet window. Everyone saves and closes their tabs and stops submitting work.
+Keep a separate copy of irreplaceable solver jobs. Confirm the configured off-host restic
+target and the separately stored key. Avoid another deployment until this one finishes.
+Run from a persistent terminal with interactive sudo.
+
+The installer checks the package, exact previous commit, API readiness, unsaved count,
+solver and queue. It takes a fresh backup and restores **that snapshot ID** into a new
+folder. It opens the saved projects in the installed engine. It rechecks the installation,
+verifies a copy with the new engine and checks for new work before switching images.
+It preserves the address, login and solver settings. These are point-in-time checks.
+Do not reopen tabs until the operator has checked the result.
+
+On success confirm the commit, previous version, image and solver health, then reload
+the application. Check the existing run inventory and make a disposable smoke-test project.
+On interruption or a failed post-start check use `status` first. The new image may already
+be running. Use the installed candidate tool for rollback. M4 must open M5/M6 variants
+read-only. Keep the saved revisions and solver job directory in place for the return.
+Review every reported discrepancy. The command never opts into `--accept-parts`.
+
 ## Update to M5, step by step
 
 The person at the server does this; nobody else may restart staging. `<new>` is the audited commit,
@@ -105,8 +132,9 @@ sudo python3 -I /srv/apps/aerocad-staging/releases/<commit>/aerocad_release.py <
 |---|---|
 | `preflight <bundle>` | Only the checks |
 | `status` | Commit, image, health, restarts, snapshots, last actions as JSON |
-| `backup` | Snapshot, then store it in the separate restic repository and check it |
-| `restore-check` | Restore the newest backup into a **new** folder and open every saved project in the engine. After a failure the folder stays in `checks/` |
+| `update <bundle> --previous <SHA>` | Guarded update with backup, verified restore by ID and post-start checks |
+| `backup` | Snapshot, store in restic, verify the returned ID and report that full ID |
+| `restore-check [--snapshot <ID>]` | Restore and verify that snapshot, defaulting to the latest staging backup, in a **new** folder. Open every saved project in the engine. After a failure the folder stays in `checks/` |
 | `rollback` | Snapshot, let the previous version open every saved project of that copy, then start it. A second rollback returns. `--accept-parts` goes back although projects open there with another number of parts |
 | `set-password` | Change the password of the page and log every browser out |
 

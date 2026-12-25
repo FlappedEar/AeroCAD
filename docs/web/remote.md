@@ -75,9 +75,11 @@ the standard seed workflow.
 
 The lab keeps the M4 project ID separate from two modelling projects. One holds two
 lip thicknesses and participates in the backup. The second loses a selected outline
-after the backup. During the rollback rehearsal the controller may accept a part-count
-difference only for that second project. An unexpected mismatch stops the rehearsal.
-This exception applies only to the isolated lab.
+after the backup. The M4 rehearsal must first refuse the part-count difference for that
+second project alone. An unexpected success or mismatch stops the rehearsal. Only the
+isolated lab may retry automatically. M4 opens the saved lip read-only. On return the
+lab switches A/B/A in both modelling projects and compares their geometry, metadata,
+timelines, variants and the failed step with the states captured before saving.
 
 The standalone Chromium suite skips the installed migration and solver scenarios. Full builds run that case
 separately against the deployed lab image. The test closes the browser, restarts the server
@@ -85,7 +87,7 @@ and checks the original run survived exactly once. M6 also runs a matched second
 Retrieve each public PNG with `screenshot JOB --view NAME`. Valid names are `tunnel`, `result`,
 `residuals`, `pressure`, `velocity`, `tracks`, `loads` and `comparison`. The M6 audit adds `legacy`,
 `history`, `assembly`, `restored`, `refusal`, `narrow`, `scale`, `limits`, `records` and `loading`.
-Only the original reproduction job has `stale`.
+Only the original reproduction job has `stale`. The combined suite also captures `outline`.
 The browser requests restarts via a marker file. It has no Docker socket.
 An example from the public fixture on CAD-327 follows.
 
@@ -117,6 +119,13 @@ The image travels between accounts on GMK. Only code, receipts and checksums cro
 The installer uses the existing staging settings, checks the image layers and verifies the
 running revision and image against the loaded image. Docker's containerd and overlay2 stores
 may display different identifiers for the same archive. Keep the original job receipt.
+
+For a durable operator handoff, add `--prepare` to the verification command above.
+It copies the image on GMK and takes the deployment files from trusted Git objects.
+The private directory contains the tested bundle, receipt and a script with pinned
+checksums. Preparation runs only `install --verify`. See the [operator procedure](deployment.md#prepared-m5-and-m6-update)
+before using the printed command. Preparation does not use sudo on staging and cannot
+be combined with `ship --apply`.
 
 A different build of the same installed SHA can conflict with rollback protection.
 Use a new commit. If an artifact has expired, test again and record the replacement job.

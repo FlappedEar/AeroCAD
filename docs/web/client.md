@@ -181,10 +181,12 @@ and root fillet. Increase the count to set the spacing, or mirror across a symme
 Check the preview and warnings, especially where a fillet has to shrink.
 
 Both tools start from the selected or most recent sketch. *On the scan* offers the one that the sketch is for,
-or to draw one that lies on the scan. All closed outlines start selected, and while all are, outlines that
-you draw later belong to the part too. Click in the view or use the outline list to choose some: these
-stay chosen by their place when others are added. When one is moved away from its place, the step turns red;
-choose again. Each outline shows its area in mm². The result follows the surface recorded by the sketch. *Cancel* discards the preview. *OK* adds one
+or to draw one that lies on the scan. By default the part includes every outline, including those you
+draw later. Click in the view or use the list to select specific outlines. They stay selected by their
+position. If you delete the other outlines and edit only the thickness, new outlines still stay out.
+To include future outlines again, clear the selection and select all outlines. If an outline moves
+away from its selected point, the step turns red. Choose again. Each outline shows its area in mm².
+The result follows the surface recorded by the sketch. *Cancel* discards the preview. *OK* adds one
 timeline step, including any repeated fins. Double-click the step to change its dimensions.
 
 
@@ -205,7 +207,9 @@ trim step to change the selection. Use *Offset or thicken* on the result to add 
 3. Correct the design or acknowledge the displayed warnings before downloading. Steps of the timeline that
    failed or are rolled back are among them, because the file lacks what they make. A change to the
    selection, format or project requires a fresh check. The file is named after the part and, when
-   there are several variants, after the variant. Save the project independently.
+   there are several variants, after the variant. For long or ambiguous names the browser uses
+   a shorter filename with the variant number, for example `v2 - Deflector - B.stl`.
+   Save the project independently.
 4. Create an empty project for each file. Import STL in millimetres. STEP includes its units.
    Compare the three dimensions against the source. The Web trial allows at most 0.1 mm per axis.
    Check the imported part for a watertight mesh and, for STEP, a valid B-rep.
