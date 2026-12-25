@@ -98,7 +98,7 @@ def grid(path):
     return (ni - 1) * (nj - 1)
 
 
-def case(angle, steps):
+def case(angle, steps, fixed_steps, low_re):
     alpha = math.radians(angle)
     c, s = math.cos(alpha), math.sin(alpha)
     u = 50
@@ -120,6 +120,26 @@ writeInterval {steps};
 writePrecision 10;
 functions
 {{
+    yPlus
+    {{
+        type yPlus;
+        libs (fieldFunctionObjects);
+        executeControl writeTime;
+        writeControl writeTime;
+        useWallFunction false;
+    }}
+    forces
+    {{
+        type forces;
+        libs (forces);
+        writeControl timeStep;
+        writeInterval 1;
+        log no;
+        patches (foil);
+        rho rhoInf;
+        rhoInf 1.205;
+        CofR (0.25 0 0);
+    }}
     forceCoeffs
     {{
         type forceCoeffs;
@@ -155,6 +175,7 @@ interpolationSchemes { default linear; }
 snGradSchemes { default limited corrected 0.5; }
 wallDist { method meshWave; }
 """)
+    stop = "" if fixed_steps else 'residualControl { p 1e-5; U 1e-6; "(k|omega)" 1e-6; }'
     write("system/fvSolution", """
 solvers
 {
@@ -164,10 +185,10 @@ solvers
 SIMPLE
 {
     nNonOrthogonalCorrectors 1;
-    residualControl { p 1e-5; U 1e-6; "(k|omega)" 1e-6; }
+    STOP
 }
 relaxationFactors { fields { p 0.3; } equations { U 0.7; k 0.6; omega 0.6; } }
-""")
+""".replace("STOP", stop))
     for field, dims, value, wall in [
         ("U", "0 1 -1", f"({c*u} {s*u} 0)", "noSlip"),
         ("p", "0 2 -2", "0", "zeroGradient"),
@@ -181,12 +202,16 @@ relaxationFactors { fields { p 0.3; } equations { U 0.7; k 0.6; omega 0.6; } }
             far, outlet = "zeroGradient", "fixedValue"
         if field == "nut":
             far = outlet = "calculated"
+        wall_value = "$internalField"
+        if low_re and field in ("k", "nut"):
+            wall = "fixedValue" if field == "k" else "nutLowReWallFunction"
+            wall_value = "uniform 0"
         write("0/" + field, f"""
 dimensions [{dims} 0 0 0 0];
 internalField uniform {value};
 boundaryField
 {{
-    foil {{ type {wall}; value $internalField; }}
+    foil {{ type {wall}; value {wall_value}; }}
     far {{ type {far}; value $internalField; }}
     outlet {{ type {outlet}; value $internalField; }}
     sides {{ type empty; }}
@@ -202,9 +227,9 @@ def execute(binary):
     return output
 
 
-def solve(path, angle, steps):
+def solve(path, angle, steps, fixed_steps, low_re):
     cells = grid(path)
-    case(angle, steps)
+    case(angle, steps, fixed_steps, low_re)
     check = execute("checkMesh")
     print(check[-850:], flush=True)
     # The published C-grid joins a y+ wall spacing to a 500-chord wake. Preserve the
@@ -248,7 +273,37 @@ def solve(path, angle, steps):
         tail = [row[header.index(field)] for row in data[-(len(data)//5):]]
         mean = statistics.mean(tail)
         result[field] = {"mean": mean, "band": max(tail) - min(tail), "ref": ref, "errorPct": 100*(mean/ref - 1)}
-    print("GMK-NACA", json.dumps(result), flush=True)
+    last_time = int(re.findall(r"(?m)^Time = (\d+)\s*$", log)[-1])
+    if [row[0] for row in data] != list(range(1, last_time + 1)) or (fixed_steps and last_time != steps):
+        raise ValueError("Load coverage differs from solver time")
+    forces = Path("postProcessing/forces/0/force.dat").read_text().splitlines()
+    names = next(row[1:].split() for row in forces if re.match(r"#\s*Time\s", row))
+    values = {row[0]: row for line in forces if line.strip() and not line.startswith("#")
+              for row in [list(map(float, line.split()))]}
+    if sorted(values) != [row[0] for row in data]:
+        raise ValueError("Force and coefficient times differ")
+    alpha = math.radians(angle)
+    c, s = math.cos(alpha), math.sin(alpha)
+
+    def project(row, kind, x, y):
+        return (x * row[names.index(kind + "_x")] + y * row[names.index(kind + "_y")]) / (0.5 * 1.205 * 50**2 * 0.1)
+
+    tail = [values[row[0]] for row in data[-(len(data)//5):]]
+    for field, x, y in (("Cd", c, s), ("Cl", -s, c)):
+        for kind in ("pressure", "viscous"):
+            result[field][kind] = statistics.mean(project(row, kind, x, y) for row in tail)
+        split = result[field]["pressure"] + result[field]["viscous"]
+        if not math.isclose(split, result[field]["mean"], abs_tol=1e-7):
+            raise ValueError(f"{field} force mismatch {split} vs {result[field]}")
+        result[field]["last"] = data[-1][header.index(field)]
+        result[field]["previousMean"] = statistics.mean(
+            row[header.index(field)] for row in data[-2*len(tail):-len(tail)])
+    wall = Path("postProcessing/yPlus/0/yPlus.dat").read_text()
+    result["yPlus"] = list(map(float, next(row.split()[-3:] for row in reversed(wall.splitlines())
+                                          if "foil" in row)))
+    result.update(fixedSteps=fixed_steps, lowReWall=low_re,
+                  meshDetail=[line.strip() for line in check.splitlines() if "non-orthog" in line.lower()])
+    print("GMK-NACA", json.dumps(result, allow_nan=False), flush=True)
 
 
 if __name__ == "__main__":
@@ -256,10 +311,12 @@ if __name__ == "__main__":
     parser.add_argument("grid", type=Path)
     parser.add_argument("--angle", type=float, choices=REFERENCE, default=4.04)
     parser.add_argument("--steps", type=int, default=1800)
+    parser.add_argument("--fixed-steps", action="store_true")
+    parser.add_argument("--low-re", action="store_true")
     args = parser.parse_args()
     if os.environ.get("WM_PROJECT_VERSION") != "v2506":
         raise RuntimeError("Run inside the GMK OpenFOAM v2506 lab")
     source = args.grid.resolve()
     with tempfile.TemporaryDirectory() as work:
         os.chdir(work)
-        solve(source, args.angle, args.steps)
+        solve(source, args.angle, args.steps, args.fixed_steps, args.low_re)

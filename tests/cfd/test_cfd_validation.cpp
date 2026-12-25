@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <random>
 #include <sstream>
@@ -166,7 +167,42 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
         source.partName = "ahmed-25";
         source.label = level;
         const auto started = std::chrono::steady_clock::now();
-        const std::string id = runs.start(g, s, source);
+        // The lab isolates a change of surface spacing from the rest of the medium
+        // policy. Keep the application preset and its acceptance run untouched.
+        const char* probe = std::getenv("AEROCAD_VALIDATION_PROBE");
+        const std::string id = probe ? runs.prepare(g, s, source) : runs.start(g, s, source);
+        if (probe) {
+            REQUIRE(*env.recommended == cfd::Backend::Local);
+            const auto dir = tmp.path() / id;
+            auto replace = [&](const char* file, const std::string& before, const std::string& after) {
+                const auto path = dir / "system" / file;
+                std::ifstream input(path);
+                std::string text(std::istreambuf_iterator<char>(input), {});
+                const auto at = text.find(before);
+                REQUIRE(at != std::string::npos);
+                text.replace(at, before.size(), after);
+                std::ofstream(path) << text;
+            };
+            replace("controlDict", "functions\n{", "functions\n{\n"
+                    "    yPlus { type yPlus; libs (fieldFunctionObjects); writeControl writeTime; "
+                    "executeControl writeTime; useWallFunction false; }");
+            if (std::string_view(probe) == "surface") {
+                REQUIRE(level == "medium");
+                replace("snappyHexMeshDict", "part { level (4 5)", "part { level (5 6)");
+                replace("snappyHexMeshDict", "part.eMesh\"; level 5", "part.eMesh\"; level 6");
+            }
+            auto proc = cfd::Process::start({"/bin/bash", "-c", ". \"$1\" && exec ./Allrun", "probe",
+                                             env.openfoamBashrc.string()}, dir, dir / "log.probe");
+            while (proc.running() && std::chrono::steady_clock::now() - started < std::chrono::minutes(30))
+                std::this_thread::sleep_for(std::chrono::seconds(1));
+            if (proc.running())
+                proc.terminate(true);
+            REQUIRE(proc.exitCode() == 0);
+            std::ifstream yPlus(dir / "postProcessing/yPlus/0/yPlus.dat");
+            for (std::string line; std::getline(yPlus, line);)
+                if (line.find("part") != std::string::npos || line.find("ground") != std::string::npos)
+                    std::cout << "GMK-WALL " << level << " " << probe << " " << line << std::endl;
+        }
         auto st = runs.status(id);
         while (st->state == cfd::RunState::Running &&
                std::chrono::steady_clock::now() - started < std::chrono::hours(6)) {
@@ -180,9 +216,11 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
         const auto r = runs.results(id);
         const auto& sum = r.at("summary");
         const auto& q = r.at("quality");
+        INFO(r.at("finalResults").dump());
+        REQUIRE(r.at("finalResults").at("available").get<bool>());
         const double cd = sum.at("cd").get<double>();
         const double cl = sum.at("cl").get<double>();
-        std::cout << "GMK-AHMED " << nlohmann::json{{"domainScale", s.domainScale}, {"level", level},
+        std::cout << "GMK-AHMED " << nlohmann::json{{"probe", probe ? probe : "preset"}, {"domainScale", s.domainScale}, {"level", level},
                          {"domain", r.at("conditions").at("domain")}, {"summary", sum}, {"quality", q}}.dump()
                   << std::endl;
         std::cout << "Ahmed 25 deg, " << level << " mesh: Cd " << cd << ", Cl " << cl << ", drag "
@@ -192,7 +230,7 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
                   << "  quality: " << q.dump() << "\n";
 
         // Acceptance criteria (docs/cfd-validation.md), medium mesh only.
-        if (level == "medium" && s.domainScale == 1.0) {
+        if (level == "medium" && s.domainScale == 1.0 && !probe) {
             CHECK(cd >= 0.251);
             CHECK(cd <= 0.339);
             CHECK(q.at("status").get<std::string>() == "ok");

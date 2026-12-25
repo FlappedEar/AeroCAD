@@ -311,6 +311,10 @@ def study(job, src):
         for levels, scale in (("coarse,medium,medium", "1"), ("medium", "1.5")):
             run(*job.container(image, "env", "AEROCAD_VALIDATION_MESH=" + levels,
                                "AEROCAD_VALIDATION_DOMAIN=" + scale, "/usr/bin/test_cfd_validation", "[validation]"))
+        if "AEROCAD_VALIDATION_PROBE" in (src / "tests/cfd/test_cfd_validation.cpp").read_text():
+            for levels, probe in (("coarse,medium", "wall"), ("medium", "surface")):
+                run(*job.container(image, "env", "AEROCAD_VALIDATION_MESH=" + levels,
+                                   "AEROCAD_VALIDATION_PROBE=" + probe, "/usr/bin/test_cfd_validation", "[validation]"))
     with job.step("naca-grids"):
         # Only the three fixed files are used. No archive paths become host paths.
         url = "https://www.nasa.gov/wp-content/uploads/2026/02/naca0012-grids.zip"
@@ -345,10 +349,16 @@ ENV HOME=/tmp
 COPY deploy/web/lab/naca.py /tmp/naca.py
 ENTRYPOINT ["/bin/bash","-c"]
 """)
-        for size, angle in (("113-33", 4.04), ("225-65", 4.04), ("449-129", 4.04), ("225-65", 10.12)):
+        cases = [("113-33", 4.04, ""), ("225-65", 4.04, ""), ("225-65", 10.12, ""), ("449-129", 4.04, "")]
+        if "--fixed-steps" in (src / "deploy/web/lab/naca.py").read_text():
+            # Same inputs, disable only residual termination to expose drift. Repeat
+            # with a low-Re wall condition at the same cap as a separate sensitivity.
+            cases[3:3] = [("225-65", 10.12, "--fixed-steps --steps 3200" + wall)
+                          for wall in ("", " --low-re")]
+        for size, angle, options in cases:
             path = job.work / ("n0012_" + size + ".p2dfmt")
             # A reference sample can miss convergence. naca.py records it as such.
             run("docker", "run", "--rm", "--label", "aerolab=" + job.key, "--network", "none",
                 "--cpus", "2", "--memory", "3g", "--pids-limit", "384", "-v", f"{path}:/tmp/{path.name}:ro",
                 tag, "source /usr/lib/openfoam/openfoam2506/etc/bashrc > /dev/null && "
-                f"python3 naca.py {path.name} --angle {angle}", timeout=1300)
+                f"python3 naca.py {path.name} --angle {angle} {options}", timeout=1300)
