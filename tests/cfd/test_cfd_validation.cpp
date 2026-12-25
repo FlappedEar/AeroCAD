@@ -160,6 +160,8 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
                                                  {"groundMoving", false},
                                                  {"groundHeight", 0.0},
                                                  {"referenceArea", 0.112}});
+        if (const char* scale = std::getenv("AEROCAD_VALIDATION_DOMAIN"))
+            s.domainScale = std::stod(scale);
         cfd::RunSource source;
         source.partName = "ahmed-25";
         source.label = level;
@@ -180,6 +182,9 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
         const auto& q = r.at("quality");
         const double cd = sum.at("cd").get<double>();
         const double cl = sum.at("cl").get<double>();
+        std::cout << "GMK-AHMED " << nlohmann::json{{"domainScale", s.domainScale}, {"level", level},
+                         {"domain", r.at("conditions").at("domain")}, {"summary", sum}, {"quality", q}}.dump()
+                  << std::endl;
         std::cout << "Ahmed 25 deg, " << level << " mesh: Cd " << cd << ", Cl " << cl << ", drag "
                   << sum.at("dragN").get<double>() << " N, cells " << q.value("cells", nlohmann::json()).dump()
                   << ", quality " << q.at("status").get<std::string>() << ", iterations "
@@ -187,10 +192,10 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
                   << "  quality: " << q.dump() << "\n";
 
         // Acceptance criteria (docs/cfd-validation.md), medium mesh only.
-        if (level == "medium") {
+        if (level == "medium" && s.domainScale == 1.0) {
             CHECK(cd >= 0.251);
             CHECK(cd <= 0.339);
-            CHECK(q.at("status").get<std::string>() != "warning");
+            CHECK(q.at("status").get<std::string>() == "ok");
             CHECK(cl > 0.0);
         }
     }

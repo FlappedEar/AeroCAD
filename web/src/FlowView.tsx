@@ -66,6 +66,7 @@ export function FlowView({ project, a, b, close }: { project: string; a: Study; 
   const title = b ? "A/B · surface pressure" : "Flow inspection";
   function changeMode(value: string) {
     setMode(value);
+    if (value === "surface" && !opacity) setOpacity(1);
     const s = fields.sections?.find(s => s.axis === value);
     setIndex(s ? Math.max(0, s.positions.findIndex(p => p.index === s.defaultIndex)) : 0);
     setManual(null);

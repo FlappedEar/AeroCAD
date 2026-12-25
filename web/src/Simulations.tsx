@@ -17,6 +17,7 @@ import {
   type TunnelPlan,
   type Solver,
 } from "./api";
+import { CompareRuns, exportStudy } from "./Comparison";
 import { FlowView } from "./FlowView";
 import { RunChecks } from "./RunChecks";
 import { HistoryPlot } from "./HistoryPlot";
@@ -146,6 +147,7 @@ export function Simulations(props: {
       {warnings.map((w) => <p key={w} className="warning" role="status">{w}</p>)}
 
       <h2>Runs</h2>
+      <CompareRuns project={project.id} runs={runs} onError={onError} />
       {runs.length === 0 && <p className="muted">None yet</p>}
       <ul>
         {runs.map((run) => (
@@ -239,6 +241,7 @@ function Details({ project, run, onError }: { project: string; run: Run; onError
           repeat an important one with a finer mesh.
         </p>
       )}
+      {results && <button onClick={() => exportStudy({run, results})}>Save run</button>}
       <button onClick={() => simulationLog(project, run.id).then(setLog).catch(onError)}>Show log</button>
       {log !== null && <pre tabIndex={0}>{log || "No log yet"}</pre>}
     </div>

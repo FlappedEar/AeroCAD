@@ -22,17 +22,21 @@ function samples(history: RunHistory, metric: Metric) {
   });
 }
 
-export function HistoryPlot({ history, provisional }: { history: RunHistory; provisional: boolean }) {
+export function HistoryPlot({ history, provisional, other }: {
+  history: RunHistory; provisional: boolean; other?: RunHistory;
+}) {
   const [selected, setSelected] = useState<Metric>("dragN");
   const [at, setAt] = useState<number | null>(null);
   const available = metrics.filter((key) => samples(history, key).length > 0);
   const metric = available.includes(selected) ? selected : available[0];
   if (!metric) return <p className="muted">No force or coefficient samples yet.</p>;
   const series = samples(history, metric);
-  const first = series[0]!.t;
-  const last = series.at(-1)!.t;
-  const lo = Math.min(...series.map((p) => p.value));
-  const hi = Math.max(...series.map((p) => p.value));
+  const alternate = other ? samples(other, metric) : [];
+  const all = [...series, ...alternate];
+  const first = Math.min(...all.map(p => p.t));
+  const last = Math.max(...all.map(p => p.t));
+  const lo = Math.min(...all.map((p) => p.value));
+  const hi = Math.max(...all.map((p) => p.value));
   const x = (t: number) => first === last ? 174 : 64 + (t - first) * 220 / (last - first);
   const y = (v: number) => lo === hi ? 62 : 110 - (v - lo) * 96 / (hi - lo);
   const nearest = (t: number) => series.reduce((a, b) => Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a);
@@ -62,13 +66,17 @@ export function HistoryPlot({ history, provisional }: { history: RunHistory; pro
         {first !== last && <text x="284" y="130" textAnchor="end">{last}</text>}
         <path d={series.map((p, i) =>
           `${series[i - 1]?.i === p.i - 1 ? "L" : "M"}${x(p.t)},${y(p.value)}`).join(" ")} />
+        {alternate.length > 0 && <path style={{ stroke: "#d97b20", strokeDasharray: "4 2" }}
+          d={alternate.map((p, i) => (alternate[i-1]?.i === p.i-1 ? "L" : "M") + x(p.t) + "," + y(p.value)).join(" ")} />}
         {series.map((p) => <circle key={p.i} cx={x(p.t)} cy={y(p.value)} r={p === current ? 4 : 1.4} />)}
       </svg>
       <input type="range" min={0} max={series.length - 1} step={1} value={series.indexOf(current)}
         aria-label="History sample" aria-valuetext={reading}
         onChange={(e) => setAt(series[Number(e.target.value)]!.t)} />
       <div className="row">
-        <output>{reading}</output>
+        <output>{other ? "A · " : ""}{reading}
+          {other && " · B " + (alternate.some(p => p.t === current.t)
+            ? tick(alternate.find(p => p.t === current.t)!.value) + unit : "no sample at this iteration")}</output>
         <button type="button" onClick={() => setAt(null)}>Latest</button>
       </div>
     </section>

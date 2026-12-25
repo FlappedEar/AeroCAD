@@ -177,3 +177,19 @@ with kinematic pressure. The viewer multiplies by dynamic pressure for Pa.
 Only the written wind-axis planes are selectable. Vectors are subsampled. Animated
 markers traverse the solver polylines using segment length and mean endpoint speed.
 Playback is scaled for visibility and illustrates steady flow, without a transient solve.
+
+## Match two designs
+
+Save A, solve it, duplicate the M5 variant and change the component in B.
+Select the primary body again and add any other measured bodies. Select **Match
+conditions to** and the finished A run. This reuses the actual frame, background
+spacing, domain, reference area and length, floor and solver settings. Local surface
+refinement follows each shape. An assembly that crosses the reference floor or
+outgrows its tunnel must use a new baseline.
+
+Choose A and B in **Compare runs**. The report checks both resolved cases, including
+the frame, solver and build. A mismatch suppresses deltas and pressure comparison.
+A match only establishes common inputs. Review warnings, swings and mesh sensitivity.
+Use the same pressure range and camera for both maps. Export a signed-difference CSV,
+a Markdown report or JSON with the two histories and case evidence. Percentages use
+the magnitude of A as denominator. Zero baselines leave the percentage blank.

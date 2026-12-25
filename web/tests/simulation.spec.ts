@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { existsSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createWithScan, expect, newSession, part, save, test } from "./server";
 
@@ -114,6 +114,59 @@ test("a real run goes on without the browser and through a restart of the server
   await later.screenshot({ path: test.info().outputPath("tracks.png") });
   await view.getByText("Pause particles").click();
   await view.getByRole("button", { name: "Close", exact: true }).click();
+  // Duplicate the M5 design, include a second physical body and freeze the reference tunnel.
+  await later.getByRole("button", { name: "Close wind tunnel" }).click();
+  await later.getByRole("button", { name: "Duplicate variant" }).click();
+  await expect(later.getByLabel("Active variant")).toHaveValue("2");
+  await later.evaluate(async () => {
+    const path = "/api/v1/projects/" + location.hash.split("/").at(-1);
+    const project = await (await fetch(path)).json();
+    const box = project.parts[0].bounds;
+    const corner = [(box.min[0] + box.max[0]) / 2 - 70, box.min[1] - 45, box.min[2]];
+    const response = await fetch(path + "/commands", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ expectedRevision: project.revision, requestId: crypto.randomUUID(),
+        command: { action: "add_feature", feature: { type: "box", params: { corner, size: [140, 30, 18] } } } }),
+    });
+    if (!response.ok) throw new Error(await response.text());
+  });
+  await expect(part(later)).toHaveCount(2);
+  await part(later).first().click();
+  await open(later);
+  await later.getByText("Include other bodies in forces").click();
+  await later.locator('input[name="include"]').check();
+  await later.getByLabel("Match conditions to").selectOption({ index: 1 });
+  await later.getByLabel("Label", { exact: true }).fill("Deflector");
+  await later.getByRole("button", { name: "Run dome_scan" }).click();
+  await expect(run).toHaveCount(2);
+  await expect(run.first()).toHaveAttribute("data-state", "finished", { timeout: 180_000 });
+  await later.getByRole("button", { name: "Compare runs" }).click();
+  const report = later.getByRole("dialog", { name: "Aerodynamic comparison" });
+  await expect(report).toContainText("Matched conditions");
+  await expect(report).toContainText("B · Deflector");
+  await expect(report.locator("svg path")).toHaveCount(2);
+  await later.screenshot({ path: test.info().outputPath("loads.png") });
+  for (const name of ["Download CSV", "Save report", "Save results"]) {
+    const file = later.waitForEvent("download");
+    await report.getByRole("button", { name }).click();
+    const download = await file;
+    expect(await download.failure()).toBeNull();
+    if (name === "Save results") {
+      const pair = JSON.parse(readFileSync((await download.path())!, "utf8"));
+      expect(pair.a.run.members).toHaveLength(1);
+      expect(pair.b.run.members).toHaveLength(2);
+      expect(pair.b.run.match).toBe(pair.a.run.id);
+      expect(pair.b.results.conditions.domain).toEqual(pair.a.results.conditions.domain);
+      expect(pair.b.results.conditions.geometryHash).not.toEqual(pair.a.results.conditions.geometryHash);
+      expect(pair.rows[0].delta).toBeCloseTo(pair.b.results.summary.dragN - pair.a.results.summary.dragN, 8);
+      console.log("Matched public assembly", JSON.stringify(pair.rows));
+    }
+  }
+  await report.getByRole("button", { name: "Compare pressure" }).click();
+  const maps = later.getByRole("dialog", { name: "A/B · surface pressure" });
+  await expect(maps.locator("canvas")).toBeVisible();
+  await maps.getByRole("button", { name: "Fit view" }).click();
+  await later.screenshot({ path: test.info().outputPath("comparison.png") });
   await later.context().close();
 });
 
