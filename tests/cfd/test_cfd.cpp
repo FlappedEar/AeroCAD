@@ -340,6 +340,33 @@ TEST_CASE("writeCase turns the wheels with the car at yaw (CAD-190)", "[cfd][whe
 }
 #endif
 
+TEST_CASE("Web wind axes, k-omega and the resolved tunnel survive a design change", "[cfd]")
+{
+    const auto s = cfd::settingsFromJson({{"yaw", 12}, {"incidence", 15}, {"turbulenceModel", "kOmega"},
+                                          {"domainScale", 1.3}, {"referenceArea", 0.073}});
+    cfd::CaseGeometry g;
+    g.part = box({0, 0, 0}, {400, 200, 60});
+    TempDir tmp;
+    const auto a = cfd::writeCase(tmp.path(), g, s);
+    const auto saved = cfd::CaseInfo::fromJson(a.toJson());
+    const auto wind = saved.frame.unrotate({1, 0, 0});
+    CHECK(wind.z == Approx(0.258819045));
+    CHECK(wind.x < 0);
+    CHECK((saved.frame.toModel(saved.frame.toCase({12, 9, 8})) - core::Vec3{12, 9, 8}).length() < 1e-10);
+    g.baseline = std::make_shared<cfd::CaseInfo>(saved);
+    g.part = box({5, 0, -20}, {420, 200, 80});
+    const auto b = cfd::planCase(g, s);
+    CHECK(b.frame.toJson() == a.frame.toJson());
+    CHECK(b.toJson().at("domain") == a.toJson().at("domain"));
+    CHECK(b.referenceArea == Approx(0.073));
+    CHECK(b.baseCellSize == a.baseCellSize);
+    g.part = box({10000, 0, 0}, {420, 200, 80});
+    CHECK_THROWS(cfd::planCase(g, s));
+    CHECK_THROWS(cfd::settingsFromJson({{"incidence", 5}, {"ground", true}}));
+    CHECK_THROWS(cfd::settingsFromJson({{"domainScale", 999}}));
+    CHECK_THROWS(cfd::settingsFromJson({{"turbulenceModel", "arbitrary"}}));
+}
+
 TEST_CASE("Frontal area of a box is its cross-section", "[cfd]")
 {
     // Already in case frame (m): 0.2 long in X, 0.08 x 0.06 cross-section.

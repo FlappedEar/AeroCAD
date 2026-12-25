@@ -67,15 +67,23 @@ Vec3 rotateAboutZ(const Vec3& v, double degrees)
     return {c * v.x - s * v.y, s * v.x + c * v.y, v.z};
 }
 
+Vec3 pitch(const Vec3& v, double degrees)
+{
+    if (degrees == 0.0)
+        return v;
+    const double a = degrees * 3.14159265358979323846 / 180.0;
+    return {std::cos(a) * v.x + std::sin(a) * v.z, v.y, std::cos(a) * v.z - std::sin(a) * v.x};
+}
+
 } // namespace
 
 Vec3 CaseFrame::rotate(const Vec3& v) const
 {
-    return rotateAboutZ(rotateQuarter(v, quarterTurns), -yaw);
+    return pitch(rotateAboutZ(rotateQuarter(v, quarterTurns), -yaw), incidence);
 }
 Vec3 CaseFrame::unrotate(const Vec3& v) const
 {
-    return rotateQuarter(rotateAboutZ(v, yaw), -quarterTurns);
+    return rotateQuarter(rotateAboutZ(pitch(v, -incidence), yaw), -quarterTurns);
 }
 Vec3 CaseFrame::toCase(const Vec3& modelMm) const { return rotate(modelMm - origin) * 0.001; }
 Vec3 CaseFrame::toModel(const Vec3& caseM) const { return unrotate(caseM * 1000.0) + origin; }
@@ -98,7 +106,7 @@ BoundingBox boxFrom(const Json& j)
 
 Json CaseFrame::toJson() const
 {
-    return Json{{"origin", vec(origin)}, {"quarterTurns", quarterTurns}, {"yaw", yaw}, {"scale", 0.001}};
+    return Json{{"origin", vec(origin)}, {"quarterTurns", quarterTurns}, {"yaw", yaw}, {"incidence", incidence}, {"scale", 0.001}};
 }
 
 CaseFrame CaseFrame::fromJson(const Json& j)
@@ -106,6 +114,7 @@ CaseFrame CaseFrame::fromJson(const Json& j)
     CaseFrame f;
     f.origin = vecFrom(j.at("origin"));
     f.quarterTurns = j.at("quarterTurns").get<int>();
+    f.incidence = j.value("incidence", 0.0);
     f.yaw = j.value("yaw", 0.0); // Cases written before CAD-188 have none.
     return f;
 }
@@ -810,14 +819,18 @@ CaseInfo planCase(const CaseGeometry& geometry, const Settings& s)
     CaseInfo info;
     info.settings = s;
     const BoundingBox modelBounds = geometry.part.bounds();
-    info.frame = CaseFrame::forFlow(s.flowDirection, modelBounds.center(), s.yaw);
+    const auto& base = geometry.baseline;
+    info.frame = base ? base->frame : CaseFrame::forFlow(s.flowDirection, modelBounds.center(), s.yaw);
+    info.frame.incidence = s.incidence;
+    if (s.incidence != 0.0 && s.ground)
+        throw std::runtime_error("Incidence requires free air");
 
     const TriangleMesh part = toCaseMesh(geometry.part, info.frame);
     info.partBounds = part.bounds();
     BoundingBox all = info.partBounds;
     all.merge(toCaseMesh(geometry.context, info.frame).bounds());
     const Vec3 size = info.partBounds.size();
-    const double L = std::max({size.x, size.y, size.z});
+    const double L = base ? base->characteristicLength : std::max({size.x, size.y, size.z});
     if (!(L > 0.0))
         throw std::runtime_error("The part has zero size");
     info.characteristicLength = L;
@@ -882,9 +895,25 @@ CaseInfo planCase(const CaseGeometry& geometry, const Settings& s)
             throw std::runtime_error(text);
         }
     }
-    d.min = {all.min.x - 3.0 * L, all.min.y - 2.5 * L, s.ground ? floor : all.min.z - 2.5 * L};
-    d.max = {all.max.x + 8.0 * L, all.max.y + 2.5 * L, all.max.z + 2.5 * L};
+    if (base) {
+        const auto& box = base->domain;
+        if (all.min.x < box.min.x + L || all.max.x > box.max.x - 2 * L ||
+            all.min.y < box.min.y + L || all.max.y > box.max.y - L || all.max.z > box.max.z - L ||
+            (!s.ground && all.min.z < box.min.z + L) ||
+            (s.ground && (s.rotatingWheels ? std::abs(floor - box.min.z) > 1e-8 : all.min.z < box.min.z - 1e-9)))
+            throw std::runtime_error("Geometry does not fit the reference tunnel or road. Revise the baseline.");
+        info.referenceArea = base->referenceArea;
+        info.referenceLength = base->referenceLength;
+        info.domain = box;
+        info.baseCellSize = base->baseCellSize;
+        return info;
+    }
+    const double pad = L * s.domainScale;
+    d.min = {all.min.x - 3.0 * pad, all.min.y - 2.5 * pad, s.ground ? floor : all.min.z - 2.5 * pad};
+    d.max = {all.max.x + 8.0 * pad, all.max.y + 2.5 * pad, all.max.z + 2.5 * pad};
     const Vec3 ds = d.size();
+    if (!(ds.x / h <= 160 && ds.y / h <= 160 && ds.z / h <= 160))
+        throw std::runtime_error("The domain is too large relative to the part. Check units and floor height.");
     auto cellsAlong = [h](double length) { return std::max(1, static_cast<int>(std::ceil(length / h - 1e-9))); };
     d.max = {d.min.x + cellsAlong(ds.x) * h, d.min.y + cellsAlong(ds.y) * h, d.min.z + cellsAlong(ds.z) * h};
     info.domain = d;
@@ -1020,7 +1049,7 @@ CaseInfo writeCase(const fs::path& dir, const CaseGeometry& geometry, const Sett
                   (Text() << s.kinematicViscosity).str() + ";\n");
     writeFile(dir / "constant" / "turbulenceProperties",
               header("dictionary", "turbulenceProperties") +
-                  "simulationType RAS;\n\nRAS\n{\n    RASModel kOmegaSST;\n    turbulence on;\n    printCoeffs on;\n}\n");
+                  "simulationType RAS;\n\nRAS\n{\n    RASModel " + s.turbulenceModel + ";\n    turbulence on;\n    printCoeffs on;\n}\n");
     writeFile(dir / "system" / "blockMeshDict", blockMeshDict(d, cells, s.ground));
     writeFile(dir / "system" / "snappyHexMeshDict", snappyHexMeshDict(plan, hasContext, axleCount(info.wheels), nearBox, wake, location));
     writeFile(dir / "system" / "surfaceFeatureExtractDict", surfaceFeatureExtractDict(hasContext, axleCount(info.wheels)));

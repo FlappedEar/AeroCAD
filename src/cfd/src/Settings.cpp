@@ -91,6 +91,9 @@ Json toJson(const Settings& s)
         {"speed", s.speed},
         {"flowDirection", s.flowDirection},
         {"yaw", s.yaw},
+        {"incidence", s.incidence},
+        {"domainScale", s.domainScale},
+        {"turbulenceModel", s.turbulenceModel},
         {"kinematicViscosity", s.kinematicViscosity},
         {"density", s.density},
         {"turbulenceIntensity", s.turbulenceIntensity},
@@ -148,6 +151,15 @@ Settings settingsFromJson(const Json& j)
         s.yaw = yaw;
     }
     s.kinematicViscosity = positive(j, "kinematicViscosity", s.kinematicViscosity);
+    s.incidence = j.value("incidence", 0.0);
+    if (!std::isfinite(s.incidence) || std::abs(s.incidence) > 30)
+        throw std::invalid_argument("Incidence must lie between -30 and 30 degrees");
+    s.domainScale = positive(j, "domainScale", 1.0);
+    if (s.domainScale < 1.0 || s.domainScale > 2.0)
+        throw std::invalid_argument("Domain scale must be between 1 and 2");
+    s.turbulenceModel = j.value("turbulenceModel", "kOmegaSST");
+    if (s.turbulenceModel != "kOmegaSST" && s.turbulenceModel != "kOmega")
+        throw std::invalid_argument("Choose kOmegaSST or kOmega");
     s.density = positive(j, "density", s.density);
     s.turbulenceIntensity = positive(j, "turbulenceIntensity", s.turbulenceIntensity);
     s.viscosityRatio = positive(j, "viscosityRatio", s.viscosityRatio);
@@ -161,6 +173,8 @@ Settings settingsFromJson(const Json& j)
         s.iterations = std::clamp(j.at("iterations").get<int>(), 0, 100000);
     if (j.contains("ground"))
         s.ground = j.at("ground").get<bool>();
+    if (s.ground && s.incidence != 0.0)
+        throw std::invalid_argument("Incidence requires free air. A road must stay parallel to the flow.");
     if (j.contains("groundMoving"))
         s.groundMoving = j.at("groundMoving").get<bool>();
     if (j.contains("rotatingWheels"))
@@ -191,6 +205,9 @@ Json settingsSchema()
           {"enum", {"+X", "-X", "+Y", "-Y"}},
           {"description", "Direction the air flows in, model axes (Z up). Default +Y (air hits the side seen in "
                           "the Front view)."}}},
+        {"incidence", num("Free-air incidence in degrees, positive for rising flow.")},
+        {"domainScale", num("Domain clearance multiplier from 1 to 2.")},
+        {"turbulenceModel", {{"type", "string"}, {"enum", {"kOmegaSST", "kOmega"}}}},
         {"yaw", num("Yaw (crosswind) in degrees, -30..30 (default 0): the air turns this far counter-clockwise, "
                     "seen from above, from flowDirection. Forces are in wind axes; a moving floor moves along "
                     "flowDirection at speed * cos(yaw), and rotating wheels roll with it.")},
@@ -283,6 +300,9 @@ std::vector<std::string> differingConditions(const Json& a, const Json& b)
                                      "speed",
                                      "flowDirection",
                                      "yaw",
+                                     "incidence",
+                                     "domainScale",
+                                     "turbulenceModel",
                                      "kinematicViscosity",
                                      "density",
                                      "turbulenceIntensity",
@@ -294,6 +314,7 @@ std::vector<std::string> differingConditions(const Json& a, const Json& b)
                                      "rotatingWheels"};
     // Runs written before a setting existed used what is now its default.
     static const Json defaults{
+        {"incidence", 0.0}, {"domainScale", 1.0}, {"turbulenceModel", "kOmegaSST"},
         {"groundMoving", true}, {"groundHeight", nullptr}, {"rotatingWheels", false}, {"yaw", 0.0}};
     std::vector<std::string> diff;
     for (const char* key : keys) {

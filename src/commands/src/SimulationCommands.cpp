@@ -143,6 +143,14 @@ RunInput collectInput(CommandContext& ctx, const Json& params)
     if (part->kind == model::PartKind::Axis)
         throw CommandError("'" + part->name + "' is a construction axis; simulate a body or an imported part");
     in.geometry.part = *part->mesh;
+    for (const auto& member : params.value("include", Json::array())) {
+        const auto* extra = ctx.document.part(member.get<model::PartId>());
+        if (!extra || extra == part || !extra->mesh || extra->mesh->isEmpty() ||
+            extra->kind == model::PartKind::Sketch || extra->kind == model::PartKind::Plane ||
+            extra->kind == model::PartKind::Axis)
+            throw CommandError("Choose distinct physical parts for the aerodynamic assembly");
+        in.geometry.part.append(*extra->mesh);
+    }
     in.source.partId = part->id;
     in.source.partName = part->name;
     in.source.partRevision = part->revision;
@@ -163,6 +171,13 @@ RunInput collectInput(CommandContext& ctx, const Json& params)
     in.source.label = params.value("label", std::string());
     try {
         in.settings = cfd::settingsFromJson(params);
+        if (params.contains("match")) {
+            const auto base = runs(ctx).caseInfo(requireRun(ctx, params, "match"));
+            if (!base || base->baseCellSize <= 0 || base->characteristicLength <= 0)
+                throw CommandError("Reference run has no resolved tunnel");
+            in.geometry.baseline = std::make_shared<cfd::CaseInfo>(*base);
+            in.settings = base->settings;
+        }
     } catch (const std::exception& e) {
         throw CommandError(e.what());
     }
@@ -173,6 +188,9 @@ Json runParams()
 {
     Json props = cfd::settingsSchema();
     props["id"] = {{"type", "integer"}, {"minimum", 1}, {"description", "Part to simulate (see document.parts)."}};
+    props["include"] = {{"type", "array"}, {"items", {{"type", "integer"}, {"minimum", 1}}},
+                        {"description", "Additional bodies included in the measured force."}};
+    props["match"] = runIdParam("Reuse the resolved tunnel and all physical settings of this project run.");
     props["context"] = {{"type", "array"},
                         {"items", {{"type", "integer"}, {"minimum", 1}}},
                         {"description", "Other parts in the flow, e.g. the body section the part is mounted on. "
@@ -335,6 +353,9 @@ void registerSimulationCommands(CommandRegistry& r)
                      {"domainModel", modelBox(plan.frame, plan.domain)},
                      {"domainCorners", modelCorners(plan.frame, plan.domain)},
                      {"partModel", modelBox(plan.frame, plan.partBounds)},
+                     {"partCorners", modelCorners(plan.frame, plan.partBounds)},
+                     {"wheels", plan.wheels.size()},
+                     {"origin", {plan.frame.origin.x, plan.frame.origin.y, plan.frame.origin.z}},
                      {"flowModel", flowVector(plan.frame)},
                      {"environment", checkEngine ? cfd::detectEnvironment().toJson() : Json()},
                      {"warnings", partWarnings(plan.characteristicLength, in.geometry.part)},

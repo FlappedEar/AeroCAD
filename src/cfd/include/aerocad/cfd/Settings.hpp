@@ -64,6 +64,10 @@ struct Settings {
     /// (drag along the air, side force across it); a moving floor moves along flowDirection
     /// (the car's heading) at speed * cos(yaw), and rotating wheels roll with it (CAD-190).
     double yaw = 0.0;
+    /// Web wind axes. Positive incidence means air rising towards model +Z.
+    double incidence = 0.0;
+    double domainScale = 1.0; ///< Multiplier of upstream, downstream and far-field clearances.
+    std::string turbulenceModel = "kOmegaSST";
     /// Kinematic viscosity, m^2/s (air at about 20 degC).
     double kinematicViscosity = 1.5e-5;
     /// Density used to turn kinematic pressure and forces into Pa and N, kg/m^3.

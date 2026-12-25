@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -18,7 +19,7 @@ namespace aerocad::cfd {
 ///
 ///   case = R * (model - origin) * 0.001
 ///
-/// R is a rotation about Z by a multiple of 90 degrees.
+/// Apply heading and yaw about Z, then incidence about the resulting transverse axis.
 struct CaseFrame {
     core::Vec3 origin; ///< Model point (mm) that becomes the case origin.
     int quarterTurns = 0; ///< Rotation about +Z applied to model vectors, in 90 degree steps.
@@ -26,6 +27,7 @@ struct CaseFrame {
     /// about +Z, so air arriving yaw degrees counter-clockwise of the flow direction runs
     /// along +X in the case.
     double yaw = 0.0;
+    double incidence = 0.0;
 
     static CaseFrame forFlow(std::string_view flowDirection, const core::Vec3& origin, double yaw = 0.0);
 
@@ -38,6 +40,8 @@ struct CaseFrame {
     static CaseFrame fromJson(const Json& json);
 };
 
+struct CaseInfo;
+
 /// Geometry to simulate, in model coordinates (mm).
 struct CaseGeometry {
     /// The part forces are reported for.
@@ -45,6 +49,8 @@ struct CaseGeometry {
     /// Other geometry in the flow (for example the section of the body the part is
     /// mounted on). Walls, but not included in the forces. May be empty.
     core::TriangleMesh context;
+    /// A resolved case in this project, never a client-supplied path or box.
+    std::shared_ptr<const CaseInfo> baseline{};
 };
 
 /// What was generated, stored as case.json in the case directory.

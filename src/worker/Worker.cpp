@@ -6,6 +6,9 @@
 #include "aerocad/BuildInfo.hpp"
 #include "aerocad/cad/Design.hpp"
 #include "aerocad/cfd/Settings.hpp"
+#include "aerocad/cfd/RunManager.hpp"
+
+#include <bit>
 #include "aerocad/core/MeshSelection.hpp"
 #include "aerocad/core/MeshSimplify.hpp"
 #include "aerocad/core/Path.hpp"
@@ -1345,6 +1348,74 @@ Json Worker::measure(const Json& picks, const std::optional<core::CutPlane>& cut
     return out;
 }
 
+namespace {
+
+// A field is indexed once. Reuse its points for colour ranges, arrows and animation.
+// ACF1, flags, point count, index count. Arrays are xyz mm, optional Cp, optional U
+// in m/s (float32), then triangle or directed segment indices (uint32).
+std::string flowBuffer(const cfd::PolyData& data, bool lines)
+{
+    static_assert(std::endian::native == std::endian::little && sizeof(float) == 4);
+    if (data.empty() || data.points.size() > 2000000)
+        throw std::runtime_error("No samples or field exceeds the two million point limit");
+    const auto cp = data.scalars.find("Cp");
+    const auto u = data.vectors.find("U");
+    const bool pressure = cp != data.scalars.end() && cp->second.size() == data.points.size();
+    const bool velocity = u != data.vectors.end() && u->second.size() == data.points.size();
+    if (!pressure && !velocity)
+        throw std::runtime_error("No supported field in the solver output");
+    const auto& cells = lines ? data.lines : data.polygons;
+    std::size_t count = 0;
+    for (const auto& cell : cells) {
+        const std::size_t offset = lines ? 1 : 2;
+        if (cell.size() > offset)
+            count += (cell.size() - offset) * (offset + 1);
+    }
+    const auto bytes = 16 + 4 * (count + data.points.size() * (3 + pressure + 3 * velocity));
+    if (count == 0 || bytes > 64 * 1024 * 1024)
+        throw std::runtime_error("Empty field or field exceeds the 64 MiB limit");
+    std::string out("ACF1");
+    out.reserve(bytes);
+    auto word = [&](std::uint32_t x) { out.append(reinterpret_cast<const char*>(&x), sizeof x); };
+    auto scalar = [&](double value) {
+        const auto f = static_cast<float>(value);
+        if (!std::isfinite(f))
+            throw std::runtime_error("Non-finite CFD sample. Inspect convergence.");
+        word(std::bit_cast<std::uint32_t>(f));
+    };
+    auto vector = [&](const core::Vec3& v) {
+        scalar(v.x);
+        scalar(v.y);
+        scalar(v.z);
+    };
+    word((lines ? 1u : 0u) | (pressure ? 2u : 0u) | (velocity ? 4u : 0u));
+    word(static_cast<std::uint32_t>(data.points.size()));
+    word(static_cast<std::uint32_t>(count));
+    for (const auto& p : data.points)
+        vector(p);
+    if (pressure)
+        for (const auto p : cp->second)
+            scalar(p);
+    if (velocity)
+        for (const auto& v : u->second)
+            vector(v);
+    auto index = [&](std::uint32_t i) {
+        if (i >= data.points.size())
+            throw std::runtime_error("Invalid CFD cell");
+        word(i);
+    };
+    for (const auto& cell : cells)
+        for (std::size_t i = lines ? 1 : 2; i < cell.size(); ++i) {
+            if (!lines)
+                index(cell.front());
+            index(cell[i - 1]);
+            index(cell[i]);
+        }
+    return out;
+}
+
+} // namespace
+
 Frame Worker::handle(const Frame& request)
 {
     Frame response;
@@ -1390,6 +1461,14 @@ Frame Worker::handle(const Frame& request)
                 m_task->cancel = true;
         } else if (op == "finish") {
             response.header["data"] = finish();
+        } else if (op == "planRun") {
+            Json params = r.at("params");
+            params["checkEngine"] = false;
+            response.header["data"] = execute(m_session, "simulation.propose_run", params);
+        } else if (op == "flowField") {
+            const auto kind = r.at("kind").get<std::string>();
+            response.payload = flowBuffer(m_session.simulations().field(r.at("run").get<std::string>(), kind),
+                                          kind == "streamlines");
         } else if (op == "prepareRun") {
             // Only writes the OpenFOAM case. The solver service decides when it runs.
             Json params = r.value("params", Json::object());

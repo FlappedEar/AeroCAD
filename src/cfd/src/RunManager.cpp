@@ -1668,9 +1668,8 @@ Json RunManager::results(const std::string& id, int maxPoints)
     const bool wheelsValid =
         !wheelForces.empty() && !wheelForces.incomplete && !wheelForces.invalidTime && wheelForces.time == forces.time;
     auto wheelColumn = [&](const char* name) { return wheelsValid ? wheelForces.column(name) : nullptr; };
-    const auto axles =
-        info ? axleLoads(*info, forces, readTable(run.caseDir / "postProcessing" / "forces" / "0" / "moment.dat"))
-             : std::nullopt;
+    const Table moments = readTable(run.caseDir / "postProcessing" / "forces" / "0" / "moment.dat");
+    const auto axles = info ? axleLoads(*info, forces, moments) : std::nullopt;
 
     Json j{{"run", st->toJson()}};
     if (info) {
@@ -1699,7 +1698,10 @@ Json RunManager::results(const std::string& id, int maxPoints)
                                 return v.empty() ? Json(nullptr) : Json(v);
                             }()},
                            {"engineTarget", info->openfoam.empty() ? Json(nullptr) : Json(info->openfoam)},
-                           {"axes", "drag = along the flow, lift = +Z (model up), side = 90 degrees left of the flow"}};
+                           {"frame", info->frame.toJson()},
+                           {"axes", info->frame.incidence == 0.0
+                                        ? "drag = along the flow, lift = +Z (model up), side = 90 degrees left of the flow"
+                                        : "drag along flow, side horizontal left, lift normal to both towards +Z"}};
     }
     j["summary"] = {{"cd", opt(tailMean(coeffs.column("Cd")))},
                     {"cl", opt(tailMean(coeffs.column("Cl")))},
@@ -1755,6 +1757,18 @@ Json RunManager::results(const std::string& id, int maxPoints)
          coeffs.time != forces.time))
         reasons.emplace_back("Force and coefficient outputs do not cover the same valid iterations.");
     const bool finalAvailable = reasons.empty();
+    // Web shows moments in wind axes about the same model point in a matched pair.
+    // OpenFOAM writes them about the current part centre, hence the r cross F shift.
+    if (finalAvailable && info && forces.time == moments.time && !moments.incomplete && !moments.invalidTime) {
+        const auto mx = tailMean(moments.column("total_x")), my = tailMean(moments.column("total_y")),
+                   mz = tailMean(moments.column("total_z"));
+        if (mx && my && mz) {
+            const core::Vec3 force{j["summary"]["dragN"].get<double>(), j["summary"]["sideN"].get<double>(),
+                                   j["summary"]["liftN"].get<double>()};
+            const auto m = core::Vec3{*mx, *my, *mz} + info->partBounds.center().cross(force);
+            j["summary"]["momentsNm"] = {m.x, m.y, m.z};
+        }
+    }
     j["finalResults"] = {{"available", finalAvailable}, {"reasons", reasons}};
     j["provisional"] = !finalAvailable;
     // A run without final results (running, or stopped: cancelled, failed, interrupted) gives
