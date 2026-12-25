@@ -377,6 +377,34 @@ test("an error can be read in a small window with a panel open", async ({ app })
   expect(box.x + box.width).toBeLessThanOrEqual(853);
 });
 
+test("a delayed save reply cannot restore the old session after a server restart", async ({ app, server }) => {
+  test.skip(!!server.external, "Restart the disposable gateway only");
+  await createWithScan(app, "Delayed reply");
+  const undo = app.getByRole("button", { name: "Undo" });
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let saved!: () => void;
+  const committed = new Promise<void>(resolve => { saved = resolve; });
+  await app.route("**/save", async route => {
+    const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    saved();
+    await gate;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  await app.keyboard.press("ControlOrMeta+s");
+  await committed;
+  await expect(undo).toBeEnabled();
+  await server.restart();
+  await expect(undo).toBeDisabled({ timeout: 20_000 });
+  const delayed = app.waitForResponse("**/save");
+  release();
+  await (await delayed).finished();
+  await app.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(undo, "the previous process cannot supply undo history").toBeDisabled();
+  await expect(saveState(app)).toHaveText(/^Saved /);
+});
+
 test("an open tab of a saved project follows a restart of the server", async ({ app, server }) => {
   await createWithScan(app, "Restarted");
   await save(app);

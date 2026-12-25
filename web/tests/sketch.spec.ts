@@ -1123,11 +1123,19 @@ test("a save asked for while the variant is being switched is carried out", asyn
   await expect(saveState(app)).toHaveText(/^Saved /);
 });
 
-test("files exported from two variants can be told apart", async ({ app }) => {
+for (const long of [false, true]) test("files exported from two variants can be told apart" +
+  (long ? " even with a long part name" : ""), async ({ app }) => {
   await create(app, "Export names");
   await open(app, "Create", "Box");
   await panel(app, "Box").getByRole("button", { name: "OK" }).click();
   await expect(chip(app, "Box1")).toBeVisible();
+  if (long) {
+    const name = "Deflector".repeat(14);
+    await part(app).dblclick();
+    await app.getByLabel("Part name").fill(name);
+    await app.getByLabel("Part name").press("Enter");
+    await expect(part(app)).toHaveText(name);
+  }
   const variants = app.getByRole("region", { name: "Design variants" });
   const active = variants.getByLabel("Active variant");
   await variants.getByRole("button", { name: "Duplicate variant" }).click();
