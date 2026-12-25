@@ -135,7 +135,12 @@ export function FeatureDialog({ project, tool, chosen, section, view, onRun, onD
 
   const lacks = missing(type, values);
   const sketch = useSketch(project, (profiled && (values.sketch as number | undefined)) || null, setMessage);
-  const every = outlined && !!sketch && sketch.profiles.every((_, i) => ((values.points ?? []) as Vec2[]).some((p) => profileAt(sketch, p) === i));
+  // An unrelated sketch edit can leave just the chosen outlines. Changing thickness
+  // must not turn a stored selection into "all", which would also take future outlines.
+  const [pickedOutlines, setPickedOutlines] = useState(false);
+  const keepSelection = !pickedOutlines && (edited?.params?.points || edited?.params?.profiles);
+  const every = outlined && !keepSelection && !!sketch && sketch.profiles.every((_, i) =>
+    ((values.points ?? []) as Vec2[]).some((p) => profileAt(sketch, p) === i));
   const ordered = every ? { ...values, points: undefined } : values;
   const command: FeatureCommand | null = lacks ? null : edit === undefined
     ? { action: "add_feature", feature: order(type, ordered) }
@@ -264,6 +269,7 @@ export function FeatureDialog({ project, tool, chosen, section, view, onRun, onD
         // A point that is in no outline any more is dropped with the first new choice: nothing shows it.
         const old = ((values.points ?? []) as Vec2[]).filter((p) => profileAt(sketch, p) !== null);
         const others = old.filter((p) => profileAt(sketch, p) !== profile);
+        setPickedOutlines(true);
         return take(others.length < old.length ? others : [...old, at]);
       }
       if (field.type === "axis") {
@@ -389,6 +395,7 @@ export function FeatureDialog({ project, tool, chosen, section, view, onRun, onD
             picking={f.key === picking} onPicking={() => setPicking(f.key)}
             onChange={(value) => {
               set(f.key, value);
+              if (f.type === "profiles" || f.type === "sketch") setPickedOutlines(true);
               // Points and lines belong to one sketch.
               if (f.type === "sketch") setValues((v) => ({ ...v, points: undefined, sketch_points: undefined, ...(typeof v.axis === "object" && "line" in v.axis! && { axis: undefined }) }));
             }} />
