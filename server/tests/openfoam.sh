@@ -20,9 +20,11 @@ runApplication() {
   echo "# Time total_x total_y total_z pressure_x viscous_x" > postProcessing/forces/0/force.dat
   i=1
   while [ $i -le 20 ] || [ -e "$WM_PROJECT_DIR/endless" ]; do
+    echo "Time = $i" >> log.simpleFoam
     echo "$i 0.8 0.01 0.1" >> postProcessing/forceCoeffs/0/coefficient.dat
     echo "$i 1.5 0.01 0.2 1.4 0.1" >> postProcessing/forces/0/force.dat
     i=$((i + 1)); sleep 0.05
   done
+  echo End >> log.simpleFoam
 }
 RUN

@@ -103,7 +103,7 @@ struct QualityReport {
 /// Reads the logs and function object output of a case and assesses the run.
 [[nodiscard]] QualityReport assessQuality(const std::filesystem::path& caseDir);
 
-/// Iteration the solver last reported in log.simpleFoam (0 when not started).
+/// Last logged solver iteration, or 0 without an intact, completed log.simpleFoam.
 [[nodiscard]] int lastSolverIteration(const std::filesystem::path& caseDir);
 
 } // namespace aerocad::cfd

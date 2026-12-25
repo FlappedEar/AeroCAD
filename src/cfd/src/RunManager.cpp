@@ -662,6 +662,28 @@ std::optional<fs::file_time_type> newestLogTime(const fs::path& dir)
     return any ? std::optional(newest) : std::nullopt;
 }
 
+/// Both force objects write every SIMPLE step. A common prefix (or a common gap)
+/// cannot establish the averaging window, even if both files end on complete rows.
+std::string loadCoverageError(const fs::path& dir, const Table& coeffs, const Table& forces)
+{
+    if (coeffs.incomplete || forces.incomplete || coeffs.invalidTime || forces.invalidTime)
+        return "Coefficient or force output contains an incomplete row or invalid iteration.";
+    if (coeffs.time != forces.time)
+        return "Force and coefficient outputs do not cover the same valid iterations.";
+    const int last = lastSolverIteration(dir);
+    if (!last)
+        return "Cannot confirm the final solver step from log.simpleFoam.";
+    for (int i = 0; i < last; ++i) {
+        const auto row = static_cast<std::size_t>(i);
+        if (row >= coeffs.time.size() || coeffs.time[row] != i + 1)
+            return "Missing or invalid loads at step " + std::to_string(i + 1) +
+                   ". The last solver step was " + std::to_string(last) + ".";
+    }
+    if (coeffs.time.back() != last)
+        return "Loads extend beyond the last solver step " + std::to_string(last) + ".";
+    return {};
+}
+
 /// Mean over the last 20 % of the iterations (at least the last one). Every retained
 /// sample must be finite, including those before the averaging window.
 std::optional<double> tailMean(const std::vector<double>* v)
@@ -1078,7 +1100,9 @@ void RunManager::refresh(Run& run)
 
     const Table coeffs = readTable(run.caseDir / "postProcessing" / "forceCoeffs" / "0" / "coefficient.dat");
     const Table forces = readTable(run.caseDir / "postProcessing" / "forces" / "0" / "force.dat");
-    s.iteration = coeffs.empty() ? 0 : static_cast<int>(coeffs.time.back());
+    s.iteration = !coeffs.empty() && coeffs.time.back() > 0 && coeffs.time.back() <= std::numeric_limits<int>::max()
+                      ? static_cast<int>(coeffs.time.back())
+                      : 0;
     s.cd = lastOf(coeffs, "Cd");
     s.cl = lastOf(coeffs, "Cl");
     s.cs = lastOf(coeffs, "Cs");
@@ -1090,8 +1114,7 @@ void RunManager::refresh(Run& run)
         s.state = RunState::Finished;
         // The same gate as results(): complete outputs over the same iterations and every
         // final value (all eight of its result keys) finite (Codex review on #177).
-        if (!coeffs.incomplete && !forces.incomplete && !coeffs.invalidTime && !forces.invalidTime && !coeffs.empty() &&
-            coeffs.time == forces.time) {
+        if (loadCoverageError(run.caseDir, coeffs, forces).empty()) {
             const auto cd = tailMean(coeffs.column("Cd")), cl = tailMean(coeffs.column("Cl"));
             const auto drag = tailMean(forces.column("total_x")), lift = tailMean(forces.column("total_z"));
             const bool all = cd && cl && drag && lift && tailMean(coeffs.column("Cs")) &&
@@ -1750,12 +1773,10 @@ Json RunManager::results(const std::string& id, int maxPoints)
             return !j.at("summary").at(key).is_number();
         }))
         reasons.emplace_back("Required coefficient or force results are missing or non-finite.");
-    if (coeffs.incomplete || forces.incomplete || coeffs.invalidTime || forces.invalidTime)
-        reasons.emplace_back("Coefficient or force output contains an incomplete row or invalid iteration.");
-    if (!coeffs.empty() && !forces.empty() &&
-        (!std::isfinite(coeffs.time.back()) || !std::isfinite(forces.time.back()) ||
-         coeffs.time != forces.time))
-        reasons.emplace_back("Force and coefficient outputs do not cover the same valid iterations.");
+    if (st->state == RunState::Finished) {
+        if (const auto reason = loadCoverageError(run.caseDir, coeffs, forces); !reason.empty())
+            reasons.push_back(reason);
+    }
     const bool finalAvailable = reasons.empty();
     // Web shows moments in wind axes about the same model point in a matched pair.
     // OpenFOAM writes them about the current part centre, hence the r cross F shift.

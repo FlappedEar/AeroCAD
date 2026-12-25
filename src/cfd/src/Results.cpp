@@ -521,15 +521,52 @@ std::optional<double> numberAfter(std::string_view text, std::string_view key, s
     return toNumber(w);
 }
 
+std::string_view finalStep(std::string_view solver)
+{
+    // An earlier convergence marker must not validate a later, incomplete restart,
+    // including one interrupted during startup before its first iteration.
+    std::size_t stepStart = 0;
+    for (std::size_t start = 0; start < solver.size();) {
+        const auto end = solver.find('\n', start);
+        const auto line = std::string_view(solver).substr(start, end == std::string::npos ? end : end - start);
+        const auto execColon = line.find_first_not_of(" \t", 4);
+        const bool startup = line == "Create time" ||
+                             (line.starts_with("Exec") && execColon != std::string_view::npos &&
+                              line[execColon] == ':');
+        if (startup || line.starts_with("Time = "))
+            stepStart = start;
+        if (end == std::string::npos)
+            break;
+        start = end + 1;
+    }
+    return solver.substr(stepStart);
+}
+
+std::optional<int> stepNumber(std::string_view step)
+{
+    if (!step.starts_with("Time = "))
+        return std::nullopt;
+    const auto value = numberAfter(step, "Time = ");
+    if (!value || !std::isfinite(*value) || *value < 1 || *value > std::numeric_limits<int>::max() ||
+        std::trunc(*value) != *value)
+        return std::nullopt;
+    return static_cast<int>(*value);
+}
+
+bool stepEnded(std::string_view lastStep)
+{
+    return lastStep.find("\nEnd\n") != std::string_view::npos || lastStep.ends_with("\nEnd");
+}
+
 } // namespace
 
 int lastSolverIteration(const fs::path& caseDir)
 {
     const std::string log = readText(caseDir / "log.simpleFoam");
-    const auto pos = log.rfind("\nTime = ");
-    if (pos == std::string::npos)
+    const auto step = finalStep(log);
+    if (!stepEnded(step) || step.find("FOAM FATAL") != std::string_view::npos)
         return 0;
-    return static_cast<int>(numberAfter(log, "Time = ", pos).value_or(0.0));
+    return stepNumber(step).value_or(0);
 }
 
 QualityReport assessQuality(const fs::path& caseDir)
@@ -562,37 +599,17 @@ QualityReport assessQuality(const fs::path& caseDir)
     }
 
     const std::string solver = readText(caseDir / "log.simpleFoam");
-    // An earlier convergence marker must not validate a later, incomplete restart,
-    // including one interrupted during startup before its first iteration.
-    std::size_t stepStart = 0;
-    for (std::size_t start = 0; start < solver.size();) {
-        const auto end = solver.find('\n', start);
-        const auto line = std::string_view(solver).substr(start, end == std::string::npos ? end : end - start);
-        const auto execColon = line.find_first_not_of(" \t", 4);
-        const bool startup = line == "Create time" ||
-                             (line.starts_with("Exec") && execColon != std::string_view::npos &&
-                              line[execColon] == ':');
-        if (startup || line.starts_with("Time = "))
-            stepStart = start;
-        if (end == std::string::npos)
-            break;
-        start = end + 1;
-    }
-    const std::string_view lastStep = std::string_view(solver).substr(stepStart);
-    std::optional<double> iteration;
-    if (lastStep.starts_with("Time = "))
-        iteration = numberAfter(lastStep, "Time = ");
+    const auto lastStep = finalStep(solver);
+    const auto iteration = stepNumber(lastStep);
     q.solverConverged = lastStep.find("SIMPLE solution converged") != std::string_view::npos;
     // runTimeControl forcesSettled (CaseWriter) ends the run once the forces have settled.
     q.forcesSettled = !q.solverConverged && lastStep.find("forces condition satisfied") != std::string_view::npos &&
                       lastStep.find("Stopping calculation") != std::string_view::npos;
-    if (iteration && std::isfinite(*iteration))
-        q.iterations = static_cast<int>(*iteration);
-    const bool ended = lastStep.find("\nEnd\n") != std::string_view::npos || lastStep.ends_with("\nEnd");
+    q.iterations = iteration;
     if (lastStep.find("FOAM FATAL") != std::string_view::npos) {
         q.solverConverged = false;
         record("convergence", "failed", "solver: fatal error in the final solver step");
-    } else if (!ended || !iteration || !std::isfinite(*iteration)) {
+    } else if (!stepEnded(lastStep) || !iteration) {
         record("convergence", "missing", "solver: missing or incomplete final solver log");
     } else if (!q.solverConverged && !q.forcesSettled) {
         record("convergence", "failed", "solver: finished without reaching the preset convergence targets");
