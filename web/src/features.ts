@@ -23,6 +23,7 @@ export type Field = {
   /** With `parts`, solids, surfaces and scans that are no bodies count too. */
   | { type: "bodies"; hint: string; parts?: boolean }
   | { type: "sketch" }
+  | { type: "surface" }
   /** All curves of a sketch, and sketches one after another. */
   | { type: "path" | "sections" }
   /** Closed areas of the field `sketch`, as points in them. */
@@ -66,6 +67,7 @@ const sketched: Field[] = [
   { key: "sketch", type: "sketch", label: "Sketch" },
   { key: "points", type: "profiles", label: "Profiles", hint: "Click closed areas of the sketch" },
 ];
+const outlines: Field = { key: "profiles", type: "profiles", label: "Closed outlines", hint: "Click areas in the view to include or exclude them" };
 /** Extents with a distance. */
 const measured = ({ extent }: Values) => ["one_side", "symmetric", "two_sides"].includes(extent as string);
 /** An expression counts as something else than the number. */
@@ -118,8 +120,16 @@ export const KINDS: Record<string, Kind> = {
     { key: "ruled", type: "flag", label: "Straight between the profiles" },
     operation,
   ] },
+  trim_by_sketch: { title: "Trim surface", menu: "Modify", fields: [
+    { key: "id", type: "surface", label: "Exact surface" },
+    sketched[0]!, outlines,
+    { key: "keep", type: "choice", label: "Keep", init: "inside", options: { inside: "Inside", outside: "Outside" } },
+    { key: "extent", type: "choice", label: "Surface extent", init: "extend", local: true,
+      options: { extend: "Extend to the outlines", bounded: "Keep the existing boundary" } },
+  ], read: ({ extend, ...p }) => ({ ...p, extent: extend === false ? "bounded" : "extend" }),
+    write: (p, v) => ({ ...p, extend: v.extent === "extend" }) },
   part_on_surface: { title: "Part on surface", menu: "Create", fields: [
-    { ...sketched[0]!, label: "Surface sketch" },
+    { ...sketched[0]!, label: "Surface sketch" }, outlines,
     { key: "thickness", type: "number", label: "Thickness", init: 2 },
     { key: "side", type: "choice", label: "Side", init: "inside", options: { inside: "Inside", outside: "Outside", both: "Both" } },
     { key: "thickness_end", type: "number", label: "End thickness (0 keeps it constant)", init: 0 },
@@ -133,7 +143,7 @@ export const KINDS: Record<string, Kind> = {
       showIf: (v) => not("ridge_height", 0)(v) || not("thickness_end", 0)(v) },
   ] },
   fin_on_surface: { title: "Fin on surface", menu: "Create", fields: [
-    { ...sketched[0]!, label: "Fin sketch" },
+    { ...sketched[0]!, label: "Fin sketch" }, outlines,
     { key: "thickness", type: "number", label: "Thickness", init: 2 },
     { key: "rootFillet", type: "number", label: "Root fillet", init: 0 },
     { key: "count", type: "number", label: "Count (1–20)", init: 1 },
@@ -400,7 +410,7 @@ export function kindOf({ type, params }: Feature): string {
 export function featureIcon(type: string) {
   const others: Record<string, string> = {
     base_body: "mesh-to-body", rectangular_pattern: "pattern", path_pattern: "pattern", circular_pattern: "circular-pattern",
-    part_on_surface: "surface", fin_on_surface: "surface", fit_selection: "surface", fit_regions: "surface",
+    trim_by_sketch: "trim", part_on_surface: "surface", fin_on_surface: "surface", fit_selection: "surface", fit_regions: "surface",
     press_pull: "extrude", split: "section", split_face: "section", trim_by_sketch: "section", replace_face: "grow",
     boundary_fill: "combine", align: "move", delete_faces: "delete", draft: "shell", offset_surface: "plane",
     thicken_surface: "thickness", midplane: "plane", plane_tangent: "plane", plane_path: "plane", web: "rib",

@@ -3,7 +3,7 @@
 
 from typing import Annotated, ClassVar, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, create_model
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, create_model, field_validator
 
 FeatureId = Annotated[int, Field(ge=1, le=2**53)]
 #: With units and user parameters, such as "width / 2".
@@ -441,10 +441,30 @@ class ConstructAxis(_Feature):
     point: Place | None = None
 
 
-class _OnSurface(_Feature):
+class _Outlines(_Feature):
+    sketch: FeatureId
+    profiles: (
+        Annotated[list[Annotated[int, Field(ge=0, le=100_000)]], Field(min_length=1, max_length=1000)]
+        | None
+    ) = None
+
+    @field_validator("profiles")
+    @classmethod
+    def unique_profiles(cls, values):
+        if values is not None and len(set(values)) != len(values):
+            raise ValueError("Choose each outline once")
+        return values
+
+
+class TrimBySketch(_Outlines):
+    id: FeatureId
+    keep: Literal["inside", "outside"] = "inside"
+    extend: bool = True
+
+
+class _OnSurface(_Outlines):
     """Reuse the scan or face recorded by the sketch. No separate part override."""
 
-    sketch: FeatureId
     thickness: Number
 
 
@@ -502,6 +522,7 @@ FEATURES: dict[str, type[_Feature]] = {
     "boundary_fill": BoundaryFill,
     "plane": ConstructPlane,
     "axis": ConstructAxis,
+    "trim_by_sketch": TrimBySketch,
     "part_on_surface": PartOnSurface,
     "fin_on_surface": FinOnSurface,
 }

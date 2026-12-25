@@ -284,7 +284,11 @@ dialog::backdrop { background: rgb(0 0 0 / 30%); }
 .variants { padding: 10px 12px; border-bottom: 1px solid var(--border); display: grid; gap: 6px; overflow-wrap: anywhere; }
 .variant-line { display: flex; align-items: center; gap: 4px; }
 .variants select, .variants input { width: 100%; }
-.variants button { padding: 0 7px; flex: 1; }
+.variants button { padding: 0 5px; flex: 1 0 auto; white-space: nowrap; }
+.variant-line select { flex: 1 1 0; }
+.variant-line select + button { flex: none; padding: 0 9px; }
+.aero-guide { display: grid; gap: 6px; padding: 0 12px 12px; }
+.aero-guide p { margin: 0; color: var(--muted); }
 .variants form, .variant-diff { display: grid; gap: 6px; }
 .variant-diff { max-height: 34vh; overflow-y: auto; }
 .variant-diff > * { padding: 6px; background: var(--hover); border-radius: 4px; }

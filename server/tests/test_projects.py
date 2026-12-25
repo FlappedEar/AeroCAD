@@ -2222,3 +2222,38 @@ def test_export_requires_the_checked_part_format_and_revision(start, settings):
     api.ok(api.command(id, 2, action="duplicate_variant"))
     changed = step | {"expectedRevision": 3, "check": checked["check"]}
     assert error(api.http.post(url, json=changed)) == (409, "export_changed")
+
+
+def test_trim_by_sketch_uses_only_chosen_outlines_and_reopens(start):
+    api = start()
+    state = api.with_scan()
+    id, scan = state["id"], state["parts"][0]["id"]
+    api.ok(api.command(id, 1, action="select_brush", view=FROM_ABOVE, path=[[0.5, 0.5]], radius=25.0))
+    api.ok(begin(api, id, 2, kind="smooth", part=scan, tolerance=0.5, method="plane"))
+    surface = ended(api, id)["task"]["result"]["id"]
+    sketch = api.ok(api.command(id, 3, action="create_sketch", on="XY"))["result"]["id"]
+    curves = [
+        {"type": "rectangle", "corner": [-9, -5], "width": 6, "height": 10},
+        {"type": "rectangle", "corner": [3, -4], "width": 6, "height": 8},
+    ]
+    api.ok(api.command(id, 4, action="add_curves", sketch=sketch, curves=curves))
+    params = {"id": surface, "sketch": sketch, "profiles": [0], "keep": "inside", "extend": True}
+
+    def trim(**change):
+        return api.command(
+            id, 5, action="add_feature", feature={"type": "trim_by_sketch", "params": params | change}
+        )
+
+    for change in ({"profiles": [-1]}, {"profiles": []}, {"profiles": [0, 0]}, {"keep": "all"}, {"path": "file"}):
+        assert error(trim(**change)) == (422, "invalid_request")
+    made = api.ok(trim())["project"]
+    assert made["parts"][-1]["exact"]
+    assert made["parts"][-1]["bounds"]["size"][0] == pytest.approx(6, abs=0.05)
+    feature = made["timeline"]["features"][-1]
+    assert feature["params"]["profiles"] == [0]
+    change = {"type": "trim_by_sketch", "params": params | {"profiles": [1]}}
+    edit = api.ok(api.command(id, 6, action="edit_feature", id=feature["id"], feature=change))["project"]
+    assert edit["parts"][-1]["geometry"] != made["parts"][-1]["geometry"]
+    api.ok(api.save(id, 7))
+    start.stop(api)
+    assert start().get(id)["timeline"] == edit["timeline"]

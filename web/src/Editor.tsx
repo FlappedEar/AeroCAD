@@ -525,6 +525,8 @@ export function Editor({ id, leave, onLoggedOut }: {
   const abandoned = editing !== null && editing !== leaving && !(panel === "sketch" && drawing === editing);
   const menuPart = project.parts.find((p) => p.id === menu?.part);
   const { history } = project;
+  const outline = chosenSketch ?? project.parts.findLast((p) => p.sketch !== null)?.sketch;
+  const hasScan = project.parts.some((p) => p.kind === "imported" && !p.exact);
   return (
     <div className={panel ? "editor with-panel" : "editor"} onDragOver={(e) => e.preventDefault()} onDrop={drop}>
       <header className="toolbar">
@@ -656,6 +658,29 @@ export function Editor({ id, leave, onLoggedOut }: {
               )}
               {part.file && <><dt>File</dt><dd>{part.file}</dd></>}
             </dl>
+          </section>
+        )}
+        {hasScan && !panel && !busy && !pending && editing === null && (
+          <section aria-label="On the scan" className="aero-guide">
+            <h2>On the scan</h2>
+            {part?.kind === "body" ? (
+              <>
+                <p>Review {part.name} in this variant before making a file.</p>
+                <button onClick={() => setPanel("export")}>Review STL or STEP</button>
+                <button onClick={() => setPanel("tunnel")}>Test in airflow</button>
+              </>
+            ) : outline ? (
+              <>
+                <p>Use a closed sketch over the scan for a lip, or across it for a fin.</p>
+                <button onClick={() => model({ type: "part_on_surface", sketch: outline })}>Make a lip</button>
+                <button onClick={() => model({ type: "fin_on_surface", sketch: outline })}>Make fins</button>
+              </>
+            ) : (
+              <>
+                <p>Duplicate the variant to keep a baseline. Click the scan in the sketch tool and draw a closed outline.</p>
+                <button onClick={() => void draw(null)}>Draw on scan</button>
+              </>
+            )}
           </section>
         )}
       </aside>

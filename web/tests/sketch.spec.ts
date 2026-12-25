@@ -826,6 +826,8 @@ test("duplicate the dome, add a lip only in B and keep the view across switches"
   const variants = app.getByRole("region", { name: "Design variants" });
   const active = variants.getByLabel("Active variant");
   const toggle = variants.getByRole("button", { name: "Toggle A/B" });
+  expect(await variants.getByRole("button").evaluateAll((buttons) =>
+    buttons.every((b) => b.scrollWidth <= b.clientWidth && b.scrollHeight <= b.clientHeight))).toBe(true);
   await expect(active).toHaveValue("1");
   await variants.getByRole("button", { name: "Duplicate variant" }).click();
   await expect(active).toHaveValue("2");
@@ -907,7 +909,8 @@ test("check and download a modified lip, then reimport STL and STEP in millimetr
   await createWithScan(app, "Export a lip");
   await app.getByRole("button", { name: "Duplicate variant" }).click();
   await expect(app.getByLabel("Active variant")).toHaveValue("2");
-  await open(app, "Create", "Sketch");
+  const guide = app.getByRole("region", { name: "On the scan" });
+  await guide.getByRole("button", { name: "Draw on scan" }).click();
   const box = (await view(app).boundingBox())!;
   await app.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   await expect(curves(app)).toHaveText("0");
@@ -915,10 +918,14 @@ test("check and download a modified lip, then reimport STL and STEP in millimetr
   await tool(app, "Rectangle").click();
   await click(app, [-15, -10], [15, 10]);
   await expect(profiles(app)).toHaveText(["1"]);
+  await click(app, [22, -5], [30, 5]);
+  await expect(profiles(app)).toHaveText("2");
   await panel(app, "Sketch").getByRole("button", { name: "Finish sketch" }).click();
-  await open(app, "Create", "Part on surface");
+  await guide.getByRole("button", { name: "Make a lip" }).click();
   const lip = panel(app, "Part on surface");
   await lip.getByLabel("Thickness", { exact: true }).fill("2");
+  await lip.getByLabel("Outline 2").uncheck();
+  await expect(lip).toContainText("1 of 2 chosen");
   await lip.getByLabel("Ridge height").fill("1");
   await lip.getByLabel("End thickness").fill("1.5");
   await lip.getByLabel("Fade out").fill("5");
@@ -928,13 +935,14 @@ test("check and download a modified lip, then reimport STL and STEP in millimetr
 
   const state = async () => (await app.request.get(`/api/v1/projects/${app.url().split("/").pop()}`)).json();
   const original = await state();
+  expect(original.timeline.features.at(-1).params.profiles).toEqual([0]);
   const solid = original.parts.find((p: { kind: string }) => p.kind === "body");
   const dialog = panel(app, "Export");
   const choose = dialog.getByLabel("Part to export");
   const format = dialog.getByLabel("File format");
   const check = dialog.getByRole("button", { name: "Check export" });
   const download = dialog.getByRole("button", { name: /Download/ });
-  await app.getByRole("button", { name: "Export", exact: true }).click();
+  await guide.getByRole("button", { name: "Review STL or STEP" }).click();
   await expect(dialog).toContainText(original.variants.items[1].name);
   await choose.selectOption(String(original.parts[0].id));
   await format.selectOption("step");
@@ -988,4 +996,43 @@ test("check and download a modified lip, then reimport STL and STEP in millimetr
     if (ext === "step") await expect(dialog).toContainText("Valid B-rep · Yes");
     await save(app);
   }
+});
+
+test("trim a fitted surface with one outline and edit the choice", async ({ app }) => {
+  await createWithScan(app, "Trim a surface");
+  await app.getByRole("button", { name: "Top", exact: true }).first().click();
+  await still(app);
+  await app.getByRole("button", { name: "Select area" }).click();
+  await app.keyboard.press("3");
+  await app.getByLabel("Radius (mm)").fill("25");
+  const box = (await view(app).boundingBox())!;
+  await app.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(view(app)).not.toHaveAttribute("data-area", "0");
+  await app.getByLabel("Method").selectOption("plane");
+  await app.getByRole("button", { name: "Smooth surface" }).click();
+  await expect(part(app)).toHaveCount(2);
+  await sketchOn(app, "XY");
+  await tool(app, "Rectangle").click();
+  await click(app, [-12, -6], [-4, 6]);
+  await expect(profiles(app)).toHaveText("1");
+  await click(app, [4, -4], [12, 4]);
+  await expect(profiles(app)).toHaveText("2");
+  await panel(app, "Sketch").getByRole("button", { name: "Finish sketch" }).click();
+  await open(app, "Modify", "Trim surface");
+  const trim = panel(app, "Trim surface");
+  await trim.getByLabel("Outline 2").uncheck();
+  await expect(trim).toContainText("1 of 2 chosen");
+  await expect(view(app)).toHaveAttribute("data-preview", /.+/);
+  await trim.getByRole("button", { name: "OK" }).click();
+  await expect(part(app)).toHaveCount(4);
+  await save(app);
+  await app.reload();
+  await timeline(app).getByRole("button", { name: /Trim/i }).last().dblclick();
+  await expect(trim.getByLabel("Outline 1")).toBeChecked();
+  await expect(trim.getByLabel("Outline 2")).not.toBeChecked();
+  await trim.getByLabel("Outline 2").check();
+  await trim.getByLabel("Outline 1").uncheck();
+  await trim.getByRole("button", { name: "OK" }).click();
+  await expect(trim).toBeHidden();
+  await expect(part(app)).toHaveCount(4);
 });

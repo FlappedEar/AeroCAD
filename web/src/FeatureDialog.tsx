@@ -106,9 +106,14 @@ export function FeatureDialog({ project, tool, chosen, section, view, onRun, onD
   const own = project.timeline.features.findIndex((f) => f.id === edit);
   const sketches = project.timeline.features.filter((f, i) => f.type === "sketch" && f.status === "ok" && (own < 0 || i < own));
   const profiled = kind.fields.some((f) => f.type === "profiles");
+  const byIndex = kind.fields.some((f) => f.key === "profiles");
   const [values, setValues] = useState((): Values => {
     const start = startValues(type, edited, chosen);
     if (edited) return start;
+    if (type === "trim_by_sketch") {
+      const exact = project.parts.filter((p) => p.exact && (p.kind === "body" || p.kind === "imported"));
+      start.id = (exact.find((p) => chosen !== null && p.body === chosen) ?? exact.at(-1))?.id;
+    }
     const sketch = sketches.find((s) => s.id === tool.sketch)?.id ?? sketches.at(-1)?.id;
     if (kind.fields.some((f) => f.type === "sketch")) return { ...start, sketch };
     return sketch !== undefined && kind.fields.some((f) => f.type === "path") ? { ...start, path: { sketch } } : start;
@@ -159,22 +164,27 @@ export function FeatureDialog({ project, tool, chosen, section, view, onRun, onD
     const all = sketch.profiles.map((_, i) => i);
     // Commands can name profiles by number, and mean all of them when they name none.
     const meant = made ? ((made.profiles as number[] | undefined) ?? all).filter((i) => i < all.length) : all.length === 1 ? all : [];
+    if (byIndex) {
+      const indices = (made?.profiles as number[] | undefined) ?? all;
+      setValues((v) => ({ ...v, profiles: indices.every((i) => i < all.length) ? indices : [] }));
+      return;
+    }
     setValues((v) => ({
       ...v,
       points: v.points ?? meant.map((i) => inside(sketch, i)),
       // As in the desktop application: what grows from a face of a body belongs to it.
       ...(edit === undefined && sketch.onFace && v.operation === "new_body" && { operation: "join" }),
     }));
-  }, [sketch, edited, edit]);
+  }, [sketch, edited, edit, byIndex]);
 
-  const inSketch = JSON.stringify(sketch ? values.points ?? [] : null);
+  const inSketch = JSON.stringify(sketch ? (byIndex ? values.profiles : values.points) ?? [] : null);
   useEffect(() => {
     const scene = view.current;
     if (!sketch) return;
-    const chosen = (JSON.parse(inSketch) as Vec2[]).flatMap((p) => profileAt(sketch, p) ?? []);
+    const chosen = byIndex ? JSON.parse(inSketch) as number[] : (JSON.parse(inSketch) as Vec2[]).flatMap((p) => profileAt(sketch, p) ?? []);
     scene?.showProfiles({ sketch, chosen });
     return () => scene?.showProfiles(null);
-  }, [view, sketch, inSketch]);
+  }, [view, sketch, inSketch, byIndex]);
 
   // The arrow of an extrusion starts at the first profile and follows its distance.
   const base = sketch && (values.points as Vec2[] | undefined)?.[0];
@@ -248,6 +258,10 @@ export function FeatureDialog({ project, tool, chosen, section, view, onRun, onD
         const at = onPlane(sketch.plane, ray.origin, ray.direction);
         const profile = at && profileAt(sketch, at);
         if (profile === null) return setMessage("There is no closed area of the sketch here.");
+        if (field.key === "profiles") {
+          const chosen = (values.profiles ?? []) as number[];
+          return take(chosen.includes(profile) ? chosen.filter((i) => i !== profile) : [...chosen, profile]);
+        }
         const old = (values.points ?? []) as Vec2[];
         const others = old.filter((p) => profileAt(sketch, p) !== profile);
         return take(others.length < old.length ? others : [...old, at]);
@@ -356,7 +370,10 @@ export function FeatureDialog({ project, tool, chosen, section, view, onRun, onD
         <button className="tool" aria-label="Close" title="Close without a change (Esc)" onClick={onClose}><Icon name="close" /></button>
       </header>
       {tool.type === "part_on_surface" && (
-        <p className="muted">Use a sketch over the surface. All closed profiles form the part. Ridge and taper need a scan.</p>
+        <p className="muted">Use a sketch over the surface. Choose the closed outlines to include. Ridge and taper need a scan.</p>
+      )}
+      {tool.type === "trim_by_sketch" && (
+        <p className="muted">Project a closed sketch onto an exact surface. Fit a surface first if you have a mesh.</p>
       )}
       {tool.type === "fin_on_surface" && (
         <p className="muted">Sketch across the surface. Draw a closed profile with its root crossing the surface line.</p>
@@ -369,7 +386,7 @@ export function FeatureDialog({ project, tool, chosen, section, view, onRun, onD
             onChange={(value) => {
               set(f.key, value);
               // Points and lines belong to one sketch.
-              if (f.type === "sketch") setValues((v) => ({ ...v, points: undefined, sketch_points: undefined, ...(typeof v.axis === "object" && "line" in v.axis! && { axis: undefined }) }));
+              if (f.type === "sketch") setValues((v) => ({ ...v, points: undefined, ...(byIndex && { profiles: undefined }), sketch_points: undefined, ...(typeof v.axis === "object" && "line" in v.axis! && { axis: undefined }) }));
             }} />
         ))}
         <p className={`wide ${message || error ? "error" : note && !lacks ? "warning" : "muted"}`} role="status">{status}</p>
@@ -421,6 +438,16 @@ function Input({ field, value, bodies, known, sketches, planes, axes, sketch, pa
 }) {
   const { label } = field;
   switch (field.type) {
+    case "surface":
+      return (
+        <label className="wide">{label}
+          <select value={Number(value ?? 0)} onChange={(e) => onChange(Number(e.target.value))}>
+            <option value={0} disabled>Choose a fitted surface</option>
+            {parts.filter((p) => p.exact && (p.kind === "body" || p.kind === "imported")).map((p) =>
+              <option value={p.id} key={p.id}>{p.name} · #{p.id}</option>)}
+          </select>
+        </label>
+      );
     case "flag":
       return (
         <label className="wide check">
@@ -557,6 +584,15 @@ function Input({ field, value, bodies, known, sketches, planes, axes, sketch, pa
       return (
         <fieldset className="wide">
           <legend>{label}</legend>
+          {field.key === "profiles" && sketch && sketch.profiles.length > 1 && (
+            <div className="constraints">
+              {sketch.profiles.map(({ layout }, i) => <label key={i} className="check">
+                <input type="checkbox" checked={list.includes(i)} onChange={(e) =>
+                  onChange(e.target.checked ? [...list, i] : list.filter((index) => index !== i))} />
+                Outline {i + 1} · {layout.area.toFixed(2)} mm²
+              </label>)}
+            </div>
+          )}
           <div className="row">
             <button type="button" className="chosen" aria-pressed={picking} title={field.hint} onClick={onPicking}>
               {list.length ? names : "Click in the view"}
