@@ -2891,3 +2891,40 @@ TEST_CASE("Web turbulence inputs resolve to finite SI values (CAD-401)", "[cfd]"
     s.viscosityRatio = 1e-310;
     CHECK_THROWS(cfd::planCase(g, s));
 }
+
+TEST_CASE("Web rotating walls roll with the signed road velocity on each radius (CAD-409)", "[cfd][wheels]")
+{
+    cfd::CaseGeometry g;
+    g.part = box({0, -150, 100}, {1000, 300, 200});
+    g.part.append(tyre({200, -190, 150}, 150, 60, true));
+    g.part.append(tyre({200, 190, 160}, 160, 60, true));
+    for (const double yaw : {-15.0, 0.0, 15.0}) {
+        CAPTURE(yaw);
+        TempDir tmp;
+        const auto settings = cfd::settingsFromJson({{"flowDirection", "+X"}, {"yaw", yaw}, {"speed", 30.0},
+                                                     {"ground", true}, {"groundMoving", true}, {"rotatingWheels", true}});
+        const auto info = cfd::writeCase(tmp.path(), g, settings);
+        REQUIRE(info.wheels.size() == 2);
+        REQUIRE(info.wheels[0].axle != info.wheels[1].axle);
+        const auto u = slurp(tmp.path() / "0.orig/U");
+        const double a = yaw * 3.14159265358979323846 / 180;
+        for (const auto& wheel : info.wheels) {
+            const auto hub = info.frame.toModel(wheel.centre);
+            const double radius = hub.y < 0 ? 0.150 : 0.160;
+            CHECK(wheel.radius == Approx(radius).margin(1e-8));
+            CHECK(hub.z == Approx(1000 * radius).margin(1e-6));
+            const auto patch = u.find("wheels" + std::to_string(wheel.axle) + " {");
+            REQUIRE(patch != std::string::npos);
+            const auto axisAt = u.find("axis (", patch), omegaAt = u.find("omega ", patch);
+            REQUIRE(axisAt < omegaAt);
+            REQUIRE(omegaAt < u.find('}', patch));
+            std::istringstream input(u.substr(axisAt + 6));
+            core::Vec3 axis;
+            REQUIRE(static_cast<bool>(input >> axis.x >> axis.y >> axis.z));
+            const double omega = std::stod(u.substr(omegaAt + 6));
+            const auto contact = info.frame.unrotate(axis.cross({0, 0, -radius}) * omega);
+            CHECK(contact.x == Approx(30 * std::cos(a)).margin(1e-6));
+            CHECK(contact.y == Approx(0.0).margin(1e-6));
+        }
+    }
+}
