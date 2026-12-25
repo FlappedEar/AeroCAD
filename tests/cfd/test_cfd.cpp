@@ -432,8 +432,16 @@ TEST_CASE("writeCase turns the wheels with the moving floor", "[cfd][wheels]")
     CHECK(fs::is_regular_file(tmp.path() / "constant/triSurface/wheels1.stl"));
     const std::string u = slurp(tmp.path() / "0.orig/U");
     CHECK(u.find("wheels0 { type rotatingWallVelocity; origin (") != std::string::npos);
-    CHECK(u.find("axis (0 -1 0); omega " + std::to_string(30 / info.wheels[0].radius).substr(0, 5)) !=
-          std::string::npos);
+    // Exact 150 mm and 160 mm tyres at 30 m/s give 200 and 187.5 rad/s.
+    // Read numbers, since an integral rate can be written without a decimal point.
+    for (int axle = 0; axle < 2; ++axle) {
+        const auto patch = u.find("wheels" + std::to_string(axle) + " {");
+        REQUIRE(patch != std::string::npos);
+        const std::string prefix = "axis (0 -1 0); omega ";
+        const auto start = u.find(prefix, patch);
+        REQUIRE(start < u.find('}', patch));
+        CHECK(std::stod(u.substr(start + prefix.size())) == Approx(axle == 0 ? 200.0 : 187.5).margin(1e-6));
+    }
     CHECK(u.find("wheels1 { type rotatingWallVelocity;") != std::string::npos);
     const std::string control = slurp(tmp.path() / "system/controlDict");
     CHECK(control.find("patches (part wheels0 wheels1);") != std::string::npos);
