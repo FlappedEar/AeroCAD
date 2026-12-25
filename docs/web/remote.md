@@ -156,7 +156,9 @@ Jobs remove their own sandbox, containers, network and temporary image tags on e
 The release archive survives independently. Each new job expires artifacts after seven
 days or 24 completed jobs, whichever comes first. Logs and receipts last 30 days.
 `deploy/web/remote gmk clean` also expires unused BuildKit cache older than seven days
-on the private builder. It refuses to compete with an active job. Never prune the host daemon.
+on the private builder and shows what the lab uses. It refuses to compete with an active job.
+When a job ends with "Insufficient disk", `clean --keep 55` also trims that cache to 55 GB; what was
+used last stays. Never prune the host daemon.
 
 If a job is interrupted by a power failure, inspect its exact systemd unit, receipt, labels
 and log before recovery. Never promote an incomplete job. To retire the infrastructure,

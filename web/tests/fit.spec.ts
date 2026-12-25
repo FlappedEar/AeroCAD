@@ -129,15 +129,15 @@ test("fitting within tolerance still reports omitted geometry", async ({ app }) 
   const created = app.waitForResponse((r) => r.url().endsWith("/projects") && r.request().method() === "POST");
   await app.getByLabel("Name of the new project").fill("Fit warnings");
   await app.keyboard.press("Enter");
-  const { revision } = await (await created).json();
+  const { revision, session } = await (await created).json();
   await expect(app.getByText("Empty project", { exact: true })).toBeVisible();
   await expect.poll(() => typeof send).toBe("function");
   const task = { id: "another-fit", kind: "smooth", triangles: 500, done: 0, total: 1 };
-  send({ revision, task: { ...task, state: "running" } });
+  send({ revision, session, task: { ...task, state: "running" } });
   await expect(running(app)).toContainText("Fitting");
   const warning = "Disconnected triangles were omitted.";
   const result = { name: "Roof", maxDeviation: 0.1, tolerance: 0.5, withinTolerance: true, warnings: [warning] };
-  send({ revision, task: { ...task, state: "finished", result } });
+  send({ revision, session, task: { ...task, state: "finished", result } });
   const alert = app.getByRole("alert");
   await expect(alert).toContainText("within the tolerance");
   await expect(alert).toContainText(warning);

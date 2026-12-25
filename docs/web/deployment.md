@@ -35,8 +35,10 @@ remain available for compatibility. The release tool runs these checks and actio
 2. Load the image and compare its layers with the manifest.
 3. Self-test in a throw-away container without network: import, rename, save, reopen, compare.
 4. The first time with a login: ask for the password of the page. It is stored as a hash.
-5. Snapshot of the data; the new version has to open every saved project of that copy. Then start and wait
-   until the container is healthy. The commit and the image of the running container are compared with the
+5. Snapshot of the data; the new version has to open every saved project of that copy. Steps of a timeline
+   that it cannot rebuild are listed as warnings. The snapshot is kept until the next update. The update is
+   recorded before the new version starts, so `rollback` finds the version from before also when the tool was
+   cut off. Then start and wait until the container is healthy. The commit and the image of the running container are compared with the
    bundle.
 6. When that does not start, the version that ran before is started again with its address, port and login, also
    when only one of these was to change. Only a first installation is taken down.
@@ -52,9 +54,46 @@ changes anything.
 Running it again with the same bundle keeps the container and the data; it only takes another snapshot. Another
 build of the installed commit is refused, because its image would replace the one to go back to.
 
+## Update to M5, step by step
+
+The person at the server does this; nobody else may restart staging. `<new>` is the audited commit,
+`<job>` its passed `build` with the installed version as `--previous`, `<old>` the installed commit.
+
+1. Ask everybody to save and to close their tabs. Run the commands in `tmux`, so a lost connection does not
+   end them.
+2. Back up and prove the backup. This is not optional: snapshots lie on the same disk. Versions before
+   this one left no tool on the server, so take the one of the installed version from Git once more:
+
+   ```bash
+   git show <old>:deploy/web/aerocad_release.py | ssh <server> 'cat > aerocad-backup.py'
+   ssh -t <server> 'sudo python3 -I aerocad-backup.py backup && sudo python3 -I aerocad-backup.py restore-check'
+   ```
+3. `deploy/web/remote gmk ship <job> <new>` and compare the commit and the version that the update was
+   rehearsed from. It refuses `--apply` when staging runs another one.
+4. `deploy/web/remote gmk ship <job> <new> --apply`.
+5. `sudo python3 -I /srv/apps/aerocad-staging/releases/<new>/aerocad_release.py status`: `commit` and
+   `imageCommit` are both `<new>`, `health` is `healthy`.
+6. Reload every open tab. Open a project from before the update, look at it, and save a copy of a test
+   project. Do not change projects of others for the test.
+
+To go back: everybody saves, then
+`sudo python3 -I /srv/apps/aerocad-staging/releases/<new>/aerocad_release.py rollback`, `status`, and every tab is
+loaded again. What M4 does with a project that was saved by M5:
+
+- Projects with several variants open; M4 shows the active one and keeps the others.
+- Lips, fins and trims show their saved shape. When only some outlines were chosen (`points`), M4 refuses to edit
+  the step, and would use **all** outlines if it has to compute it again, for example after an edit of the
+  sketch. Do not edit such steps before M5 is back.
+- The file of a saved revision is never changed, so M5 finds it as it was.
+
 ## Other commands
 
-On the server, `sudo python3 aerocad-bundles/<commit>/aerocad_release.py <command>`:
+The tool is kept with each installed version, so it is there after `remote ship` has deleted its bundle.
+On the server, with the installed commit (versions before 2026-12-25 have no copy; use the newest one that has):
+
+```bash
+sudo python3 -I /srv/apps/aerocad-staging/releases/<commit>/aerocad_release.py <command>
+```
 
 | Command | Effect |
 |---|---|
@@ -80,8 +119,8 @@ refuses one that this key does not open. For daily backups and weekly restore ch
 | `jobs/` | Simulations, shared with the solver. **Not** in snapshots and backups |
 | `solver/` | The script of the solver, one folder per version |
 | `config/` | Password hash, backup target and key |
-| `releases/<commit>/` | Compose file and manifest of installed versions, the last three |
-| `snapshots/` | The last three snapshots. Saved files are hard links, so they cost no space and are **no** backup |
+| `releases/<commit>/` | Compose file, manifest and release tool of installed versions, the last three |
+| `snapshots/` | The one from before the last update and the last three others. Saved files are hard links, so they cost no space and are **no** backup |
 | `state.json` | Current and previous version, history |
 
 A snapshot, and so every backup, also holds the empty folders of projects that were never saved. The check of a copy

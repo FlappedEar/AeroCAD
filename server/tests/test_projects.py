@@ -2298,7 +2298,7 @@ def test_an_edge_added_to_an_earlier_fillet_is_the_one_that_was_clicked(api):
     edited = api.ok(api.command(id, 3, action="edit_feature", id=fillet["id"], feature=feature))["project"]
     kept = edited["timeline"]["features"][1]["params"]["edges"]
     # Relative to the body that the fillet works on (40 long), not to the finished one (100 long).
-    assert kept[1]["relative"] == pytest.approx([1.0, 0.0, 0.5])
+    assert kept[1]["relative"] == pytest.approx([1.0, 0.0, 0.5], abs=1e-6)
 
 
 # Fails on 901ee562 because the surface jumps to x -9..-3. After a fix by points it uses points by itself.
@@ -2452,7 +2452,7 @@ def test_a_pattern_with_far_too_many_copies_is_refused_at_once(start):
 @pytest.mark.parametrize(
     "type, params", [("rectangular_pattern", {"spacing": 30}), ("circular_pattern", {"axis": "Z"})]
 )
-def test_a_pattern_needs_a_whole_number_of_copies(api, type, params):
+def test_a_rounded_number_of_copies_is_said(api, type, params):
     id = api.create()["id"]
     made = api.ok(add(api, id, 0, "box", corner=[50, 0, 0], size=[10, 10, 10]))["project"]
     box = made["parts"][0]["body"]

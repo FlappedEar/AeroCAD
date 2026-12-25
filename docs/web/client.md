@@ -96,9 +96,9 @@ Try duplicating a dome scan and making a lip on the copy. **Compare** shows diff
 from the chosen reference to the current design, including new or removed features, changes
 to feature settings and named parameter expressions. Imports are shared. Changes to a shared
 scan affect every variant, and so does deleting it: parts that were built on it fail in all of them
-until that is undone (CAD-DEL). Names and visibility of parts are shared as well (CAD-SHR). The
+until that is undone (CAD-440). Names and visibility of parts are shared as well (CAD-441). The
 comparison does not compute geometric deviation, changes to individual sketch curves or
-aerodynamic forces, and does not report another order, a rolled back timeline or a new name (CAD-CMP). Save the project to keep all its variants.
+aerodynamic forces, and does not report another order, a rolled back timeline or a new name (CAD-442). Save the project to keep all its variants.
 
 ## Features
 

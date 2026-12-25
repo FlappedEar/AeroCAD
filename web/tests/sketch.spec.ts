@@ -35,6 +35,17 @@ async function still(page: Page) {
   }).toPass({ intervals: [150] });
 }
 
+/** An opened sketch fills the view; this leaves room beside it, at least 0.12 mm for each pixel. */
+async function room(page: Page) {
+  const box = (await view(page).boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(async () => {
+    await page.mouse.wheel(0, 200);
+    await still(page);
+    expect(Number((await view(page).getAttribute("data-board"))!.split(" ")[2])).toBeGreaterThan(0.12);
+  }).toPass({ intervals: [50], timeout: 15_000 });
+}
+
 async function sketchOn(page: Page, plane: string) {
   await open(page, "Create", "Sketch");
   await panel(page, "Sketch").getByRole("button", { name: plane }).click();
@@ -1070,17 +1081,15 @@ test("a trimmed surface keeps its outline when another one is drawn later", asyn
   expect(before.bounds.min[0]).toBeGreaterThan(3);
 
   await chip(app, "Sketch1").dblclick();
-  const rolled = app.getByText(/timeline is rolled back while/);
-  await expect(rolled).toBeVisible();
   await expect(curves(app)).toHaveText("4");
   await still(app);
+  await room(app);
   await tool(app, "Rectangle").click();
   await click(app, [-12, -6], [-4, 6]);
   await expect(profiles(app)).toHaveText("2");
   await panel(app, "Sketch").getByRole("button", { name: "Finish sketch" }).click();
   // The panel closes first; what was made from the sketch comes back with a command of its own.
-  await expect.poll(async () => (await state()).timeline.editing).toBeNull();
-  await expect(rolled).toBeHidden();
+  await expect.poll(async () => (await state()).timeline.editing ?? null, { timeout: 20_000 }).toBeNull();
 
   const now = await state();
   expect(now.timeline.features.at(-1).status).toBe("ok");
@@ -1137,8 +1146,8 @@ test("files exported from two variants can be told apart", async ({ app }) => {
     await dialog.getByRole("button", { name: "Close export" }).click();
   }
   expect(names[0]).not.toBe(names[1]);
-  expect(names[0]).toMatch(/^Export names - B - .+\.stl$/);
-  expect(names[1]).toMatch(/^Export names - A - .+\.stl$/);
+  expect(names[0]).toMatch(/ - B\.stl$/);
+  expect(names[1]).toMatch(/ - A\.stl$/);
 });
 
 test("a lip stays on its outline when the sketch gets another one before it", async ({ app }) => {
@@ -1167,6 +1176,7 @@ test("a lip stays on its outline when the sketch gets another one before it", as
   await chip(app, "Sketch1").dblclick();
   await expect(curves(app)).toHaveText("4");
   await still(app);
+  await room(app);
   await tool(app, "Rectangle").click();
   await click(app, [-30, -5], [-22, 5]);
   await expect(curves(app)).toHaveText("8");

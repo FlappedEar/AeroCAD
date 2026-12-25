@@ -80,8 +80,10 @@ test("the importing tab recognizes its cancellation before the start response", 
   await app.routeWebSocket(/events/, (socket) => {
     send = (event) => socket.send(JSON.stringify({ type: "project", ...event }));
   });
+  const created = app.waitForResponse((r) => r.url().endsWith("/projects") && r.request().method() === "POST");
   await app.getByLabel("Name of the new project").fill("Fast cancellation");
   await app.keyboard.press("Enter");
+  const { session } = await (await created).json();
   await expect(app.getByText("Empty project", { exact: true })).toBeVisible();
   await expect.poll(() => typeof send).toBe("function");
 
@@ -91,9 +93,9 @@ test("the importing tab recognizes its cancellation before the start response", 
     const { requestId, expectedRevision } = route.request().postDataJSON();
     revision = expectedRevision;
     const started = { ...task, id: requestId };
-    send({ revision, task: started });
+    send({ revision, session, task: started });
     await expect(running(app)).toContainText("Reading early.stl");
-    send({ revision, task: { ...started, state: "cancelled" } });
+    send({ revision, session, task: { ...started, state: "cancelled" } });
     await expect(running(app)).toHaveCount(0);
     await route.fulfill({ json: started });
   });
@@ -103,9 +105,9 @@ test("the importing tab recognizes its cancellation before the start response", 
   await expect(app.getByRole("alert")).toHaveCount(0);
 
   const other = { ...task, id: "another-tab", file: "other.stl" };
-  send({ revision, task: other });
+  send({ revision, session, task: other });
   await expect(running(app)).toContainText("Reading other.stl");
-  send({ revision, task: { ...other, state: "cancelled" } });
+  send({ revision, session, task: { ...other, state: "cancelled" } });
   await expect(app.getByRole("alert")).toContainText("The import of other.stl was cancelled.");
 });
 
