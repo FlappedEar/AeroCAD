@@ -160,7 +160,7 @@ export class View {
   private kept: Line[] = [];
 
   constructor(private readonly host: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    this.renderer = new THREE.WebGLRenderer({ antialias: !drawnBySoftware(), alpha: true });
     this.renderer.localClippingEnabled = true;
     this.marks.classList.add("marks");
     host.prepend(this.renderer.domElement, this.marks); // under the overlays
@@ -1430,6 +1430,15 @@ function shape(name: string, attributes: Record<string, number>, text = "") {
 }
 
 /** What a part is drawn with. `geometry` can bring more attributes. */
+/** Whether the processor draws instead of a graphics card. Smooth edges make it several times slower there. */
+function drawnBySoftware() {
+  const gl = document.createElement("canvas").getContext("webgl2");
+  const names = gl?.getExtension("WEBGL_debug_renderer_info");
+  const name = gl && names ? String(gl.getParameter(names.UNMASKED_RENDERER_WEBGL)) : "";
+  gl?.getExtension("WEBGL_lose_context")?.loseContext(); // a page has only a few
+  return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(name);
+}
+
 function surface({ layout, positions, indices }: Mesh, geometry = new THREE.BufferGeometry()) {
   geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
   geometry.setIndex(new THREE.BufferAttribute(indices, 1));

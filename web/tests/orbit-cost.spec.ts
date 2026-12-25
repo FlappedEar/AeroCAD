@@ -5,17 +5,9 @@ import { createWithScan, expect, importFile, test, waves } from "./server";
 
 type Cost = { clears: number; draws: number; vertices: number };
 const VARIANTS: Record<string, { context?: object; css?: string; grid?: false; side?: number }> = {
-  baseline: {},
-  "baseline again": {},
-  "320 000 triangles": { side: 400 },
-  "320 000 triangles, no antialias": { side: 400, context: { antialias: false } },
-  "320 000 triangles, half size canvas": { side: 400, css: ".viewport { width: 50% !important; height: 50% !important }" },
-  "no antialias": { context: { antialias: false } },
-  "opaque canvas": { context: { alpha: false } },
-  "no ViewCube": { css: ".viewcube { display: none !important }" },
-  "no gradient": { css: ".viewport { background: #888 !important }" },
-  "no grid": { grid: false },
-  "half size canvas": { css: ".viewport { width: 50% !important; height: 50% !important }" },
+  "320 000 triangles, as the application draws": { side: 400 },
+  "320 000 triangles, antialias forced": { side: 400, context: { antialias: true } },
+  "320 000 triangles, as the application draws, again": { side: 400 },
 };
 
 for (const [name, variant] of Object.entries(VARIANTS))
