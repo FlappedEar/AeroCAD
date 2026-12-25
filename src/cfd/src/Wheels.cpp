@@ -112,15 +112,25 @@ std::vector<Wheel> detectWheels(const TriangleMesh& mesh, double length)
         if (pts.size() < 20)
             continue;
         // The radius that puts the most of them on a circle resting on the bottom.
-        double bestR = 0.0;
+        // A whole interval can have the same inlier count. Selecting its first
+        // (smallest) radius systematically overestimates the rolling speed.
+        double bestR = 0.0, bestError = 0.0;
         std::size_t bestCount = 0;
         for (double r = 0.01 * length; r <= 0.3 * length; r += 0.001 * length) {
             std::size_t count = 0;
-            for (const auto& p : pts)
-                if (std::abs(std::hypot(p[0], p[1] - r) - r) < tol)
+            double error = 0.0;
+            for (const auto& p : pts) {
+                const double residual = std::hypot(p[0], p[1] - r) - r;
+                if (std::abs(residual) < tol) {
                     ++count;
-            if (count > bestCount)
-                bestCount = count, bestR = r;
+                    error += residual * residual;
+                }
+            }
+            if (count > bestCount || (count == bestCount && error < bestError)) {
+                bestCount = count;
+                bestR = r;
+                bestError = error;
+            }
         }
         if (bestCount < 20 || bestCount < pts.size() / 8)
             continue;
@@ -189,13 +199,19 @@ std::vector<Wheel> detectWheels(const TriangleMesh& mesh, double length)
         wheels.push_back(w);
     }
     // Axles: wheels on one line along Y (same X and centre height), from the front.
-    std::sort(wheels.begin(), wheels.end(), [](const Wheel& a, const Wheel& b) { return a.centre.x < b.centre.x; });
+    std::sort(wheels.begin(), wheels.end(), [](const Wheel& a, const Wheel& b) {
+        return a.centre.x != b.centre.x ? a.centre.x < b.centre.x : a.radius < b.radius;
+    });
+    // One rotatingWallVelocity patch can have only one radius and angular rate.
+    // The fitted radii lie on the same discrete grid for all tyres in a case.
     int axle = -1;
+    std::size_t firstOnAxis = 0;
     for (std::size_t i = 0; i < wheels.size(); ++i) {
-        const Wheel& prev = wheels[i == 0 ? 0 : i - 1];
-        if (i == 0 || std::abs(wheels[i].centre.x - prev.centre.x) > 0.1 * wheels[i].radius ||
-            std::abs(wheels[i].centre.z - prev.centre.z) > 0.1 * wheels[i].radius)
+        const Wheel& first = wheels[firstOnAxis];
+        if (i == 0 || std::abs(wheels[i].centre.x - first.centre.x) > tol || wheels[i].radius != first.radius) {
             ++axle;
+            firstOnAxis = i;
+        }
         wheels[i].axle = axle;
     }
     std::stable_sort(wheels.begin(), wheels.end(), [](const Wheel& a, const Wheel& b) {

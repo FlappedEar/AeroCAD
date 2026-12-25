@@ -36,7 +36,8 @@ class RunSettings(BaseModel):
     """What the user chooses. Everything else keeps the defaults of the engine."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
-    speed: Annotated[float, Field(gt=0, le=150)] = 20.0
+    # Match the SI limits of the Web form. The intensity arrives as a fraction.
+    speed: Annotated[float, Field(ge=0.1, le=150)] = 20.0
     flowDirection: Literal["+X", "-X", "+Y", "-Y"] = "+Y"
     mesh: Literal["coarse", "medium", "fine"] = "coarse"
     yaw: Annotated[float, Field(ge=-30, le=30)] = 0.0
@@ -45,10 +46,10 @@ class RunSettings(BaseModel):
     density: Annotated[float, Field(ge=0.1, le=5)] = 1.205
     kinematicViscosity: Annotated[float, Field(ge=1e-7, le=0.001)] = 1.5e-5
     turbulenceModel: Literal["kOmegaSST", "kOmega"] = "kOmegaSST"
-    turbulenceIntensity: Annotated[float, Field(gt=0, le=0.5)] = 0.01
-    viscosityRatio: Annotated[float, Field(gt=0, le=1000)] = 10.0
-    referenceArea: Annotated[float, Field(gt=0, le=10000)] | None = None
-    referenceLength: Annotated[float, Field(gt=0, le=1000)] | None = None
+    turbulenceIntensity: Annotated[float, Field(ge=1e-6, le=0.5)] = 0.01
+    viscosityRatio: Annotated[float, Field(ge=1e-4, le=1000)] = 10.0
+    referenceArea: Annotated[float, Field(ge=1e-10, le=10000)] | None = None
+    referenceLength: Annotated[float, Field(ge=1e-8, le=1000)] | None = None
     ground: bool = False
     groundMoving: bool = True
     groundHeight: Annotated[float, Field(ge=-1e6, le=1e6)] | None = None
@@ -77,16 +78,50 @@ def _read(path: Path) -> dict | None:
         return None
 
 
+def wall_resolution(folder: Path, step: int | None) -> dict:
+    """OpenFOAM yPlus writes one row per wall patch, possibly repeated on a SIMPLE stop."""
+    if not step:
+        return {}
+    try:
+        path = folder / "postProcessing/yPlus/0/yPlus.dat"
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as file:
+            data = file.read(LOG_BYTES + 1)
+        if len(data) > LOG_BYTES or not data.endswith(b"\n"):
+            return {}
+        patches = {}
+        for line in data.decode("ascii").splitlines():
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            time_value, patch, lo, hi, mean = line.split()
+            if float(time_value) != step or not re.fullmatch(r"part|ground|wheels[0-9]+", patch):
+                continue
+            minimum, maximum, average = map(float, (lo, hi, mean))
+            if not (0 <= minimum <= average <= maximum < math.inf):
+                return {}
+            patches[patch] = {"min": minimum, "max": maximum, "mean": average}
+        return patches
+    except (OSError, ValueError):
+        return {}
+
+
 def indicators(results: dict, view: dict) -> list[str]:
     """Screen for runaway traces even when a process returned success."""
     alerts = list(view["warnings"])
-    for key, series in results.get("residuals", {}).items():
-        if key == "iteration" or not series:
-            continue
-        if any(value is None or value < 0 or value >= 1e3 for value in series):
-            alerts.append(f"{key} residual is invalid or extreme. Possible divergence.")
-        elif len(series) >= 12 and min(series[-3:]) > 100 * max(1e-6, *series[-12:-6]):
-            alerts.append(f"{key} residual grew by over two orders of magnitude. Check stability.")
+    # The native quality report checks the original trace. The plotted samples
+    # are not a time series suitable for numerical decisions.
+    wall = results["quality"].get("yPlus")
+    if wall is not None and view["state"] == "finished":
+        conditions = results.get("conditions") or {}
+        expected = {"part"} | {"wheels" + str(w["axle"]) for w in conditions.get("wheels", [])}
+        if conditions.get("settings", {}).get("ground"):
+            expected.add("ground")
+        missing = expected.difference(wall)
+        if missing:
+            alerts.append("Missing final y+ for " + ", ".join(sorted(missing)) + ". Check wall resolution.")
+        for patch, stats in sorted(wall.items()):
+            if not 30 <= stats["mean"] <= 300 or stats["max"] > 300:
+                alerts.append(f"{patch} y+ mean {stats['mean']:.3g}, range {stats['min']:.3g}–{stats['max']:.3g}. "
+                              "Review wall resolution against the approximate 30–300 log-layer range.")
     if (results["quality"].get("cdFluctuation") or 0) > 0.1:
         alerts.append("Drag band exceeds 10% of the mean. Inspect oscillation and repeatability.")
     summary, c = results.get("summary"), results.get("conditions")
@@ -363,6 +398,7 @@ class Simulations:
             results["finalResults"] = {"available": False, "reasons": [view["message"] or view["state"]]}
         if not results["finalResults"]["available"]:
             results["summary"] = None
+        results["quality"]["yPlus"] = wall_resolution(folder, results["quality"].get("iterations"))
         results["quality"]["alerts"] = indicators(results, view)
         results["quality"]["meshLog"] = self._mesh_log(folder)
         return {"run": view, "results": json.loads(self.sessions.public(json.dumps(results)))}

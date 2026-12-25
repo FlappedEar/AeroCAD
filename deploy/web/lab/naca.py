@@ -34,10 +34,10 @@ def write(name, body, kind="dictionary"):
 
 def grid(path):
     raw = path.read_bytes()
-    if hashlib.sha256(raw).hexdigest() not in GRIDS.values():
-        raise ValueError("Expected the pinned TMR 2D grid, uncompressed")
     data = raw.split()
     blocks, ni, nj = map(int, data[:3])
+    if hashlib.sha256(raw).hexdigest() != GRIDS.get(ni) or path.name != f"n0012_{ni}-{nj}.p2dfmt":
+        raise ValueError("Expected the matching pinned TMR 2D grid, uncompressed")
     assert blocks == 1 and len(data) == 3 + 2 * ni * nj
     xy = list(zip(map(float, data[3:3 + ni * nj]), map(float, data[3 + ni * nj:])))
     # i traverses the lower surface upstream, then the upper surface downstream.
@@ -95,14 +95,41 @@ def grid(path):
     mesh_file("owner", "labelList", owners)
     mesh_file("neighbour", "labelList", neighbours)
     mesh_file("boundary", "polyBoundaryMesh", boundary)
-    return (ni - 1) * (nj - 1)
+    # Preserve the C-grid logical indexing in order to locate actual checkMesh
+    # flags. The owner of a face is just one of its adjacent cells.
+    def locate(labels):
+        indices = [divmod(label, ni - 1) for label in labels]
+        over_foil = [(j, i) for j, i in indices if wake <= i < ni - 1 - wake]
+        return {"count": len(indices), "foilColumns": len(over_foil),
+                "wakeColumns": len(indices) - len(over_foil),
+                "touchingFoil": sum(j == 0 for j, i in over_foil),
+                "rowRange": [min(j for j, i in indices), max(j for j, i in indices)]}
+
+    def flagged_cells():
+        result = {}
+        for name in ("highAspectRatioCells", "nonOrthoFaces"):
+            paths = list(Path(".").glob("*/polyMesh/sets/" + name))
+            if not paths:
+                continue
+            text = paths[0].read_text().split("}", 1)[-1]
+            body = re.search(r"(\d+)\s*\(([\s0-9]*)\)", text)
+            if not body:
+                raise ValueError("Invalid checkMesh set " + name)
+            labels = list(map(int, body[2].split()))
+            if len(labels) != int(body[1]):
+                raise ValueError("Incomplete checkMesh set " + name)
+            if labels:
+                result[name] = locate(labels if name.endswith("Cells") else [owners[i] for i in labels])
+        return result
+
+    return (ni - 1) * (nj - 1), flagged_cells
 
 
-def case(angle, steps):
+def case(angle, steps, fixed_steps, low_re, reynolds):
     alpha = math.radians(angle)
     c, s = math.cos(alpha), math.sin(alpha)
     u = 50
-    nu = u / 6e6
+    nu = u / reynolds
     k = 1.5 * (u * 0.00052) ** 2
     omega = k / (nu * 0.009)
     write("constant/transportProperties", f"transportModel Newtonian;\nnu {nu};")
@@ -120,6 +147,26 @@ writeInterval {steps};
 writePrecision 10;
 functions
 {{
+    yPlus
+    {{
+        type yPlus;
+        libs (fieldFunctionObjects);
+        executeControl writeTime;
+        writeControl writeTime;
+        useWallFunction false;
+    }}
+    forces
+    {{
+        type forces;
+        libs (forces);
+        writeControl timeStep;
+        writeInterval 1;
+        log no;
+        patches (foil);
+        rho rhoInf;
+        rhoInf 1.205;
+        CofR (0.25 0 0);
+    }}
     forceCoeffs
     {{
         type forceCoeffs;
@@ -155,6 +202,7 @@ interpolationSchemes { default linear; }
 snGradSchemes { default limited corrected 0.5; }
 wallDist { method meshWave; }
 """)
+    stop = "" if fixed_steps else 'residualControl { p 1e-5; U 1e-6; "(k|omega)" 1e-6; }'
     write("system/fvSolution", """
 solvers
 {
@@ -164,10 +212,10 @@ solvers
 SIMPLE
 {
     nNonOrthogonalCorrectors 1;
-    residualControl { p 1e-5; U 1e-6; "(k|omega)" 1e-6; }
+    STOP
 }
 relaxationFactors { fields { p 0.3; } equations { U 0.7; k 0.6; omega 0.6; } }
-""")
+""".replace("STOP", stop))
     for field, dims, value, wall in [
         ("U", "0 1 -1", f"({c*u} {s*u} 0)", "noSlip"),
         ("p", "0 2 -2", "0", "zeroGradient"),
@@ -181,12 +229,16 @@ relaxationFactors { fields { p 0.3; } equations { U 0.7; k 0.6; omega 0.6; } }
             far, outlet = "zeroGradient", "fixedValue"
         if field == "nut":
             far = outlet = "calculated"
+        wall_value = "$internalField"
+        if low_re and field in ("k", "nut"):
+            wall = "fixedValue" if field == "k" else "nutLowReWallFunction"
+            wall_value = "uniform 0"
         write("0/" + field, f"""
 dimensions [{dims} 0 0 0 0];
 internalField uniform {value};
 boundaryField
 {{
-    foil {{ type {wall}; value $internalField; }}
+    foil {{ type {wall}; value {wall_value}; }}
     far {{ type {far}; value $internalField; }}
     outlet {{ type {outlet}; value $internalField; }}
     sides {{ type empty; }}
@@ -197,14 +249,14 @@ def execute(binary):
     with open("log." + binary, "w") as log:
         proc = subprocess.run([binary], stdout=log, stderr=subprocess.STDOUT, timeout=1200)
     output = Path("log." + binary).read_text()
-    if proc.returncode:
+    if proc.returncode or not re.search(r"(?m)^End\s*$", output):
         raise RuntimeError(output[-1600:])
     return output
 
 
-def solve(path, angle, steps):
-    cells = grid(path)
-    case(angle, steps)
+def solve(path, angle, steps, fixed_steps, low_re, reynolds):
+    cells, flagged_cells = grid(path)
+    case(angle, steps, fixed_steps, low_re, reynolds)
     check = execute("checkMesh")
     print(check[-850:], flush=True)
     # The published C-grid joins a y+ wall spacing to a 500-chord wake. Preserve the
@@ -215,6 +267,9 @@ def solve(path, angle, steps):
         and "Cell volumes OK" in check and "Face pyramids OK" in check and "Non-orthogonality check OK" in check
     ):
         raise ValueError("Unexpected mesh defect")
+    locations = flagged_cells()
+    if defects and "highAspectRatioCells" not in locations:
+        raise ValueError("Missing checkMesh aspect ratio set")
     log = execute("simpleFoam")
     # Use the first pressure correction at the last iteration.
     residuals = {}
@@ -248,18 +303,51 @@ def solve(path, angle, steps):
         tail = [row[header.index(field)] for row in data[-(len(data)//5):]]
         mean = statistics.mean(tail)
         result[field] = {"mean": mean, "band": max(tail) - min(tail), "ref": ref, "errorPct": 100*(mean/ref - 1)}
-    print("GMK-NACA", json.dumps(result), flush=True)
+    last_time = int(re.findall(r"(?m)^Time = (\d+)\s*$", log)[-1])
+    if [row[0] for row in data] != list(range(1, last_time + 1)) or (fixed_steps and last_time != steps):
+        raise ValueError("Load coverage differs from solver time")
+    forces = Path("postProcessing/forces/0/force.dat").read_text().splitlines()
+    names = next(row[1:].split() for row in forces if re.match(r"#\s*Time\s", row))
+    values = {row[0]: row for line in forces if line.strip() and not line.startswith("#")
+              for row in [list(map(float, line.split()))]}
+    if sorted(values) != [row[0] for row in data]:
+        raise ValueError("Force and coefficient times differ")
+    alpha = math.radians(angle)
+    c, s = math.cos(alpha), math.sin(alpha)
+
+    def project(row, kind, x, y):
+        return (x * row[names.index(kind + "_x")] + y * row[names.index(kind + "_y")]) / (0.5 * 1.205 * 50**2 * 0.1)
+
+    tail = [values[row[0]] for row in data[-(len(data)//5):]]
+    for field, x, y in (("Cd", c, s), ("Cl", -s, c)):
+        for kind in ("pressure", "viscous"):
+            result[field][kind] = statistics.mean(project(row, kind, x, y) for row in tail)
+        split = result[field]["pressure"] + result[field]["viscous"]
+        if not math.isclose(split, result[field]["mean"], abs_tol=1e-7):
+            raise ValueError(f"{field} force mismatch {split} vs {result[field]}")
+        result[field]["last"] = data[-1][header.index(field)]
+        result[field]["previousMean"] = statistics.mean(
+            row[header.index(field)] for row in data[-2*len(tail):-len(tail)])
+    wall = Path("postProcessing/yPlus/0/yPlus.dat").read_text()
+    result["yPlus"] = list(map(float, next(row.split()[-3:] for row in reversed(wall.splitlines())
+                                          if "foil" in row)))
+    result.update(flagLocations=locations, reynolds=reynolds, fixedSteps=fixed_steps, lowReWall=low_re,
+                  meshDetail=[line.strip() for line in check.splitlines() if "non-orthog" in line.lower()])
+    print("GMK-NACA", json.dumps(result, allow_nan=False), flush=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("grid", type=Path)
     parser.add_argument("--angle", type=float, choices=REFERENCE, default=4.04)
+    parser.add_argument("--reynolds", type=int, choices=(6000000, 5950000), default=6000000)
     parser.add_argument("--steps", type=int, default=1800)
+    parser.add_argument("--fixed-steps", action="store_true")
+    parser.add_argument("--low-re", action="store_true")
     args = parser.parse_args()
     if os.environ.get("WM_PROJECT_VERSION") != "v2506":
         raise RuntimeError("Run inside the GMK OpenFOAM v2506 lab")
     source = args.grid.resolve()
     with tempfile.TemporaryDirectory() as work:
         os.chdir(work)
-        solve(source, args.angle, args.steps)
+        solve(source, args.angle, args.steps, args.fixed_steps, args.low_re, args.reynolds)

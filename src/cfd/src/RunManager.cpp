@@ -662,6 +662,75 @@ std::optional<fs::file_time_type> newestLogTime(const fs::path& dir)
     return any ? std::optional(newest) : std::nullopt;
 }
 
+/// OpenFOAM legacy ASCII POLYDATA puts optional FieldData before POINTS.
+/// Check the short header when listing fields. The full reader validates the
+/// requested file again, including arrays and indices, before transfer.
+bool vtkHeaderMatches(const fs::path& path, int step)
+{
+    std::ifstream in(path);
+    char header[4096];
+    in.read(header, sizeof(header));
+    std::istringstream text(std::string(header, static_cast<std::size_t>(in.gcount())));
+    std::string token;
+    if (!std::getline(text, token) || !token.starts_with("# vtk") || !std::getline(text, token))
+        return false;
+    while (text >> token) {
+        if (token == "POINTS")
+            return true;
+        if (token == "TimeValue") {
+            int components = 0, tuples = 0;
+            double time = 0;
+            if (!(text >> components >> tuples >> token >> time) || components != 1 || tuples != 1 || time != step)
+                return false;
+        }
+    }
+    return false;
+}
+
+/// Web writes paired samples on every SIMPLE step. Both files can be truncated
+/// together or retain a different case's dimensionless history.
+std::string loadError(const fs::path& dir, const Table& coeffs, const Table& forces,
+                      const std::optional<CaseInfo>& info, RunManager::Mode mode)
+{
+    if (coeffs.incomplete || forces.incomplete || coeffs.invalidTime || forces.invalidTime)
+        return "Coefficient or force output contains an incomplete row or invalid iteration.";
+    if (coeffs.time != forces.time)
+        return "Force and coefficient outputs do not cover the same valid iterations.";
+    if (mode != RunManager::Mode::WebWorker)
+        return {}; // Imported standalone runs can use other intervals and log formats.
+    const int last = lastSolverIteration(dir);
+    if (!last)
+        return "Cannot confirm the final solver step from log.simpleFoam.";
+    if (coeffs.empty() || coeffs.time.back() != last || coeffs.time.size() != static_cast<std::size_t>(last))
+        return "Load histories must cover every step through the last solver step " + std::to_string(last) + ".";
+    if (!info)
+        return "Cannot confirm load units without the resolved case.";
+    const double speed = info->settings.speed;
+    const double qArea = 0.5 * info->settings.density * speed * speed * info->referenceArea;
+    if (!std::isfinite(qArea) || qArea <= 0)
+        return "Invalid dynamic pressure or reference area.";
+    const auto *cd = coeffs.column("Cd"), *cs = coeffs.column("Cs"), *cl = coeffs.column("Cl");
+    const auto *x = forces.column("total_x"), *y = forces.column("total_y"), *z = forces.column("total_z");
+    const auto *pressure = forces.column("pressure_x"), *viscous = forces.column("viscous_x");
+    if (!cd || !cs || !cl || !x || !y || !z || !pressure || !viscous)
+        return "Missing required force or coefficient columns.";
+    auto consistent = [](double a, double b) {
+        return std::isfinite(a) && std::isfinite(b) &&
+               std::abs(a - b) <= std::max(1e-6, 5e-4 * std::max(std::abs(a), std::abs(b)));
+    };
+    for (std::size_t i = 0; i < coeffs.time.size(); ++i) {
+        if (coeffs.time[i] != static_cast<double>(i + 1))
+            return "Invalid load timestamp at step " + std::to_string(i + 1) + ".";
+        if (!consistent((*x)[i], qArea * (*cd)[i]) || !consistent((*y)[i], qArea * (*cs)[i]) ||
+            !consistent((*z)[i], qArea * (*cl)[i]))
+            return "Force inconsistent with Cd, Cs or Cl and dynamic pressure times area at step " +
+                   std::to_string(i + 1) + ".";
+        if (!consistent((*x)[i], (*pressure)[i] + (*viscous)[i]))
+            return "Pressure and viscous drag do not sum to total drag at step " + std::to_string(i + 1) + ".";
+    }
+    return {};
+}
+
 /// Mean over the last 20 % of the iterations (at least the last one). Every retained
 /// sample must be finite, including those before the averaging window.
 std::optional<double> tailMean(const std::vector<double>* v)
@@ -731,10 +800,11 @@ fs::path RunManager::defaultRoot()
 }
 
 // At start-up the session takes over the remote runs that continue on their host.
-RunManager::RunManager(fs::path root, bool follow)
-    : m_root(std::move(root)), m_processorLimit(static_cast<int>(std::max(1U, std::thread::hardware_concurrency())))
+RunManager::RunManager(fs::path root, Mode mode)
+    : m_root(std::move(root)), m_mode(mode),
+      m_processorLimit(static_cast<int>(std::max(1U, std::thread::hardware_concurrency())))
 {
-    scan(follow);
+    scan(mode == Mode::Standalone);
 }
 
 RunManager::~RunManager() = default;
@@ -1058,7 +1128,8 @@ void RunManager::refresh(Run& run)
     const bool cancelled = fs::exists(run.caseDir / "aerocad.cancelled", ec);
     const bool processRunning = run.process && run.process->running();
 
-    if (const auto info = caseInfo(run.id))
+    const auto info = caseInfo(run.id);
+    if (info)
         s.maxIterations = info->settings.effectiveIterations();
     if (!run.queuedArgv.empty()) { // Waiting for processors (CAD-144).
         s.state = RunState::Running;
@@ -1078,7 +1149,9 @@ void RunManager::refresh(Run& run)
 
     const Table coeffs = readTable(run.caseDir / "postProcessing" / "forceCoeffs" / "0" / "coefficient.dat");
     const Table forces = readTable(run.caseDir / "postProcessing" / "forces" / "0" / "force.dat");
-    s.iteration = coeffs.empty() ? 0 : static_cast<int>(coeffs.time.back());
+    s.iteration = !coeffs.empty() && coeffs.time.back() > 0 && coeffs.time.back() <= std::numeric_limits<int>::max()
+                      ? static_cast<int>(coeffs.time.back())
+                      : 0;
     s.cd = lastOf(coeffs, "Cd");
     s.cl = lastOf(coeffs, "Cl");
     s.cs = lastOf(coeffs, "Cs");
@@ -1090,8 +1163,7 @@ void RunManager::refresh(Run& run)
         s.state = RunState::Finished;
         // The same gate as results(): complete outputs over the same iterations and every
         // final value (all eight of its result keys) finite (Codex review on #177).
-        if (!coeffs.incomplete && !forces.incomplete && !coeffs.invalidTime && !forces.invalidTime && !coeffs.empty() &&
-            coeffs.time == forces.time) {
+        if (loadError(run.caseDir, coeffs, forces, info, m_mode).empty()) {
             const auto cd = tailMean(coeffs.column("Cd")), cl = tailMean(coeffs.column("Cl"));
             const auto drag = tailMean(forces.column("total_x")), lift = tailMean(forces.column("total_z"));
             const bool all = cd && cl && drag && lift && tailMean(coeffs.column("Cs")) &&
@@ -1376,7 +1448,11 @@ std::optional<AxleLoads> axleLoads(const CaseInfo& info, const Table& forces, co
         contact[k] = contact[k] * (1.0 / count[k]);
     const Vec3 d = contact[0] - contact[1]; // Rear to front.
     const double wheelbase = std::hypot(d.x, d.y);
-    if (!(wheelbase > 1e-9))
+    // Distinct spin rates can split one physical axle into two patches. A
+    // left/right pair alone cannot determine a longitudinal load split.
+    const double yaw = info.settings.yaw * 3.14159265358979323846 / 180.0;
+    const double longitudinal = -d.x * std::cos(yaw) + d.y * std::sin(yaw);
+    if (moments.incomplete || moments.invalidTime || !(longitudinal > 1e-9) || !(wheelbase > 1e-9))
         return std::nullopt;
     const Vec3 a{d.y / wheelbase, -d.x / wheelbase, 0.0};
     // The forces function object takes moments about the part centre (controlDict CofR).
@@ -1750,12 +1826,10 @@ Json RunManager::results(const std::string& id, int maxPoints)
             return !j.at("summary").at(key).is_number();
         }))
         reasons.emplace_back("Required coefficient or force results are missing or non-finite.");
-    if (coeffs.incomplete || forces.incomplete || coeffs.invalidTime || forces.invalidTime)
-        reasons.emplace_back("Coefficient or force output contains an incomplete row or invalid iteration.");
-    if (!coeffs.empty() && !forces.empty() &&
-        (!std::isfinite(coeffs.time.back()) || !std::isfinite(forces.time.back()) ||
-         coeffs.time != forces.time))
-        reasons.emplace_back("Force and coefficient outputs do not cover the same valid iterations.");
+    if (st->state == RunState::Finished) {
+        if (const auto reason = loadError(run.caseDir, coeffs, forces, info, m_mode); !reason.empty())
+            reasons.push_back(reason);
+    }
     const bool finalAvailable = reasons.empty();
     // Web shows moments in wind axes about the same model point in a matched pair.
     // OpenFOAM writes them about the current part centre, hence the r cross F shift.
@@ -1811,22 +1885,25 @@ Json RunManager::results(const std::string& id, int maxPoints)
     j["quality"] = assessQuality(run.caseDir).toJson();
 
     Json fields = Json::object();
-    for (const char* kind : {"surface", "sectionHorizontal", "sectionVertical", "wake", "vortices", "streamlines"}) {
-        const bool streamlines = std::string_view(kind) == "streamlines";
-        const fs::path base = streamlines ? run.caseDir / "postProcessing" / "sets" / "streamLines"
-                                          : run.caseDir / "postProcessing" / "surfaces";
-        const auto dirs = timeDirectories(base);
-        const std::string file = streamlines ? "track0.vtk" : std::string_view(kind) == "surface"
-                                                                  ? "part.vtk"
-                                                                  : std::string(kind) + ".vtk";
+    const std::optional<int> step = m_mode == Mode::WebWorker
+                                        ? std::optional<int>(lastSolverIteration(run.caseDir))
+                                        : std::nullopt;
+    const auto output = run.caseDir / "postProcessing";
+    const auto dirs = timeDirectories(output / "surfaces", step);
+    auto present = [step](const auto& times, const std::string& file) {
         std::error_code ec;
-        fields[kind] = !dirs.empty() && fs::is_regular_file(dirs.back() / file, ec);
-    }
+        return !times.empty() && fs::is_regular_file(times.back() / file, ec) &&
+               (!step || vtkHeaderMatches(times.back() / file, *step));
+    };
+    fields["surface"] = present(dirs, "part.vtk");
+    for (const char* kind : {"sectionHorizontal", "sectionVertical", "wake", "vortices"})
+        fields[kind] = present(dirs, std::string(kind) + ".vtk");
+    fields["streamlines"] = present(timeDirectories(output / "sets/streamLines", step), "track0.vtk") ||
+                            present(timeDirectories(output / "sets/wakeLines", step), "track0.vtk");
     // Section stacks (CAD-148): the positions written by this run, for the result view's
     // sliders. Runs made before them have none.
     Json stacks = Json::array();
     if (info && !info->partBounds.isEmpty()) {
-        const auto dirs = timeDirectories(run.caseDir / "postProcessing" / "surfaces");
         const core::Vec3 size = info->partBounds.size();
         for (const SectionStack& stack : sectionStacks()) {
             Json positions = Json::array();
@@ -1834,8 +1911,7 @@ Json RunManager::results(const std::string& id, int maxPoints)
             const double extentMm = (a == 0 ? size.x : a == 1 ? size.y : size.z) * 1000.0;
             for (std::size_t i = 0; i < stack.fractions.size(); ++i) {
                 const std::string name = sectionName(stack.axis, static_cast<int>(i));
-                std::error_code ec;
-                if (dirs.empty() || !fs::is_regular_file(dirs.back() / (name + ".vtk"), ec))
+                if (!present(dirs, name + ".vtk"))
                     continue;
                 const double f = stack.fractions[i];
                 // x: behind the part's front; y: beside its centre line; z: above its bottom.
@@ -1883,32 +1959,38 @@ PolyData RunManager::field(const std::string& id, std::string_view kind)
     const core::BoundingBox region = resultRegion(*info, kind == "streamlines" ? 3.0 : 1.5);
     PolyData d;
     std::error_code ec;
+    // Never mix final pressure with tracks from an earlier write or restart.
+    const std::optional<int> step = m_mode == Mode::WebWorker
+                                        ? std::optional<int>(lastSolverIteration(run->caseDir))
+                                        : std::nullopt;
     if (kind == "streamlines") {
         // The rake ahead of the part and, for runs since CAD-135, the wake rake behind it.
         for (const char* set : {"streamLines", "wakeLines"}) {
-            const auto dirs = timeDirectories(run->caseDir / "postProcessing" / "sets" / set);
+            const auto dirs = timeDirectories(run->caseDir / "postProcessing" / "sets" / set, step);
             if (dirs.empty() || !fs::is_regular_file(dirs.back() / "track0.vtk", ec))
                 continue;
-            PolyData lines = readVtk(dirs.back() / "track0.vtk");
+            if (step && !vtkHeaderMatches(dirs.back() / "track0.vtk", *step))
+                continue;
+            PolyData lines = readVtk(dirs.back() / "track0.vtk", step);
             appendPolyData(d, region.isEmpty() ? lines : cropLines(lines, region));
         }
     } else if (kind == "surface" || kind == "sectionHorizontal" || kind == "sectionVertical" || kind == "wake" ||
                kind == "vortices" || isStackSection(kind)) {
-        const auto dirs = timeDirectories(run->caseDir / "postProcessing" / "surfaces");
+        const auto dirs = timeDirectories(run->caseDir / "postProcessing" / "surfaces", step);
         const std::string file = kind == "surface" ? "part.vtk" : std::string(kind) + ".vtk";
         if (dirs.empty() || !fs::is_regular_file(dirs.back() / file, ec))
             return {};
-        d = readVtk(dirs.back() / file);
+        d = readVtk(dirs.back() / file, step);
         if (kind != "surface" && !region.isEmpty())
             d = cropPolygons(d, region);
         // The total pressure is also lost in the boundary layer, so the isosurface wraps
         // the whole part in a skin about a cell off its surface that would hide the
         // pressure map; only what lies further away is the wake (CAD-165).
         if (kind == "wake" && !d.empty() && fs::is_regular_file(dirs.back() / "part.vtk", ec))
-            d = dropNearPoints(d, readVtk(dirs.back() / "part.vtk").points, surfaceCellSize(*info));
+            d = dropNearPoints(d, readVtk(dirs.back() / "part.vtk", step).points, surfaceCellSize(*info));
         // Q is also high in the boundary layer, which is a few cells thick (CAD-175).
         if (kind == "vortices" && !d.empty() && fs::is_regular_file(dirs.back() / "part.vtk", ec))
-            d = dropNearPoints(d, readVtk(dirs.back() / "part.vtk").points, kVortexSkin * surfaceCellSize(*info));
+            d = dropNearPoints(d, readVtk(dirs.back() / "part.vtk", step).points, kVortexSkin * surfaceCellSize(*info));
     } else {
         throw std::runtime_error("Unknown field '" + std::string(kind) +
                                  "' (surface, sectionHorizontal, sectionVertical, wake, vortices, sectionX_<i>, sectionY_<i>, "

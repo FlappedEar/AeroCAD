@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import time
@@ -36,14 +37,12 @@ def test_load_and_stability_warnings_are_independent_of_completion():
     view = {"state": "finished", "warnings": []}
     assert indicators(results, view) == []
     view["warnings"].append("Open edges")
-    results["residuals"]["p"][-3:] = [0.2, 0.3, 0.7]
-    results["residuals"]["k"] = [None]
     results["quality"]["cdFluctuation"] = 0.4
     results["summary"]["cl"] = 1  # inverted lift
     alerts = indicators(results, view)
-    for problem in ("Open edges", "p residual grew", "k residual is invalid", "Drag band", "cl is inconsistent"):
+    for problem in ("Open edges", "Drag band", "cl is inconsistent"):
         assert any(problem in warning for warning in alerts)
-    assert len(alerts) == 5
+    assert len(alerts) == 3
 
 
 def wait(what, seconds=20):
@@ -393,7 +392,9 @@ def test_a_run_goes_on_without_browser_and_server_and_runs_once(server, start, j
             1,
             20,
         )
-        assert view["final"]["cd"] == pytest.approx(0.8) and view["final"]["dragN"] == pytest.approx(1.5)
+        area = json.loads((folder / "case.json").read_text())["referenceArea"]
+        assert view["final"]["cd"] == pytest.approx(0.8)
+        assert view["final"]["dragN"] == pytest.approx(0.8 * 0.5 * 1.205 * 20**2 * area)
         assert view["ended"] >= view["started"] and view["diskBytes"] > 10_000
         assert solver.ended(folder)
     assert not list((jobs / "queue").iterdir())
@@ -541,3 +542,195 @@ def test_no_run_is_taken_while_the_solver_is_replaced(server, jobs, solver):
     with (jobs / "claim.lock").open() as f, pytest.raises(BlockingIOError):
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
     wait(lambda: state_of(api, state, run)["state"] == "finished")
+
+
+def finished_box(server, jobs, last):
+    api = server()
+    project = api.create()
+    state = api.ok(api.command(project["id"], project["revision"], action="add_feature",
+                               feature={"type": "box", "params": {"size": [1000, 1000, 1000]}}))["project"]
+    solver_answers(jobs)
+    run = api.ok(simulate(api, state, iterations=500, referenceArea=1.0, speed=10.0, density=1.2))
+    case = jobs / state["id"] / run["id"]
+    (case / "solver.json").write_text('{"state":"finished","openfoam":"v2506"}')
+    (case / "aerocad.status").write_text("finished\n")
+    (case / "log.checkMesh").write_text("Mesh stats\n    cells: 10000\nMesh OK.\nEnd\n")
+    (case / "log.simpleFoam").write_text(
+        f"Time = {last}\ntime step continuity errors : sum local = 1e-6, global = 1e-8\n"
+        f"SIMPLE solution converged in {last} iterations\nEnd\n"
+    )
+    for name, file, header, row in (
+        ("forceCoeffs", "coefficient", "Cd Cs Cl", "0.5 0 0.1"),
+        ("forces", "force", "total_x total_y total_z pressure_x viscous_x", "30 0 6 29 1"),
+        ("solverInfo", "solverInfo", "Ux_initial Uy_initial Uz_initial k_initial omega_initial p_initial",
+         "1e-6 1e-6 1e-6 1e-6 1e-6 1e-6"),
+    ):
+        directory = case / "postProcessing" / name / "0"
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / (file + ".dat")).write_text(
+            "# Time " + header + "\n" + "".join(f"{i} {row}\n" for i in range(1, last + 1))
+        )
+    wall = case / "postProcessing/yPlus/0/yPlus.dat"
+    wall.parent.mkdir(parents=True)
+    wall.write_text(f"# Time patch min max average\n{last} part 35 175 100\n")
+    return api, state, case, f"/api/v1/projects/{state['id']}/simulations"
+
+
+def test_final_loads_require_actual_solver_tail(server, jobs):
+    api, state, case, url = finished_box(server, jobs, 300)
+
+    def read():
+        return api.ok(api.http.get(url + "/" + case.name))["results"]
+
+    assert read()["finalResults"]["available"] and runs(api, state)[0]["final"]
+    for file in ("forces/0/force.dat", "forceCoeffs/0/coefficient.dat"):
+        path = case / "postProcessing" / file
+        path.write_text("".join(path.read_text().splitlines(True)[:251]))
+    result = read()
+    assert runs(api, state)[0]["final"] is None
+    assert result["summary"] is None and not result["finalResults"]["available"]
+    assert "300" in " ".join(result["finalResults"]["reasons"])
+    assert result["provisional"] and result["history"]["iteration"][-1] == 250
+    for log in ("", "Time = 250\n", "Time = 250.5\nEnd\n", "Time = 250\nEnd\nCreate time\n"):
+        (case / "log.simpleFoam").write_text(log)
+        assert not read()["finalResults"]["available"]
+        assert runs(api, state)[0]["final"] is None
+
+
+@pytest.mark.parametrize("spike", [None, 397, 398])
+def test_full_trace_residual_alert(server, jobs, spike):
+    api, _, case, url = finished_box(server, jobs, 400)
+    if spike:
+        path = case / "postProcessing/solverInfo/0/solverInfo.dat"
+        lines = path.read_text().splitlines(True)
+        lines[spike] = lines[spike].rsplit(" ", 1)[0] + " 1500\n"
+        path.write_text("".join(lines))
+    result = api.ok(api.http.get(url + "/" + case.name))["results"]
+    assert len(result["residuals"]["p"]) <= 200
+    alerts = result["quality"]["alerts"] + result["quality"]["warnings"]
+    assert result["quality"]["status"] == ("warning" if spike else "ok")
+    assert any("p residual" in alert and "extreme" in alert for alert in alerts) == bool(spike)
+    assert result["finalResults"]["available"]
+
+
+def test_matched_size_warning_uses_current_body(server, jobs):
+    api, state, case, url = finished_box(server, jobs, 300)
+    state = api.ok(api.command(state["id"], state["revision"], action="add_feature",
+                               feature={"type": "box", "params": {"size": [1, 1, 1]}}))["project"]
+
+    def plan(part, **settings):
+        data = {"part": part["id"], "expectedRevision": state["revision"], "settings": settings}
+        return data, api.ok(api.http.post(url + "/plan", json=data))
+
+    a, b = state["parts"]
+    _, control = plan(a, match=case.name)
+    _, single = plan(b)
+    data, matched = plan(b, match=case.name)
+    assert not control["warnings"] and "only 1 mm" in " ".join(single["warnings"])
+    for key in ("referenceArea", "referenceLength", "domainCorners", "baseCellSize"):
+        assert matched[key] == control[key]
+    run = api.ok(api.http.post(url, json={**data, "requestId": str(uuid.uuid4())}))
+    saved = json.loads((case.parent / run["id"] / "request.json").read_text())
+    assert matched["warnings"] == run["warnings"] == saved["warnings"] == single["warnings"]
+
+
+def test_web_air_limits_apply_to_preview_and_run(server, jobs):
+    api, state, _, url = finished_box(server, jobs, 300)
+
+    def plan(**settings):
+        data = {"part": state["parts"][0]["id"], "expectedRevision": state["revision"], "settings": settings}
+        return api.http.post(url + "/plan", json=data)
+
+    for invalid in (dict(speed=1e-200), dict(turbulenceIntensity=1e-200), dict(viscosityRatio=1e-310),
+                    dict(referenceArea=1e-310), dict(referenceLength=1e-310)):
+        assert plan(**invalid).status_code == simulate(api, state, **invalid).status_code == 422
+    assert len(runs(api, state)) == 1
+    assert api.ok(plan(speed=40))["warnings"] == []
+    warning = api.ok(plan(speed=150))["warnings"]
+    assert "Mach 0.3" in " ".join(warning)
+    assert api.ok(simulate(api, state, speed=150))["warnings"] == warning
+
+
+def test_field_time_and_acf1_units(server, jobs):
+    api, _, case, url = finished_box(server, jobs, 300)
+    endpoint = url + "/" + case.name
+    output = case / "postProcessing"
+
+    def vtk(relative, time, tracks=False, pressure=True):
+        file = output / relative
+        file.parent.mkdir(parents=True, exist_ok=True)
+        cells = "LINES 1 4\n3 0 1 2" if tracks else "POLYGONS 1 4\n3 0 1 2"
+        p = "p 1 3 float\n25 -50 0\n" if pressure else ""
+        file.write_text(
+            "# vtk DataFile Version 2.0\nfixture\nASCII\nDATASET POLYDATA\n"
+            f"FIELD FieldData 1\nTimeValue 1 1 float\n{time}\n"
+            f"POINTS 3 float\n0 0 0 0.1 0 0 0 0.1 0\n{cells}\n"
+            f"POINT_DATA 3\nFIELD FieldData {1 + int(pressure)}\n{p}U 3 3 float\n10 2 3 10 2 3 10 2 3\n"
+        )
+
+    def field(name):
+        return api.http.get(endpoint + "/fields/" + name)
+
+    vtk("surfaces/250/part.vtk", 250)
+    vtk("surfaces/250/sectionX_2.vtk", 250)
+    vtk("sets/streamLines/250/track0.vtk", 250, tracks=True)
+    metadata = api.ok(api.http.get(endpoint))["results"]["fields"]
+    assert not metadata["surface"] and not metadata["streamlines"] and not metadata["sections"]
+    for name in ("surface", "streamlines", "sectionX_2"):
+        assert code(field(name)) == (422, "no_field")
+    vtk("surfaces/300/part.vtk", 250)
+    vtk("sets/streamLines/300/track0.vtk", 250, tracks=True)
+    metadata = api.ok(api.http.get(endpoint))["results"]["fields"]
+    assert not metadata["surface"] and not metadata["streamlines"]
+    assert code(field("surface")) == (422, "no_field")
+    vtk("surfaces/300/part.vtk", 300, pressure=False)
+    assert code(field("surface")) == (422, "no_field")
+    vtk("surfaces/300/part.vtk", 300)
+    vtk("sets/wakeLines/300/track0.vtk", 300, tracks=True)
+    assert api.ok(api.http.get(endpoint))["results"]["fields"]["streamlines"]
+    tracks = field("streamlines").content
+    assert struct.unpack_from("<4sIII", tracks) == (b"ACF1", 7, 3, 4)
+    data = field("surface").content
+    assert struct.unpack_from("<4sIII", data) == (b"ACF1", 6, 3, 3)
+    # +Y flow. One solver metre is 1000 model mm. Pressure is kinematic.
+    assert struct.unpack_from("<9f", data, 16) == pytest.approx((500, 500, 500, 500, 600, 500, 400, 500, 500))
+    assert struct.unpack_from("<3f", data, 52) == pytest.approx((0.5, -1, 0))
+    assert struct.unpack_from("<3f", data, 64) == pytest.approx((-2, 10, 3))
+    assert struct.unpack_from("<3I", data, 100) == (0, 1, 2)
+
+
+@pytest.mark.parametrize("row, reason", [
+    ("-30 0 6 -29 -1", "inconsistent"),
+    ("30 0 6 29 -1", "viscous"),
+    ("30 3 6 29 1", "inconsistent"),
+    ("30 0 -6 29 1", "inconsistent"),
+])
+def test_load_integrity_at_unsampled_steps(server, jobs, row, reason):
+    api, state, case, url = finished_box(server, jobs, 400)
+    path = case / "postProcessing/forces/0/force.dat"
+    path.write_text(path.read_text().replace("398 30 0 6 29 1", "398 " + row))
+    result = api.ok(api.http.get(url + "/" + case.name))["results"]
+    assert result["summary"] is None and runs(api, state)[0]["final"] is None
+    assert result["current"] and not result["finalResults"]["available"]
+    assert any(reason in message and "398" in message for message in result["finalResults"]["reasons"])
+
+
+def test_y_plus_is_separate_from_mesh_and_load_integrity(server, jobs):
+    api, _, case, url = finished_box(server, jobs, 300)
+    path = case / "postProcessing/yPlus/0/yPlus.dat"
+
+    def quality():
+        result = api.ok(api.http.get(url + "/" + case.name))["results"]
+        assert result["finalResults"]["available"] and result["quality"]["meshOk"]
+        return result["quality"]
+
+    assert not quality()["alerts"]
+    path.write_text("300 part 30 100 50\n300 part 40 400 110\n")
+    q = quality()
+    assert q["yPlus"]["part"] == {"min": 40, "max": 400, "mean": 110}
+    assert "part y+ mean 110" in " ".join(q["alerts"])
+    for bad in ("299 part 30 100 70\n", "300 part 30 120 nan\n", "300 part 30 120 80", "300 part 60 40 20\n"):
+        path.write_text(bad)
+        assert "Missing final y+" in " ".join(quality()["alerts"])
+    path.unlink()
+    assert quality()["yPlus"] == {}

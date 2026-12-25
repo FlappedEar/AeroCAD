@@ -21,10 +21,13 @@ namespace aerocad::commands {
 namespace {
 
 /// Warnings about the part to show before a run starts: size (CAD-109), open mesh (CAD-145).
-Json partWarnings(double characteristicLength, const core::TriangleMesh& part)
+Json partWarnings(const cfd::CaseInfo& info, const core::TriangleMesh& part)
 {
     Json w = Json::array();
-    if (const std::string size = cfd::partSizeWarning(characteristicLength); !size.empty())
+    if (info.settings.speed >= 100.0)
+        w.push_back("Near or above Mach 0.3 in ambient air. Incompressible results may be unreliable.");
+    const auto extent = info.partBounds.size(); // A matched tunnel retains A's length, but B has its own bounds.
+    if (const std::string size = cfd::partSizeWarning(std::max({extent.x, extent.y, extent.z})); !size.empty())
         w.push_back(size);
     if (const std::string open = cfd::openPartWarning(core::checkMesh(part).boundaryEdges); !open.empty())
         w.push_back(open);
@@ -363,7 +366,7 @@ void registerSimulationCommands(CommandRegistry& r, bool webWorker)
                      {"origin", {plan.frame.origin.x, plan.frame.origin.y, plan.frame.origin.z}},
                      {"flowModel", flowVector(plan.frame)},
                      {"environment", checkEngine ? cfd::detectEnvironment().toJson() : Json()},
-                     {"warnings", partWarnings(plan.characteristicLength, in.geometry.part)},
+                     {"warnings", partWarnings(plan, in.geometry.part)},
                      // Solver values are SI, model positions mm: say which is which, so an agent
                      // does not read a 0.008 m^2 reference area as mm^2.
                      {"units",
@@ -412,7 +415,7 @@ void registerSimulationCommands(CommandRegistry& r, bool webWorker)
               }
               Json j = statusJson(ctx, *runs(ctx).status(id));
               const auto info = runs(ctx).caseInfo(id);
-              j["warnings"] = partWarnings(info ? info->characteristicLength : 0.0, in.geometry.part);
+              j["warnings"] = info ? partWarnings(*info, in.geometry.part) : Json::array();
               return j;
           });
 

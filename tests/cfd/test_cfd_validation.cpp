@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <random>
 #include <sstream>
@@ -148,7 +149,7 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
         levels.push_back(level);
 
     TempDir tmp;
-    cfd::RunManager runs(tmp.path());
+    cfd::RunManager runs(tmp.path(), cfd::RunManager::Mode::WebWorker);
     cfd::CaseGeometry g;
     g.part = ahmedMesh();
 
@@ -166,7 +167,53 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
         source.partName = "ahmed-25";
         source.label = level;
         const auto started = std::chrono::steady_clock::now();
-        const std::string id = runs.start(g, s, source);
+        // Vary surface spacing and clearance refinement independently. Keep the
+        // application preset and its acceptance run untouched.
+        const char* probe = std::getenv("AEROCAD_VALIDATION_PROBE");
+        const std::string id = probe ? runs.prepare(g, s, source) : runs.start(g, s, source);
+        if (probe) {
+            REQUIRE(*env.recommended == cfd::Backend::Local);
+            const auto dir = tmp.path() / id;
+            auto replace = [&](const char* file, const std::string& before, const std::string& after) {
+                const auto path = dir / "system" / file;
+                std::ifstream input(path);
+                std::string text(std::istreambuf_iterator<char>(input), {});
+                const auto at = text.find(before);
+                REQUIRE(at != std::string::npos);
+                text.replace(at, before.size(), after);
+                std::ofstream(path) << text;
+            };
+            if (std::string_view(probe) == "surface") {
+                REQUIRE(level == "medium");
+                replace("snappyHexMeshDict", "part { level (4 5)", "part { level (5 6)");
+                replace("snappyHexMeshDict", "part.eMesh\"; level 5", "part.eMesh\"; level 6");
+            } else if (std::string_view(probe) == "gap") {
+                REQUIRE(level == "medium");
+                // This benchmark alone has a fixed ground at z=-0.194 and a 50 mm
+                // clearance. Refine the passage plus a short approach and exit.
+                replace("snappyHexMeshDict", "    near { type box;",
+                        "    gap { type box; min (-0.8 -0.35 -0.21); max (0.8 0.35 -0.136); }\n"
+                        "    near { type box;");
+                replace("snappyHexMeshDict", "        near { mode inside;",
+                        "        gap { mode inside; levels ((1e15 5)); }\n        near { mode inside;");
+            } else {
+                FAIL("Unknown lab mesh probe");
+            }
+            auto proc = cfd::Process::start({"/bin/bash", "-c", "rc=$1; shift; . \"$rc\" && exec ./Allrun", "probe",
+                                             env.openfoamBashrc.string()}, dir, dir / "log.probe");
+            while (proc.running() && std::chrono::steady_clock::now() - started < std::chrono::minutes(30))
+                std::this_thread::sleep_for(std::chrono::seconds(1));
+            if (proc.running())
+                proc.terminate(true);
+            if (proc.exitCode() != 0) {
+                for (const char* file : {"log.probe", "aerocad.status", "log.checkMesh", "log.simpleFoam"}) {
+                    std::ifstream in(dir / file);
+                    std::string text(std::istreambuf_iterator<char>(in), {});
+                    std::cout << file << " " << text.substr(text.size() > 900 ? text.size() - 900 : 0) << std::endl;
+                }
+            }
+            REQUIRE(proc.exitCode().value_or(-1) == 0);
+        }
         auto st = runs.status(id);
         while (st->state == cfd::RunState::Running &&
                std::chrono::steady_clock::now() - started < std::chrono::hours(6)) {
@@ -175,14 +222,24 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
         }
         INFO(level << ": " << st->message);
         REQUIRE(st->state == cfd::RunState::Finished);
+        std::ifstream yPlus(tmp.path() / id / "postProcessing/yPlus/0/yPlus.dat");
+        bool measuredWall = false;
+        for (std::string line; std::getline(yPlus, line);)
+            if (line.find("part") != std::string::npos || line.find("ground") != std::string::npos) {
+                measuredWall = measuredWall || line.find("part") != std::string::npos;
+                std::cout << "GMK-WALL " << level << " " << (probe ? probe : "preset") << " " << line << std::endl;
+            }
+        CHECK(measuredWall);
         const auto minutes =
             std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count() / 60.0;
         const auto r = runs.results(id);
         const auto& sum = r.at("summary");
         const auto& q = r.at("quality");
+        INFO(r.at("finalResults").dump());
+        REQUIRE(r.at("finalResults").at("available").get<bool>());
         const double cd = sum.at("cd").get<double>();
         const double cl = sum.at("cl").get<double>();
-        std::cout << "GMK-AHMED " << nlohmann::json{{"domainScale", s.domainScale}, {"level", level},
+        std::cout << "GMK-AHMED " << nlohmann::json{{"probe", probe ? probe : "preset"}, {"domainScale", s.domainScale}, {"level", level},
                          {"domain", r.at("conditions").at("domain")}, {"summary", sum}, {"quality", q}}.dump()
                   << std::endl;
         std::cout << "Ahmed 25 deg, " << level << " mesh: Cd " << cd << ", Cl " << cl << ", drag "
@@ -192,7 +249,7 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
                   << "  quality: " << q.dump() << "\n";
 
         // Acceptance criteria (docs/cfd-validation.md), medium mesh only.
-        if (level == "medium" && s.domainScale == 1.0) {
+        if (level == "medium" && s.domainScale == 1.0 && !probe) {
             CHECK(cd >= 0.251);
             CHECK(cd <= 0.339);
             CHECK(q.at("status").get<std::string>() == "ok");

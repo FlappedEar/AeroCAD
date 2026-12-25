@@ -401,7 +401,24 @@ step from the timeline.
 A run belongs to the project but is not a change of it: it has no revision of its own and undo does not touch it.
 States, files and limits: [Solver](solver.md). Without a running solver a start is refused with
 `503 solver_unavailable`, with 5 waiting runs with `503 queue_full`. The browser chooses speed, direction, mesh,
-ground, iterations and a label; everything else keeps the defaults of the engine.
+yaw, incidence, road and wheels, iteration limit, air properties, turbulence, reference
+quantities and domain scale. For a matched case the resolved reference supplies these
+values. The Web minimum speed is 0.1 m/s. The minima for turbulence intensity (fraction),
+eddy to molecular viscosity ratio, area and length are 1e-6, 1e-4, 1e-10 m² and 1e-8 m.
+A speed of 100 m/s or higher triggers an ambient-air compressibility warning.
+
+For Web results, the last completed SIMPLE iteration sets the required end of both load
+histories. The reader retains the last complete write per step and checks every paired
+row against the resolved density, speed and reference area. An incomplete or inconsistent
+history yields a null list `final`, null detail `summary` and `finalResults.available=false`
+with `reasons`. Provisional samples may still be available in `current` and `history`.
+
+`quality.checks` and `quality.warnings` include full-history residual screening.
+`quality.yPlus` maps each measured patch name to its final dimensionless `min`, `max`
+and `mean`. A missing measurement, including for an older case, has no entry.
+Read `quality.alerts` as well as native warnings for wall resolution and setup risks.
+Field metadata identifies candidate files for the completed step. The worker validates
+the requested VTK before transfer. A wall needs Cp, a section or track needs U.
 
 ## Access
 

@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace aerocad::cfd {
@@ -548,6 +549,10 @@ std::string controlDict(const Settings& s, const CaseInfo& info)
       << ";\n            }\n        }\n        satisfiedAction end;\n    }\n"
       << "    solverInfo\n    {\n        type solverInfo;\n        libs (utilityFunctionObjects);\n"
       << "        fields (U p k omega);\n        writeResidualFields no;\n    }\n"
+      // Sample wall shear at the written solution. Avoid inferring y+ from a mesh
+      // level or the log-law patch's own model for the velocity profile.
+      << "    yPlus\n    {\n        type yPlus;\n        libs (fieldFunctionObjects);\n"
+      << "        executeControl writeTime;\n        writeControl writeTime;\n        useWallFunction false;\n    }\n"
       // Total pressure (CAD-165) for the wake isosurface. p is kinematic and zero far
       // upstream, so total(p) = 0 is where the flow has lost all of its dynamic pressure:
       // the "Cp0 = 0" surface of motorsport CFD, independent of the speed.
@@ -651,13 +656,21 @@ std::string decomposeParDict(int processes)
     return t.str();
 }
 
+std::pair<double, double> turbulenceInlet(const Settings& s)
+{
+    const double k = 1.5 * std::pow(s.speed * s.turbulenceIntensity, 2);
+    const double nut = s.kinematicViscosity * s.viscosityRatio;
+    if (!std::isnormal(k) || !std::isnormal(nut) || nut <= 0 || !std::isnormal(k / nut))
+        throw std::invalid_argument("Check air speed, viscosity, turbulence intensity and viscosity ratio.");
+    return {k, k / nut};
+}
+
 /// Initial and boundary conditions. Patches: inlet, outlet, farfield (slip), ground
 /// (optional moving floor), part and context (walls, group "walls").
 void writeFields(const fs::path& zero, const Settings& s, const std::vector<Wheel>& wheels)
 {
     const double U = s.speed;
-    const double k = 1.5 * std::pow(U * s.turbulenceIntensity, 2);
-    const double omega = k / (s.kinematicViscosity * s.viscosityRatio);
+    const auto [k, omega] = turbulenceInlet(s);
     Text ic;
     ic << "flowVelocity    (" << U << " 0 0);\nturbulentKE     " << k << ";\nturbulentOmega  " << omega << ";\n";
     writeFile(zero / "include" / "initialConditions", ic.str());
@@ -751,7 +764,8 @@ std::string allrun(int processes)
          "# checkMesh marks failed checks with \"***\". These defects make the solver diverge or\n"
          "# crash, so the run stops before it; other reports (non-orthogonality, skewness, aspect\n"
          "# ratio, face tets, ...) are warnings.\n"
-         "meshok() { ! grep -qE '[*]{3}("
+         "meshok() { grep -qE 'Mesh OK[.]|Failed [0-9]+ mesh checks?[.]' log.checkMesh &&\n"
+         "    grep -qE '^End[[:space:]]*$' log.checkMesh && ! grep -qE '[*]{3}("
       << kFatalMeshChecks
       << ")' log.checkMesh 2>/dev/null; }\n\n"
          "step features;   runApplication surfaceFeatureExtract || fail features\n"
@@ -759,7 +773,7 @@ std::string allrun(int processes)
     if (processes > 1) {
         t << "step decompose;  runApplication decomposePar -force || fail decompose\n"
              "step mesh;       runParallel snappyHexMesh -overwrite || fail mesh\n"
-             "step check;      runParallel checkMesh -constant\n"
+             "step check;      runParallel checkMesh -constant || fail check\n"
              "meshok || fail check\n"
              "restore0Dir -processor\n"
              "step initialise; runParallel potentialFoam -writephi || fail initialise\n"
@@ -770,7 +784,7 @@ std::string allrun(int processes)
              "runApplication reconstructPar -latestTime || fail reconstruct\n";
     } else {
         t << "step mesh;       runApplication snappyHexMesh -overwrite || fail mesh\n"
-             "step check;      runApplication checkMesh -constant\n"
+             "step check;      runApplication checkMesh -constant || fail check\n"
              "meshok || fail check\n"
              "restore0Dir\n"
              "step initialise; runApplication potentialFoam -writephi || fail initialise\n"
@@ -816,6 +830,7 @@ CaseInfo planCase(const CaseGeometry& geometry, const Settings& s)
     if (geometry.part.isEmpty())
         throw std::runtime_error("The part has no surface triangles to simulate");
 
+    turbulenceInlet(s); // Also validate settings inherited from a matched case.
     CaseInfo info;
     info.settings = s;
     const BoundingBox modelBounds = geometry.part.bounds();
