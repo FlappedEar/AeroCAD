@@ -608,7 +608,7 @@ def cli():
     logs.add_argument("-n", "--lines", type=int, default=80)
     screenshot = sub.add_parser("screenshot")
     screenshot.add_argument("job")
-    screenshot.add_argument("--view", choices=("result", "tracks", "pressure", "velocity", "comparison",
+    screenshot.add_argument("--view", choices=("result", "tunnel", "tracks", "pressure", "velocity", "comparison",
                                                "loads", "residuals"), default="result")
     logs.add_argument("-f", "--follow", action="store_true")
     ship = sub.add_parser("ship", allow_abbrev=False)

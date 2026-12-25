@@ -18,6 +18,7 @@ Copy the returned job ID. Use your own ID even when two jobs have the same commi
 "$lab" gmk logs "$job" -f
 "$lab" gmk logs "$job" -n 500
 "$lab" gmk screenshot "$job" > result.png
+"$lab" gmk screenshot "$job" --view comparison > comparison.png
 "$lab" gmk cancel "$job"
 ```
 
@@ -35,6 +36,7 @@ tags for inspection. Check the recorded reason before resubmitting.
 
 | Command before the SHA | Coverage |
 |---|---|
+| `study` | Ahmed 25° sensitivity and NACA 0012 checks at two incidences using public NASA C-grids. Lab evidence only, without a release bundle. |
 | `quick` | Native release, compiled frontend, worker self-test, bundle, Linux gateway pytest including release, integration and solver-script tests |
 | `test` | Quick plus headless CTest, worker, tool tests and Playwright in Chromium |
 | `build` | All of the above plus real OpenFOAM box and Ahmed body tests, install, upgrade, Chromium with the real solver, application restart, restic backup and restore, rollback and return |
@@ -55,8 +57,11 @@ rclone and its scheduled-backup test module. The lab installs no backup timers o
 
 The standalone Chromium suite skips the installed-solver scenario. Full builds run that case
 separately against the deployed lab image. The test closes the browser, restarts the server
-and requires one finished simulation with force results. The browser requests restarts via
-a marker file. It has no Docker socket. An example from the public fixture on CAD-327 follows.
+and checks the original run survived exactly once. M6 also runs a matched second variant.
+Retrieve each public PNG with `screenshot JOB --view NAME`. Valid names are `tunnel`, `result`,
+`residuals`, `pressure`, `velocity`, `tracks`, `loads` and `comparison`.
+The browser requests restarts via a marker file. It has no Docker socket.
+An example from the public fixture on CAD-327 follows.
 
 ![Chromium after reconnecting to a completed OpenFOAM run on the lab server](../images/web-gmk-lab.png)
 

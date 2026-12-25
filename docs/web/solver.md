@@ -2,8 +2,8 @@
 
 Wind tunnel runs are solved by OpenFOAM in a container of its own, next to the application. A run goes on when the
 browser is closed and when the application is restarted or updated. Open a run to inspect its force and coefficient history.
-Field views, streamlines, matched A/B comparisons and additional settings remain in M6. What the numbers mean
-and how far to trust them is described in [Wind tunnel (CFD)](../cfd.md).
+See [setting up a case](#m6-lab-setup-and-quality) for the M6 controls, field views and matched comparisons.
+Read [Wind tunnel (CFD)](../cfd.md) before interpreting loads.
 
 ```
 browser   Wind tunnel panel: settings, state, progress, results, cancel
@@ -136,10 +136,9 @@ processes, density 1.205 kg/m³:
 container was restarted at iteration 35. The same run was at iteration 410 when the application answered again and at
 569 eight seconds later; no second run was started. The test then cancelled it.
 
-**Not checked yet:** a big scan, reaching the memory limit, and any comparison with measured forces. The drag of the three meshes is
-0.81, 0.96 and 0.60 N, so the mesh still decides the result. These forces show that the chain works and are no
-validation; see
-[CFD validation](../cfd-validation.md).
+**Scope of the early trials.** The drag of the three meshes was 0.81, 0.96 and 0.60 N.
+The large variation prevents drawing conclusions about the actual forces. These trials did
+not cover large scans, resource exhaustion or experiments. See [CFD validation](../cfd-validation.md).
 
 The browser test repeats the second row against an installed server:
 `AEROCAD_URL=… AEROCAD_SOLVER=1 AEROCAD_RESTART='<command>' npx playwright test simulation`.

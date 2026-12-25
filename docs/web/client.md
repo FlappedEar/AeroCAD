@@ -27,8 +27,9 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
 - *Isolate* shows one part and hides the others. *Exit* above the list shows again exactly those it hid. It ends when it
   is undone and is saved with the project, like in the desktop application.
 - When every part is hidden the status bar says so and offers *Show all* (one undo step per part).
-- Wind tunnel (first version): start a run for the selected part, follow it, cancel it, read forces, mesh quality and
-  the log. It goes on without the page. Charts and 3D fields are not there yet ([Solver](solver.md)).
+- Use **Wind tunnel** to preview a case, run a component or assembly and follow its residuals, mesh and forces.
+  The solver continues after you close the page. Open a finished run for pressure, sections and streamlines.
+  [Freeze the setup for a second variant](solver.md#match-two-designs) to inspect differences and export a report.
 - Measure (I): one click gives position, length, area, radius and, on solids and closed meshes, the wall thickness; a
   second one gives the distance, ΔX, ΔY, ΔZ and the angle. *Whole part* picks parts and tells whether two solids
   overlap. Points are measured on the original scan, also while a preview is shown. A measurement

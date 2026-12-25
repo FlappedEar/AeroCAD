@@ -32,13 +32,39 @@ explains the rules that a schema cannot express.
 | `POST /api/v1/projects/{id}/sketches/try`, `…/sketches/{sketch}/piece` | What a change of a sketch would leave, and what a click on a curve means, see [below](#changing-a-sketch). |
 | `POST /api/v1/projects/{id}/evaluate` | `{expectedRevision, expression}` gives the `value` in mm or degrees. |
 | `GET`, `POST /api/v1/projects/{id}/simulations` | State of the solver and all runs; start one (`202`). |
-| `GET /api/v1/projects/{id}/simulations/{run}` | One run with its results. |
+| `GET /api/v1/projects/{id}/simulations/geometry/{part}?revision=…` | Native topology check across coincident CAD face seams. |
+| `POST /api/v1/projects/{id}/simulations/plan` | Resolve the reference tunnel and background cells without queuing a run. |
+| `GET /api/v1/projects/{id}/simulations/{run}` | Immutable run inputs, provenance, histories, checks, summary and available fields. |
+| `GET /api/v1/projects/{id}/simulations/{run}/fields/{kind}` | One completed OpenFOAM field as binary ACF1. |
 | `POST /api/v1/projects/{id}/simulations/{run}/cancel` | End it. |
 | `GET /api/v1/projects/{id}/simulations/{run}/log` | The end of its newest log. |
 | `WS /api/v1/events?project=` | Tells that something changed: revision, unsaved changes, and the last save with its time. |
 
 Errors are `{"error": {"code", "message", ...}}`. `code` is stable, `message` is for people. Server paths
 never appear in answers.
+
+## Wind tunnel data
+
+Send `part`, `expectedRevision` and `settings` to plan. Add a unique `requestId` to start.
+The optional `include` array in settings adds distinct measured bodies from the same
+revision. A `match` value selects a finished run from this project. The server takes
+the numerical setup from that immutable case, ignoring overrides except the label and
+measured members. Resolution can fail when the new geometry crosses the floor or
+outgrows the box. A plan returns model-space corners in mm, SI domain sizes, resolved
+settings, wheel count and warnings. The solver state, final loads and numerical
+checks answer different questions. Only a finished case with complete output
+provides a final summary. Missing provenance blocks quantitative comparisons.
+
+Use the returned field metadata to request `surface`, `streamlines` or one
+`sectionX_i`, `sectionY_i` or `sectionZ_i`. Unfinished runs return 409.
+A missing or invalid sampling result returns 422. The little-endian payload contains
+
+1. Four ASCII bytes `ACF1` and three uint32 values for flags, vertex count and index count.
+2. Float32 model xyz triples in mm. With bit 1 set, one Cp per vertex follows.
+   With bit 2 set, one model-space velocity triple in m/s per vertex follows.
+3. Zero-based uint32 indices. Bit 0 selects directed segment pairs. Otherwise each
+   triple is a triangle. The worker checks index bounds and finite representable
+   samples, and caps each payload at 2,000,000 points and 64 MiB.
 
 ## Revisions and conflicts
 

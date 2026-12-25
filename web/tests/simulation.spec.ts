@@ -64,6 +64,12 @@ test("a real run goes on without the browser and through a restart of the server
   await part(app).click();
   await open(app);
   await app.getByLabel("Iterations").fill("2000"); // long enough for the restart in between
+  await app.getByRole("button", { name: "Preview domain" }).click();
+  const preview = app.getByRole("dialog", { name: "Computational domain" });
+  await expect(preview.locator("canvas")).toBeVisible();
+  await preview.getByRole("button", { name: "Fit view" }).click();
+  await app.screenshot({ path: test.info().outputPath("tunnel.png") });
+  await preview.getByRole("button", { name: "Close", exact: true }).click();
   await app.getByRole("button", { name: "Run dome_scan" }).click();
   await expect(app.getByTestId("run")).toContainText("Running", { timeout: 30_000 });
   await app.context().close();

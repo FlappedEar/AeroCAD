@@ -164,7 +164,10 @@ export function TunnelPreview({ project, plan, close }: { project: Project; plan
         if (abort.signal.aborted) return;
         const geo = geometry(data.positions, data.indices);
         geo.computeVertexNormals();
-        group.add(new T.Mesh(geo, new T.MeshStandardMaterial({ color: 0xd9e8ff, side: T.DoubleSide })));
+        // The Web mesh buffer uses offsets from each member's own bounding box centre.
+        const body = new T.Mesh(geo, new T.MeshStandardMaterial({ color: 0xd9e8ff, side: T.DoubleSide }));
+        body.position.set(...data.layout.origin);
+        group.add(body);
       }
       setLayers([{ group, bounds: new T.Box3().setFromPoints(p) }]);
     }
