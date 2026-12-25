@@ -131,8 +131,17 @@ class Store:
             (self.root / "projects" / r["id"]).mkdir(exist_ok=True)
         assets = {r["id"] for r in self.db.execute("SELECT id FROM assets")}
         for path in (self.root / "assets").iterdir():
-            if path.name not in assets:
-                shutil.rmtree(path)  # the upload was never acknowledged
+            if path.name in assets:
+                continue
+            # An upload that was never acknowledged, or the original of one that the catalogue lost.
+            try:
+                if path.is_dir() and not any(path.iterdir()):
+                    path.rmdir()
+                else:
+                    path.rename(self.root / "orphans" / f"asset-{path.name}")
+                    log.warning("Upload without a catalogue entry moved to orphans: %s", path.name)
+            except OSError as e:
+                log.warning("Cannot move the upload %s, which has no catalogue entry: %s", path.name, e)
 
     # --- space ---------------------------------------------------------------------------
 
@@ -154,6 +163,14 @@ class Store:
             "INSERT INTO projects(id, name, created, modified) VALUES(?,?,?,?)", (project, name, now, now)
         )
         return project
+
+    def drop_project(self, project: str) -> None:
+        """One that could not be opened after it was created, so nothing was ever stored in it."""
+        self.db.execute("DELETE FROM projects WHERE id = ?", (project,))
+        try:
+            (self.root / "projects" / project).rmdir()
+        except OSError as e:
+            log.warning("Cannot delete the folder of project %s: %s", project, e)
 
     def projects(self) -> list[dict]:
         rows = self.db.execute(
@@ -257,6 +274,7 @@ class Store:
             if lost and copy_revision(path) > (saved or 0):
                 path.rename(path.with_name(path.name.replace(".copy.", ".recovery.")))
         self.drop_copies(project)
+        fsync_dir(self.root / "autosave")
         return sorted((self.root / "autosave").glob(f"{project}.*.recovery.aerocad"))
 
     def set_revision(self, project: str, revision: int) -> None:

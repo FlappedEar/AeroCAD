@@ -11,6 +11,7 @@ import secrets
 import shutil
 import sqlite3
 import time
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -90,6 +91,11 @@ def _identity(state: dict, modelled: bool = True) -> list:
     ]
 
 
+def file_stem(name: str) -> str:
+    """A name that Windows, macOS and Linux all accept for a file."""
+    return re.sub(r'[\x00-\x1f\x7f/\\:*?"<>|]+', "-", name).strip(" .")[:120].rstrip(" .") or "part"
+
+
 class Session:
     def __init__(self, project: str):
         self.project = project
@@ -140,6 +146,10 @@ class Session:
         event = {"type": "project", **self.status()}
         for queue in self.listeners:
             queue.put_nowait(event)
+
+    def notify_lost(self) -> None:
+        for queue in self.listeners:
+            queue.put_nowait({"type": "session_lost"})
 
     def status(self) -> dict:
         return {
@@ -335,6 +345,8 @@ class Sessions:
                 # A copy is unsaved work, also when the catalogue missed the change in it.
                 last = max(row["revision"], s.revision, self.store.last_copy(s.project))
                 lost = last != row["clean"]
+                # Before the catalogue forgets the loss: cut off in between, the next start offers them too.
+                recoveries = self.store.recoveries(s.project, row["saved"], lost)
                 revision = self.store.start_after_loss(s.project, last) if lost else last
             except BaseException:
                 worker.kill()
@@ -344,7 +356,7 @@ class Sessions:
             raise ApiError(500, "open_failed", self.public(f"The project cannot be opened: {e}")) from e
         s.saved = {"savedRevision": row["saved"], "savedAt": saved["saved_at"] if saved else None}
         s.lost_changes = lost
-        s.recoveries = self.store.recoveries(s.project, row["saved"], lost)
+        s.recoveries = recoveries
         s.restored = s.uncopied = None
         s.revision = s.clean = revision
         s.worker = worker
@@ -359,11 +371,13 @@ class Sessions:
         self._running.discard(s)
         if s.worker is worker and self.open.get(s.project) is s:
             log.warning("Worker of project %s ended", s.project)
-            for queue in s.listeners:
-                queue.put_nowait({"type": "session_lost"})
+            s.notify_lost()
 
     def lost(self, s: Session, e: WorkerLost) -> ApiError:
-        s.worker = None
+        if s.worker:
+            log.warning("Worker of project %s ended during a request", s.project)
+            s.worker = None
+            s.notify_lost()  # the tabs that did not ask; `_watch` keeps quiet without a worker
         return ApiError(503, "session_lost", f"{e}. Changes since the last save are lost")
 
     # --- operations ----------------------------------------------------------------------
@@ -405,6 +419,15 @@ class Sessions:
             ],
             "parameters": timeline["parameters"],
         }
+
+    async def create(self, name: str) -> dict:
+        project = self.store.create_project(name)
+        try:
+            return await self.get(project)
+        except ApiError:  # such as too many open projects: it would stay in the list, empty
+            self.open.pop(project, None)
+            self.store.drop_project(project)
+            raise
 
     async def get(self, project: str) -> dict:
         async with self.locked(project) as s:
@@ -453,7 +476,12 @@ class Sessions:
                 data, failed = await worker.request(op, **fields), None
             except WorkerFailed as e:
                 data, failed = {}, e
-            state = await worker.request("state")
+            try:
+                state = await worker.request("state")
+            except WorkerFailed as e:
+                # The document may have changed, and without its state nobody can go on with it.
+                worker.kill()
+                raise WorkerLost(f"The state of the project cannot be read: {self.public(str(e))}") from e
         except WorkerLost as e:
             raise self.lost(s, e) from e
         message = self.public(str(failed))
@@ -675,43 +703,56 @@ class Sessions:
     async def export(
         self, project: str, expected: int, part: int, format: str,
         check: str | None = None, accept_warnings: bool = False, path: Path | None = None,
+        gone: Callable[[], Awaitable[bool]] | None = None,
     ) -> dict:
-        """Check or write one part. The worker's native state never comes from the client."""
+        """Check or write one part. `gone` tells whether the browser still waits for the answer."""
         async with self.locked(project) as s:
             worker = await self.ready(s)
             self.require_current(s, expected)
             if s.following or s.state["timeline"]["editing"] is not None:
                 raise ApiError(409, "export_busy", "Finish the current task or sketch first")
-            if not any(p["id"] == part and p["kind"] in ("imported", "body") for p in s.state["parts"]):
+            chosen = next(
+                (p for p in s.state["parts"] if p["id"] == part and p["kind"] in ("imported", "body")), None
+            )
+            if not chosen:
                 raise not_found("Part")
-            variant = s.state["variants"]["active"]
+            if gone and await gone():  # while it waited for its turn: a check can take minutes
+                raise ApiError(499, "cancelled", "The browser went away")
+            variants = s.state["variants"]
+            variant = variants["active"]
             selection = (expected, variant, part, format)
             params = {"ids": [part], "format": format}
             try:
                 if path is None:
                     report = await worker.execute("document.export_check", params)
+                    findings = report["parts"][0]
+                    for kind in ("warnings", "errors"):
+                        findings[kind] = [self.public(m) for m in findings[kind]]
                     token = None
                     if report["canExport"]:
                         token = secrets.token_hex(16)
                         # Keep independent tabs usable, without retaining unbounded history.
                         if len(s.export_checks) >= 16:
                             del s.export_checks[next(iter(s.export_checks))]
-                        s.export_checks[token] = (selection, report["state"], report["warnings"])
+                        # Every change of the document clears them.
+                        s.export_checks[token] = (selection, report["warnings"])
                     return {
                         "check": token,
                         "variant": variant,
                         "summary": report["summary"],
-                        "part": report["parts"][0],
+                        "part": findings,
                     }
                 approval = s.export_checks.get(check)
                 if not approval or approval[0] != selection:
                     raise ApiError(409, "export_changed", "Check this part and format again")
-                if approval[2] and not accept_warnings:
+                if approval[1] and not accept_warnings:
                     raise ApiError(422, "export_warnings", "Review and accept the export warnings first")
-                await worker.execute(
-                    "document.export", dict(params, path=str(path), expectedState=approval[1])
-                )
-                return {}
+                await worker.execute("document.export", dict(params, path=str(path)))
+                # The files of two variants must be told apart, also after they were sent on.
+                name = chosen["name"]
+                if len(variants["items"]) > 1:
+                    name += " - " + next(v["name"] for v in variants["items"] if v["id"] == variant)
+                return {"name": f"{file_stem(name)}.{format}"}
             except WorkerFailed as e:
                 raise ApiError(422, "command_failed", self.public(str(e))) from e
             except WorkerLost as e:

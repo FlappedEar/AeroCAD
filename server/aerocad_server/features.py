@@ -3,7 +3,7 @@
 
 from typing import Annotated, ClassVar, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, create_model, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, create_model, field_validator, model_validator
 
 FeatureId = Annotated[int, Field(ge=1, le=2**53)]
 #: With units and user parameters, such as "width / 2".
@@ -447,6 +447,15 @@ class _Outlines(_Feature):
         Annotated[list[Annotated[int, Field(ge=0, le=100_000)]], Field(min_length=1, max_length=1000)]
         | None
     ) = None
+    #: Points of the sketch, one inside each outline. `profiles`, the numbers of the outlines, mean other
+    #: ones after another outline was drawn: they stay for features that were made with them.
+    points: Annotated[list[_Point], Field(min_length=1, max_length=1000)] | None = None
+
+    @model_validator(mode="after")
+    def one_way(self):
+        if self.profiles is not None and self.points is not None:
+            raise ValueError("Give the outlines by points or by numbers")
+        return self
 
     @field_validator("profiles")
     @classmethod

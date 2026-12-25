@@ -99,10 +99,10 @@ class Download(ExportSelection):
 class ExportFile(FileResponse):
     """Own the private output until transfer ends, even if the client disconnects."""
 
-    def __init__(self, folder: tempfile.TemporaryDirectory, name: str, media_type: str):
+    def __init__(self, folder: tempfile.TemporaryDirectory, path: Path, name: str, media_type: str):
         self.folder = folder
         super().__init__(
-            Path(folder.name) / name, filename=name, media_type=media_type,
+            path, filename=name, media_type=media_type,
             headers={"Cache-Control": "private, no-store"},
         )
 
@@ -361,7 +361,7 @@ def create_app(settings: Settings) -> FastAPI:
     @app.post("/api/v1/projects", status_code=201)
     async def create_project(body: NewProject):
         store.require_space(0, settings.min_free)
-        return await finish(sessions.get(store.create_project(body.name)))
+        return await finish(sessions.create(body.name))
 
     @app.get("/api/v1/projects/{project}")
     async def get_project(project: str):
@@ -450,18 +450,22 @@ def create_app(settings: Settings) -> FastAPI:
         return await finish(sessions.compare_variants(project, body.a, body.b, body.expectedRevision))
 
     @app.post("/api/v1/projects/{project}/export-check")
-    async def check_export(project: str, body: ExportSelection):
-        return await finish(sessions.export(project, body.expectedRevision, body.part, body.format))
+    async def check_export(project: str, body: ExportSelection, request: Request):
+        return await finish(
+            sessions.export(
+                project, body.expectedRevision, body.part, body.format, gone=request.is_disconnected
+            )
+        )
 
     async def write_export(project: str, body: Download):
-        name = f"part-{body.part}.{body.format}"
         folder = tempfile.TemporaryDirectory(dir=sessions.scratch)
+        path = Path(folder.name) / f"part-{body.part}.{body.format}"
         try:
-            await sessions.export(
+            written = await sessions.export(
                 project, body.expectedRevision, body.part, body.format,
-                body.check, body.acceptWarnings, Path(folder.name) / name,
+                body.check, body.acceptWarnings, path,
             )
-            return ExportFile(folder, name, f"model/{body.format}")
+            return ExportFile(folder, path, written["name"], f"model/{body.format}")
         except BaseException:
             folder.cleanup()
             raise

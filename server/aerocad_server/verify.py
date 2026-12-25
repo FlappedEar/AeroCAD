@@ -40,7 +40,7 @@ async def verify(settings: Settings, root: Path) -> dict:
         elif file_digest(path) != digest:
             problems.append(f"changed: {path.relative_to(root)}")
 
-    saved = []
+    saved, failing = [], []
     for row in db.execute(
         "SELECT p.id, p.saved, r.* FROM projects p "
         "LEFT JOIN revisions r ON r.project = p.id AND r.revision = p.saved WHERE p.saved IS NOT NULL"
@@ -63,7 +63,11 @@ async def verify(settings: Settings, root: Path) -> dict:
                 )
                 path = root / "projects" / row["project"] / row["file"]
                 await worker.execute("project.open", {"path": str(path)})
-                parts = (await worker.request("state"))["parts"]
+                state = await worker.request("state")
+                parts = state["parts"]
+                for feature in state["timeline"]["features"]:
+                    if feature["status"] == "error":
+                        failing.append(f"project {row['project']}: {feature['name']}: {feature['error']}")
                 found = {"parts": len(parts), "triangles": sum(p["triangles"] for p in parts)}
                 expected = json.loads(row["summary"])
                 if any(p["kind"] != "imported" for p in parts):
@@ -77,7 +81,9 @@ async def verify(settings: Settings, root: Path) -> dict:
                     await worker.stop()
     projects = db.execute("SELECT count(*) FROM projects").fetchone()[0]
     db.close()
-    return {
+    # No problem of the data: a project may be saved with a step that fails. After a change of the engine
+    # it is worth a look all the same.
+    return ({"failing": failing} if failing else {}) | {
         "ok": not problems,
         "projects": projects,
         "opened": len(saved),
