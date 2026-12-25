@@ -1,13 +1,16 @@
 # Audit of M4 and M5
 
+This is the original M5 author report. See the [combined M5 and M6 review](m5-m6-rc1.md)
+for the independent audit of those changes, additional regressions and the tested release.
+
 Audit of 25 December 2026, ordered by Arek. It covers M4 as installed on staging (`4ed31f8`) and M5 as
 handed over (`901ee56`, branch `codex/CAD-378-web-export`). The corrections are on `claude/m5-audit`.
 The exact commit to install, its build and the decision are recorded in
 [CAD-307](https://kozucharkadiusz.atlassian.net/browse/CAD-307), because a commit cannot name itself.
 
-!!! warning "Not independently verified"
-    One author, Claude, found the problems and wrote the corrections and their tests. Claude also wrote parts of
-    M4 (CAD-343 to CAD-346). The tests run on the GMK lab, but nobody else has reviewed the changes yet.
+!!! note "Scope of the original report"
+    Claude found the problems and wrote the corrections and their tests. Claude also wrote parts of
+    M4 (CAD-343 to CAD-346). The original GMK results preceded the independent integration review.
 
 ## How it was done
 

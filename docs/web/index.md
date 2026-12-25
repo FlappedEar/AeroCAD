@@ -11,6 +11,9 @@ The full plan with milestones M0 to M8 is [PLAN.md](https://github.com/FlappedEa
 
 ## Status
 
+For the combined release, see the [M5 and M6 integration review](m5-m6-rc1.md).
+It includes the tested application SHA, GMK receipts, screenshots and operator checks.
+
 | Part | State | Issue |
 |---|---|---|
 | Project worker (`aerocad-worker`) | in review | CAD-308 |
