@@ -191,13 +191,20 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
                 replace("snappyHexMeshDict", "part { level (4 5)", "part { level (5 6)");
                 replace("snappyHexMeshDict", "part.eMesh\"; level 5", "part.eMesh\"; level 6");
             }
-            auto proc = cfd::Process::start({"/bin/bash", "-c", ". \"$1\" && exec ./Allrun", "probe",
+            auto proc = cfd::Process::start({"/bin/bash", "-c", "rc=$1; shift; . \"$rc\" && exec ./Allrun", "probe",
                                              env.openfoamBashrc.string()}, dir, dir / "log.probe");
             while (proc.running() && std::chrono::steady_clock::now() - started < std::chrono::minutes(30))
                 std::this_thread::sleep_for(std::chrono::seconds(1));
             if (proc.running())
                 proc.terminate(true);
-            REQUIRE(proc.exitCode() == 0);
+            if (proc.exitCode() != 0) {
+                for (const char* file : {"log.probe", "aerocad.status", "log.checkMesh", "log.simpleFoam"}) {
+                    std::ifstream in(dir / file);
+                    std::string text(std::istreambuf_iterator<char>(in), {});
+                    std::cout << file << " " << text.substr(text.size() > 900 ? text.size() - 900 : 0) << std::endl;
+                }
+            }
+            REQUIRE(proc.exitCode().value_or(-1) == 0);
             std::ifstream yPlus(dir / "postProcessing/yPlus/0/yPlus.dat");
             for (std::string line; std::getline(yPlus, line);)
                 if (line.find("part") != std::string::npos || line.find("ground") != std::string::npos)
