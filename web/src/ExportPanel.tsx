@@ -5,6 +5,21 @@ import { Icon } from "./icons";
 
 export const exportable = (part: Part) => part.kind === "body" || part.kind === "imported";
 
+/** Keep the server name unless truncation, sanitising or a case-insensitive disk
+ *  could erase the distinction between the two designs. Leave room for UTF-8. */
+function downloadName(name: string, project: Project, part: number, format: string) {
+  const { active, items } = project.variants;
+  const label = items.find(v => v.id === active)?.name;
+  if (items.length < 2 || !label) return name;
+  const folded = (s: string) => s.normalize().toLowerCase();
+  if (name.endsWith(` - ${label}.${format}`) && new TextEncoder().encode(name).length <= 240
+      && !items.some(v => v.id !== active && folded(v.name) === folded(label))) return name;
+  const short = (s: string, limit: number) => Array.from(s.replace(/[\\/:*?"<>|]+/g, "-"))
+    .slice(0, limit).join("").replace(/[ .]+$/, "") || "part";
+  const body = project.parts.find(p => p.id === part)?.name ?? `part-${part}`;
+  return `v${active} - ${short(body, 32)} - ${short(label, 20)}.${format}`;
+}
+
 export function ExportPanel({ project, selected, onSelect, onClose, busy }: {
   project: Project; selected: number | null; onSelect: (id: number) => void; onClose: () => void; busy: boolean;
 }) {
@@ -65,7 +80,7 @@ function Approval({ project, part, format }: { project: Project; part: number; f
         if (signal.aborted) return;
         const link = document.createElement("a");
         link.href = URL.createObjectURL(file);
-        link.download = name;
+        link.download = downloadName(name, project, part, format);
         link.click();
         setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
       }
