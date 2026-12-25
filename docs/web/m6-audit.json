@@ -1,0 +1,218 @@
+{
+  "receipt": {
+    "job": "20261225T131706-46634b9b71",
+    "commit": "c733064183fd2eaa7b53314720d2cd20893e7f25",
+    "jobs": 5,
+    "compileOcct": false,
+    "mode": "build",
+    "previous": "4ed31f87c5cb7c08b9a4ac7da654e91d894b55e4",
+    "controller": "6fc70e92ce3e28fe8c236e37e57e5cfb4ad542309ccf0e3924a35d32b321ebbf",
+    "status": "passed",
+    "tests": {
+      "checkout": "passed",
+      "release-c733064183": "passed",
+      "cpp-worker-integration": "passed",
+      "openfoam-box": "passed",
+      "openfoam-ahmed": "passed",
+      "chromium": "passed",
+      "release-4ed31f87c5": "passed",
+      "install": "passed",
+      "upgrade": "passed",
+      "openfoam": "passed",
+      "backup-restore": "passed",
+      "rollback": "passed",
+      "gateway": "passed"
+    },
+    "queueSeconds": 0,
+    "step": "gateway",
+    "seconds": {
+      "checkout": 3.25,
+      "release-c733064183": 9.09,
+      "cpp-worker-integration": 64.25,
+      "openfoam-box": 8.46,
+      "openfoam-ahmed": 30.31,
+      "chromium": 207.25,
+      "release-4ed31f87c5": 7,
+      "install": 19.46,
+      "upgrade": 5.6,
+      "openfoam": 41.58,
+      "backup-restore": 7.61,
+      "rollback": 12.89,
+      "gateway": 164.7
+    },
+    "imageId": "sha256:55ac56eee995e17045219f571b7fa4b02001809e2c2a080bc1db4045b323bf39",
+    "manifest": "cb0cd780d229047318780c509d2416f8ec1b2813dc8df3d68535fb1f1ea77cfa",
+    "results": {
+      "cpp-worker-integration": [
+        "All tests passed (1670 assertions in 40 test cases)",
+        "100% tests passed, 0 tests failed out of 595"
+      ],
+      "openfoam-box": [
+        "All tests passed (49 assertions in 1 test case)"
+      ],
+      "openfoam-ahmed": [
+        "Ahmed 25 deg, coarse mesh: Cd 0.462529, Cl 0.29454, drag 49.9384 N, cells 10332, quality ok, iterations 117, 0.166778 min, run \"/tmp/aerocad_ahmed_1694818314/20261225-131832-ahmed-25\"",
+        "Ahmed 25 deg, medium mesh: Cd 0.321023, Cl 0.259769, drag 34.6603 N, cells 65868, quality ok, iterations 180, 0.333486 min, run \"/tmp/aerocad_ahmed_1694818314/20261225-131842-ahmed-25\"",
+        "All tests passed (7 assertions in 1 test case)"
+      ],
+      "chromium": [
+        "2 skipped",
+        "110 passed (3.0m)"
+      ],
+      "install": [
+        "1 passed (10.5s)"
+      ],
+      "openfoam": [
+        "1 passed (14.5s)",
+        "1 passed (25.6s)"
+      ],
+      "rollback": [
+        "1 passed (1.9s)",
+        "1 passed (2.4s)"
+      ],
+      "gateway": [
+        "163 passed, 1 warning in 163.48s (0:02:43)"
+      ]
+    },
+    "scheduledBackupTests": true,
+    "resources": {
+      "peakMemoryBytes": 15031160832,
+      "peakCores": 6.19,
+      "peakDiskGrowth": 2483085312,
+      "cpuSeconds": 1317.16,
+      "activeSeconds": 584.62
+    },
+    "duration": 585.25
+  },
+  "migration": {
+    "restic": "10df61b7",
+    "surfaceSha256": {
+      "20261225-132250-dome-scan": "0dcc5a4f767d49f132fad05bd3d974f287edb5708cfec91c006885dc928899d0",
+      "20261225-132308-dome-scan": "f8bb091e6c509fea0bc9be82f150466109a6820b8b4d2f08be35b1f20d5ae70a"
+    }
+  },
+  "chromium": {
+    "particleFramesMs": {
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "size": [
+        1195,
+        416
+      ],
+      "draws": 46,
+      "median": 16.700000000000728,
+      "p95": 66.69999999999982
+    },
+    "afterFieldClosesBytes": [
+      {
+        "usedSize": 7762728,
+        "backingStorageSize": 2419495
+      },
+      {
+        "usedSize": 7817184,
+        "backingStorageSize": 2419434
+      },
+      {
+        "usedSize": 7862648,
+        "backingStorageSize": 2419434
+      },
+      {
+        "usedSize": 7922388,
+        "backingStorageSize": 2419434
+      },
+      {
+        "usedSize": 7954544,
+        "backingStorageSize": 2419434
+      }
+    ]
+  },
+  "matchedPublicAssembly": [
+    {
+      "name": "Drag (N)",
+      "from": 0.8118962939591835,
+      "to": 0.9750375339032259,
+      "delta": 0.1631412399440424,
+      "percent": 20.093852029855924
+    },
+    {
+      "name": "Lift (N)",
+      "from": 3.006376661428572,
+      "to": 2.7542008658064514,
+      "delta": -0.25217579562212045,
+      "percent": -8.388030643581812
+    },
+    {
+      "name": "Downforce (N)",
+      "from": -3.006376661428572,
+      "to": -2.7542008658064514,
+      "delta": 0.25217579562212045,
+      "percent": 8.388030643581812
+    },
+    {
+      "name": "Side (N)",
+      "from": 0.0392512645877551,
+      "to": 0.01648286674838709,
+      "delta": -0.022768397839368012,
+      "percent": -58.0067880067
+    },
+    {
+      "name": "Cd",
+      "from": 0.7088041358367345,
+      "to": 0.8512301902258067,
+      "delta": 0.1424260543890722,
+      "percent": 20.093852051376647
+    },
+    {
+      "name": "Cl",
+      "from": 2.624635964081633,
+      "to": 2.4044806954838718,
+      "delta": -0.22015526859776102,
+      "percent": -8.388030630175182
+    },
+    {
+      "name": "Cs",
+      "from": 0.034267256651020414,
+      "to": 0.014389921725806451,
+      "delta": -0.019877334925213964,
+      "percent": -58.00678801821171
+    },
+    {
+      "name": "Pressure drag (N)",
+      "from": 0.7961760832857144,
+      "to": 0.9488704769999998,
+      "delta": 0.1526943937142854,
+      "percent": 19.17847030573132
+    },
+    {
+      "name": "Viscous drag (N)",
+      "from": 0.0157202107122449,
+      "to": 0.026167056996774195,
+      "delta": 0.010446846284529295,
+      "percent": 66.45487440185494
+    },
+    {
+      "name": "Mx (N m)",
+      "from": 0.010429796636734694,
+      "to": 0.003920721446774194,
+      "delta": -0.0065090751899605,
+      "percent": -62.408457390577915
+    },
+    {
+      "name": "My (N m)",
+      "from": -0.17051358832653066,
+      "to": -0.10259181187419353,
+      "delta": 0.06792177645233713,
+      "percent": 39.8336444144663
+    },
+    {
+      "name": "Mz (N m)",
+      "from": -0.0004108010027755101,
+      "to": -0.00023666129119354824,
+      "delta": 0.00017413971158196186,
+      "percent": 42.390283958757465
+    }
+  ],
+  "matchedRuns": [
+    "20261225-132323-dome-scan",
+    "20261225-132336-dome-scan"
+  ]
+}

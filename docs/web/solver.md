@@ -145,11 +145,12 @@ The browser test repeats the second row against an installed server:
 
 ## M6 lab setup and quality
 
+A case can include up to 32 bodies in addition to the selected part. Construction planes, axes
+and sketches cannot contribute to forces. Editing inputs, changing the selected part or switching
+designs invalidates an outstanding preview. Request another preview to see the updated domain.
+
 Select a physical body in the active variant. Include any other bodies that contribute to
 the measured load. The solver treats the assembly as one patch. Check the surfaces first.
-Select a primary body before adding up to 32 other bodies. Construction planes, axes and
-sketches cannot contribute to forces. Editing inputs, changing the selected part or switching
-designs invalidates an outstanding preview. Request another preview before relying on its box.
 The preview uses the same native case planner as the queued job. Its wire box shows
 the actual rounded boundaries and its cells count excludes refinement and boundary layers.
 Automatic frontal area is a projection. Set a common reference area for engineering comparisons.
