@@ -136,6 +136,7 @@ def deploy(tmp_path, root, docker):
         (bundle / "manifest.json").write_text(json.dumps(manifest))
         (bundle / "compose.yaml").write_text("")
         (bundle / "solver.sh").write_text(solver_script)
+        shutil.copyfile(REPO / "deploy/web/aerocad_release.py", bundle / "aerocad_release.py")
         staging = tool.Staging(root)
         for name, value in {"login": False, **choices}.items():
             setattr(staging, name, value)
@@ -452,3 +453,68 @@ def test_backups_never_go_to_a_repository_of_somebody_else(restic, root, tmp_pat
     (target / "config").write_text('{"id": "two"}')
     with pytest.raises(tool.Problem, match="another backup repository"):
         staging.backup()
+
+
+def cut_off(patch):
+    """The connection drops after the container was started and before the tool goes on."""
+    start = tool.Staging.start
+
+    def started(self, release):
+        start(self, release)
+        raise KeyboardInterrupt
+
+    patch.setattr(tool.Staging, "start", started)
+
+
+def test_a_rollback_after_an_interrupted_update_returns_to_the_version_before_it(docker, deploy, root, monkeypatch):
+    three = "3" * 40
+    deploy(ONE)
+    deploy(TWO)
+    with monkeypatch.context() as patch:
+        cut_off(patch)
+        with pytest.raises(KeyboardInterrupt):
+            deploy(three)
+    assert running(docker)[0] == three
+    tool.Staging(root).rollback()
+    assert running(docker)[0] == TWO, "went two versions back"
+    assert tool.Staging(root).state["current"] == TWO
+
+
+def test_an_interrupted_rollback_can_be_repeated(docker, deploy, root, monkeypatch):
+    """Passes already; a fix of the test above must not turn the repeat into a return."""
+    deploy(ONE)
+    deploy(TWO)
+    with monkeypatch.context() as patch:
+        cut_off(patch)
+        with pytest.raises(KeyboardInterrupt):
+            tool.Staging(root).rollback()
+    assert running(docker)[0] == ONE
+    tool.Staging(root).rollback()
+    assert running(docker)[0] == ONE
+    assert tool.Staging(root).state["current"] == ONE
+
+
+def test_the_copy_from_before_the_last_update_is_kept(docker, deploy, root):
+    deploy(ONE)
+    deploy(TWO)  # copies what ONE left
+    staging = tool.Staging(root)
+    for _ in range(tool.KEEP_SNAPSHOTS):  # such as a manual backup, a rollback and the return
+        staging.snapshot()
+    kept = [json.loads((p / "release.json").read_text())["commit"] for p in (root / "snapshots").glob("2*")]
+    assert ONE in kept, "nothing is left of the data from before the update"
+    assert len(kept) <= tool.KEEP_SNAPSHOTS + 1
+
+
+def test_an_installed_release_keeps_the_tool_that_can_take_it_back(docker, deploy, root, tmp_path):
+    """`remote ship --apply` deletes the bundle. Rollback and backup must not depend on it."""
+    source = (REPO / "deploy/web/aerocad_release.py").read_bytes()
+    for commit in (ONE, TWO):
+        deploy(commit)
+        shutil.rmtree(tmp_path / f"bundle-{commit[:1]}")
+        kept = root / "releases" / commit / "aerocad_release.py"
+        assert kept.is_file(), "nothing on the server can roll this version back"
+        assert kept.read_bytes() == source
+    tool.Staging(root).rollback()
+    assert running(docker)[0] == ONE
+    # The way forward again needs the tool as well.
+    assert (root / "releases" / TWO / "aerocad_release.py").is_file()
