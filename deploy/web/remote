@@ -320,6 +320,11 @@ class Job:
         if self.state["mode"] != "quick":
             import checks
 
+            if self.state["mode"] == "migration":
+                with self.step("migration-browser"):
+                    self.build(src, "browser", self.project + ":browser", checks.BROWSER)
+                checks.rehearse(self, src)
+                return
             checks.suites(self, src)
             if self.state["mode"] == "build":
                 checks.rehearse(self, src)
@@ -548,7 +553,7 @@ def expire():
 
 
 def lab(args):
-    if args.command in ("build", "quick", "test", "study"):
+    if args.command in ("build", "quick", "test", "study", "migration"):
         Job(time.strftime("%Y%m%dT%H%M%S", time.gmtime()) + "-" + secrets.token_hex(5)).submit(args)
     elif args.command == "clean":
         with (BASE / "builds/queue.lock").open("a") as lock, (BASE / "builds/occt.lock").open("a") as occt:
@@ -592,7 +597,7 @@ def cli():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("host")
     sub = p.add_subparsers(dest="command", required=True)
-    for name in ("build", "quick", "test", "study"):
+    for name in ("build", "quick", "test", "study", "migration"):
         cmd = sub.add_parser(name)
         cmd.add_argument("commit")
         cmd.add_argument("--jobs", type=int, choices=range(1, 9), default=5)
@@ -609,7 +614,7 @@ def cli():
     screenshot = sub.add_parser("screenshot")
     screenshot.add_argument("job")
     screenshot.add_argument("--view", choices=("result", "tunnel", "tracks", "pressure", "velocity", "comparison",
-                                               "loads", "residuals"), default="result")
+                                               "loads", "residuals", "legacy", "stale", "assembly", "restored", "scale", "narrow", "history", "refusal"), default="result")
     logs.add_argument("-f", "--follow", action="store_true")
     ship = sub.add_parser("ship", allow_abbrev=False)
     ship.add_argument("job")
@@ -621,18 +626,18 @@ def cli():
         p.error("Supply a positive number of lines")
     if args.command == "ship" and not re.fullmatch(SHA, args.commit):
         p.error("Supply full commit SHA")
-    if args.command in ("build", "quick", "test", "study") and (
+    if args.command in ("build", "quick", "test", "study", "migration") and (
         not re.fullmatch(SHA, args.commit)
         or (
             args.previous
             and (
-                args.command != "build"
+                args.command not in ("build", "migration")
                 or args.previous == args.commit
                 or not re.fullmatch(SHA, args.previous)
             )
         )
     ):
-        p.error("Supply a full published SHA and, for build only, a distinct optional --previous SHA")
+        p.error("Supply a full published SHA and, for build or migration, a distinct optional --previous SHA")
     if args.host == "_lab":
         return lab(args)
     require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.@-]*", args.host), "Invalid SSH host")

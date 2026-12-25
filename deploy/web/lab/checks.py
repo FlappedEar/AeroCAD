@@ -109,11 +109,12 @@ raise SystemExit(entry())
 """
 
 
-def exercise_solver(job, port):
+def exercise_solver(job, port, phase=""):
+    suite = "migration.spec.ts" if phase else "simulation --grep 'a real run'"
     # The browser only sees a marker directory and the private Compose network.
     # A test can request a restart of this job's app, never issue Docker commands.
     bridge = job.out / "browser"
-    bridge.mkdir()
+    bridge.mkdir(exist_ok=True)
     # The parent directory is private to the lab. Both mapped Chromium and the
     # controller must be able to create and remove restart markers.
     bridge.chmod(0o777)
@@ -139,13 +140,15 @@ def exercise_solver(job, port):
         "-e",
         "AEROCAD_SOLVER=1",
         "-e",
+        f"AEROCAD_MIGRATION={phase}",
+        "-e",
         "AEROCAD_RESTART=touch /bridge/restart; timeout 60 sh -c 'while test -e /bridge/restart; do sleep .1; done'",
         job.project + ":browser",
         "sh",
         "-ec",
         (
             f"socat TCP-LISTEN:{port},bind=127.0.0.1,reuseaddr,fork TCP:app:8796 & "
-            "exec node node_modules/@playwright/test/cli.js test simulation --grep 'a real run' --output=/bridge/results"
+            f"exec node node_modules/@playwright/test/cli.js test {suite} --output=/bridge/results{phase}"
         ),
     ]
     count = 0
@@ -159,7 +162,8 @@ def exercise_solver(job, port):
                     count += 1
                 time.sleep(0.2)
             require(
-                child.returncode == 0 and count >= 2 and list(bridge.rglob("result.png")),
+                child.returncode == 0 and count >= 1 and
+                (bool(phase) or (count >= 2 and list(bridge.rglob("result.png")))),
                 "OpenFOAM browser test did not complete with a restart and results",
             )
         finally:
@@ -243,15 +247,24 @@ def rehearse(job, src):
             "Unexpected running release",
         )
 
+    migrate = (previous == "4ed31f87c5cb7c08b9a4ac7da654e91d894b55e4"
+               and (src / "web/tests/migration.spec.ts").is_file())
+    focused = job.state["mode"] == "migration"
+    require(not focused or migrate, "Migration requires the deployed M4 SHA and the Web migration suite")
     with job.step("install"):
-        release("deploy-staging", old, "--login", "none")
+        release("deploy-staging", old, "--login", "none", *(["--solver", "on"] if migrate else []))
         verify(old)
         seed(src, port)
+        if migrate:
+            exercise_solver(job, port, "seed")
     with job.step("upgrade"):
         release("deploy-staging", bundle, "--solver", "on")
         verify(bundle)
     with job.step("openfoam"):
-        exercise_solver(job, port)
+        if migrate:
+            exercise_solver(job, port, "upgrade")
+        if not focused:
+            exercise_solver(job, port)
         verify(bundle)
     with job.step("backup-restore"):
         release("backup", "--repository", job.data / "restic")
@@ -259,8 +272,12 @@ def rehearse(job, src):
     with job.step("rollback"):
         release("rollback")
         verify(old)
+        if migrate:
+            exercise_solver(job, port, "rollback")
         release("rollback")
         verify(bundle)
+        if migrate:
+            exercise_solver(job, port, "return")
 
 
 def compile_occt(recipe, jobs):
