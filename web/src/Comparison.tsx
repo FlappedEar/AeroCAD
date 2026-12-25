@@ -25,7 +25,9 @@ export function mismatches(a: Study, b: Study) {
     "contextHash"] as const) check(k, x[k], y[k]);
   check("solver", a.run.openfoam, b.run.openfoam);
   check("processes", a.run.processes, b.run.processes);
-  check("build", a.run.build, b.run.build);
+  check("build", a.run.build?.commit, b.run.build?.commit);
+  check("wheel settings", x.wheels, y.wheels);
+  if (!x.geometryHash || !y.geometryHash) differences.push("missing surface identity");
   if (!a.run.variant || !b.run.variant || !a.run.members.length || !b.run.members.length)
     differences.push("missing variant provenance");
   return differences;
@@ -66,8 +68,11 @@ function Comparison({ project, a, b, close }: { project: string; a: Study; b: St
     return { name, from, to, delta, percent };
   });
   const repeat = matched && a.results.conditions?.geometryHash === b.results.conditions?.geometryHash;
+  const review = [a, b].some(({ results: r }) => r.quality.status !== "ok" || r.quality.alerts?.length ||
+    r.quality.warnings.length || r.quality.meshOk !== true);
   const notes = [
-    matched ? "Matched conditions" : "Incompatible conditions · " + mismatch.join(", "),
+    matched ? "Matched conditions" + (review ? " · review warnings before interpreting the differences" : "")
+      : "Incompatible conditions · " + mismatch.join(", "),
     ...(repeat ? ["Identical solver geometry. Differences estimate repeatability."] : []),
     ...[a, b].flatMap(({ results: r }, i) => [
       "Checks " + r.quality.status, ...r.quality.warnings, ...(r.quality.alerts ?? []),
@@ -83,8 +88,9 @@ function Comparison({ project, a, b, close }: { project: string; a: Study; b: St
   const limits = "Wind axes. Downforce = −lift. Right-hand moments about the saved origin. Percent = 100 × (B − A) / |A|. " +
     "Check repeatability and refine both meshes before interpreting a change. Component loads do not predict whole-car performance.";
   const exportReport = () => {
-    const lines = ["# AeroCAD Web · wind tunnel", "", "A · " + caption(a.run), "", "B · " + caption(b.run), "",
-      ...notes.map(n => "- " + n), "", limits, "", "| Quantity | A | B | B − A | % |", "|---|---:|---:|---:|---:|",
+    const plain = (s: string) => s.replace(/[\r\n]+/g, " ").replace(/[\\`*_[\]<>|&]/g, "\\$&");
+    const lines = ["# AeroCAD Web · wind tunnel", "", "A · " + plain(caption(a.run)), "", "B · " + plain(caption(b.run)), "",
+      ...notes.map(n => "- " + plain(n)), "", limits, "", "| Quantity | A | B | B − A | % |", "|---|---:|---:|---:|---:|",
       ...rows.map(r => [r.name, fmt(r.from), fmt(r.to), signed(r.delta), signed(r.percent)].join(" | ")),
       "", "## Inputs, provenance and solver diagnostics", ""];
     for (const { run, results } of [a, b]) lines.push("    " + JSON.stringify({
@@ -96,7 +102,7 @@ function Comparison({ project, a, b, close }: { project: string; a: Study; b: St
     <div className="wind-info"><strong>A · {caption(a.run)}</strong><strong>B · {caption(b.run)}</strong></div>
     <div className="wind-report">
       <div>
-        <p className={matched ? "success" : "warning"}>{notes[0]}</p>
+        <p className={matched && !review ? "success" : "warning"}>{notes[0]}</p>
         <table><thead><tr>{["Quantity", "A", "B", "B − A", "Δ %"].map(k => <th key={k}>{k}</th>)}</tr></thead>
           <tbody>{rows.map(r => <tr key={r.name}><th>{r.name}</th><td>{fmt(r.from)}</td><td>{fmt(r.to)}</td>
             <td>{signed(r.delta)}</td><td>{signed(r.percent)}</td></tr>)}</tbody></table>
@@ -105,7 +111,7 @@ function Comparison({ project, a, b, close }: { project: string; a: Study; b: St
       <div>
         <p>Solid A · dashed B · shared iteration and value scales</p>
         {a.results.history && <HistoryPlot history={a.results.history} other={b.results.history} provisional={false} />}
-        <details open={!matched || [a, b].some(s => s.results.quality.status !== "ok" || s.results.quality.alerts?.length)}>
+        <details open={!matched || !!review}>
           <summary>Checks and interpretation</summary>
           {notes.slice(1).map((note, i) => <p key={i}>{note}</p>)}
         </details>

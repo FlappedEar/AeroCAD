@@ -27,7 +27,7 @@ export function geometry(positions: Float32Array, indices: Uint32Array) {
 }
 
 // Draw both halves with exactly the same projection, target and pose. The camera survives
-// colour, plane and layer changes. Nothing renders while idle except on a control change.
+// colour and plane changes within a layer. Nothing renders while idle except on a control change.
 export function WindScene({ layers, pose }: { layers: Layer[]; pose: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const fit = useRef<() => void>(() => {});
@@ -48,6 +48,7 @@ export function WindScene({ layers, pose }: { layers: Layer[]; pose: string }) {
     let w = 0, h = 0;
     function draw(ms: number) {
       frame = 0;
+      if (!list.length) return;
       const span = w / list.length;
       scenes.forEach((scene, i) => {
         list[i]!.tick?.(ms / 1000);
@@ -107,8 +108,10 @@ export function WindScene({ layers, pose }: { layers: Layer[]; pose: string }) {
         return scene;
       });
       resize();
-      if (key !== nextKey) reset();
-      key = nextKey;
+      if (list.length && key !== nextKey) {
+        reset();
+        key = nextKey;
+      }
     }};
     return () => {
       observer.disconnect();
@@ -120,7 +123,7 @@ export function WindScene({ layers, pose }: { layers: Layer[]; pose: string }) {
     };
   }, []);
   useEffect(() => engine.current?.update(layers, pose), [layers, pose]);
-  return <div className="wind-stage">
+  return <div className="wind-stage" style={{ visibility: layers.length ? "visible" : "hidden" }}>
     {unavailable && <p role="alert">WebGL 2 is unavailable. Enable graphics acceleration to inspect fields.</p>}
     <canvas aria-label="Wind tunnel 3D" ref={canvas} onDoubleClick={() => fit.current()} />
     <button className="wind-fit" onClick={() => fit.current()}>Fit view</button>

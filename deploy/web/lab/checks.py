@@ -38,6 +38,7 @@ RUN node node_modules/@playwright/test/cli.js install --with-deps chromium --onl
     && mkdir -p /check/build && chown 10001:10001 /check/build
 COPY --from=web /src/web /check/web
 COPY --from=runtime /app/server /check/server
+COPY --from=release /app/build.json /app/build.json
 ENV HOME=/tmp
 USER 10001:10001
 CMD ["node", "node_modules/@playwright/test/cli.js", "test", "--workers=2"]

@@ -103,7 +103,8 @@ export function FlowView({ project, a, b, close }: { project: string; a: Study; 
     {error ? <p role="alert">{error}</p> : !valid ? <p role="alert">Enter a minimum below the maximum.</p>
       : !data || !surfaceA?.data ? <p>Loading solver samples…</p>
       : layers.length !== data.length ? <p role="alert">This case has no samples of the requested quantity.</p>
-      : <WindScene layers={layers} pose={a.run.id + (b?.run.id ?? "")} />}
+      : null}
+    <WindScene layers={layers} pose={[a.run.id, b?.run.id, mode].join("/")} />
     <div className="wind-tools">
       <label>Min<input type="number" step="any" value={scale[0]} onChange={e => setManual([e.target.value, scale[1]])} /></label>
       <div className="wind-scale">

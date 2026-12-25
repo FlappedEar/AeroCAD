@@ -367,7 +367,7 @@ export type Run = {
   members: { id: number; name: string; geometry: string }[];
   geometry: string;
   match?: string;
-  build?: string;
+  build?: { commit?: string; committed?: string } | null;
   settings: RunSettings;
   stage: string;
   progress: number;
@@ -413,6 +413,7 @@ export type RunResults = {
     referenceArea: number; referenceLength: number; frame: { origin: Vec3 }; baseCellSize: number;
     domain: { min: Vec3; max: Vec3 }; settings: RunSettings; engine: string | null;
     contextHash: string | null; geometryHash: string;
+    wheels: { axle: number; radiusMm: number }[];
   } | null;
   quality: {
     status: string; cells: number | null; warnings: string[]; alerts?: string[]; meshLog?: string[];

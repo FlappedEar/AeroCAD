@@ -38,7 +38,7 @@ function ResidualPlot({ data }: { data: NonNullable<RunResults["residuals"]> }) 
 export function RunChecks({ run, results }: { run: Run; results: RunResults }) {
   const { quality: q, summary, conditions: c, residuals } = results;
   const complete = run.state === "finished" && !!summary;
-  const pass = complete && q.status === "ok" && !q.alerts?.length;
+  const pass = complete && q.status === "ok" && q.meshOk === true && !q.alerts?.length && !q.warnings?.length;
   return <section className="run-checks" aria-label="Numerical checks">
     <p className={pass ? "success" : "warning"}>{!complete ? "No final loads" : pass ?
       "Numerical checks passed. Verify mesh sensitivity." : "Review required before interpreting loads."}</p>

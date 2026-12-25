@@ -171,6 +171,25 @@ test("a real run goes on without the browser and through a restart of the server
   await expect(maps.locator("canvas")).toBeVisible();
   await maps.getByRole("button", { name: "Fit view" }).click();
   await later.screenshot({ path: test.info().outputPath("comparison.png") });
+  await maps.getByRole("button", { name: "Close", exact: true }).click();
+  await report.getByRole("button", { name: "Close", exact: true }).click();
+  // Exercise the refusal path using a copy of the metadata. Leave both stored cases untouched.
+  await later.route("**/simulations/*", async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    if (json.run.label === "Deflector") {
+      json.results.conditions.settings.speed += 1;
+      json.results.conditions.frame.origin[0] += 1;
+      delete json.run.build;
+      json.run.members = [];
+    }
+    await route.fulfill({ response, json });
+  });
+  await later.getByRole("button", { name: "Compare runs" }).click();
+  await expect(report).toContainText("Incompatible conditions · speed, frame, build, missing variant provenance");
+  await expect(report.getByRole("button", { name: "Download CSV" })).toBeDisabled();
+  await expect(report.getByRole("button", { name: "Compare pressure" })).toBeDisabled();
+  await expect(report.locator("tbody tr").first().locator("td").last()).toHaveText("–");
   await later.context().close();
 });
 

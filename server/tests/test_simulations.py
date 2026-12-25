@@ -20,10 +20,30 @@ import pytest
 from conftest import REPO
 
 from aerocad_server.errors import ApiError
-from aerocad_server.simulations import MAX_QUEUED, Simulations
+from aerocad_server.simulations import MAX_QUEUED, Simulations, indicators
 
 SCRIPT = REPO / "deploy/web/solver.sh"
 linux = pytest.mark.skipif(sys.platform != "linux", reason="the solver runs on Linux")
+
+
+def test_load_and_stability_warnings_are_independent_of_completion():
+    results = {
+        "conditions": {"settings": {"density": 1.2, "speed": 10}, "referenceArea": 0.1},
+        "summary": {"dragN": 3, "cd": 0.5, "liftN": -6, "cl": -1, "sideN": 0.6, "cs": 0.1},
+        "quality": {"status": "ok", "cdFluctuation": 0.005},
+        "residuals": {"p": [1e-5] * 12, "iteration": [1500]},
+    }
+    view = {"state": "finished", "warnings": []}
+    assert indicators(results, view) == []
+    view["warnings"].append("Open edges")
+    results["residuals"]["p"][-3:] = [0.2, 0.3, 0.7]
+    results["residuals"]["k"] = [None]
+    results["quality"]["cdFluctuation"] = 0.4
+    results["summary"]["cl"] = 1  # inverted lift
+    alerts = indicators(results, view)
+    for problem in ("Open edges", "p residual grew", "k residual is invalid", "Drag band", "cl is inconsistent"):
+        assert any(problem in warning for warning in alerts)
+    assert len(alerts) == 5
 
 
 def wait(what, seconds=20):
