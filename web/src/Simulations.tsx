@@ -216,7 +216,7 @@ export function Simulations(props: {
             mesh, not on the part. Close it first (Scan tools, Repair), or thicken a surface.
           </p>
         )}
-        {invalid && <p className="wide error" role="alert">{invalid}</p>}
+        {invalid && <p className="wide wind-validation error" role="alert">{invalid}</p>}
         <button className="wide" type="submit" value="preview" disabled={!part || starting}>Preview domain</button>
         <button className="primary wide" disabled={!part || !solver?.available || starting || pollFailed}>
           {part ? `Run ${part.name}` : "Select a part to run"}

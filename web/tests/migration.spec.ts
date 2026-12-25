@@ -219,8 +219,8 @@ test("completed M4 run and saved variants across upgrade and rollback", async ({
   await button("Compare runs").click();
   await expect(page.getByText(/Incompatible conditions/)).toBeVisible();
   await expect(button("Download CSV")).toBeDisabled();
-  await expect(button("Download CSV")).toBeInViewport();
   await capture("narrow");
+  await expect(button("Download CSV")).toBeInViewport();
   await page.setViewportSize({ width: 1440, height: 900 });
   await capture("refusal");
   await page.context().close();

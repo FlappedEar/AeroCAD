@@ -305,6 +305,10 @@ dialog::backdrop { background: rgb(0 0 0 / 30%); }
 /* Web wind tunnel */
 .run-id { display: flex; justify-content: space-between; gap: 2px 8px; flex-wrap: wrap; font-size: 12px; }
 .run-id span { font-variant-numeric: tabular-nums; }
+.wind-validation {
+  position: sticky; bottom: 0; z-index: 1; background: var(--surface);
+  padding: 6px 8px; border-left: 3px solid var(--danger);
+}
 .panel input:user-invalid { border-color: var(--danger); }
 .panel form[inert] { opacity: 0.7; }
 .wind-grid:not([hidden]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
@@ -331,6 +335,10 @@ dialog::backdrop { background: rgb(0 0 0 / 30%); }
 .wind-scale div { width: 100%; height: 10px; border-radius: 2px; margin: 3px 0; }
 .run-checks, .run-checks details { overflow-wrap: anywhere; }
 .run-checks pre { white-space: pre-wrap; }
+.wind-dialog[open]:has(> .wind-report) {
+  height: min(94dvh, 760px);
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
 .wind-report { min-height: 0; overflow: auto; display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 24px; }
 .wind-report table { border-collapse: collapse; width: 100%; margin: 8px 0; font-variant-numeric: tabular-nums; }
 .wind-report td, .wind-report th { text-align: right; border-bottom: 1px solid var(--border); padding: 5px 4px; }
