@@ -336,3 +336,30 @@ TEST_CASE("CAD-86: UndoStack tokens identify a caller's own steps", "[model]")
     CHECK(stack.topId() > convert);
     CHECK(stack.topId() != rename);
 }
+
+namespace {
+struct CopyCounter {
+    std::shared_ptr<int> copies;
+    explicit CopyCounter(std::shared_ptr<int> c) : copies(std::move(c)) {}
+    CopyCounter(const CopyCounter& other) : copies(other.copies) { ++*copies; }
+    CopyCounter(CopyCounter&&) noexcept = default;
+    void operator()() const {}
+};
+} // namespace
+
+TEST_CASE("A snapshot of the history does not copy what its steps hold", "[model]")
+{
+    const auto copies = std::make_shared<int>(0);
+    model::UndoStack stack;
+    for (int i = 0; i < 10; ++i)
+        stack.push({std::to_string(i), CopyCounter(copies), CopyCounter(copies)});
+    const int before = *copies;
+    auto kept = stack.snapshot(); // what every preview does
+    CHECK(*copies == before);
+    stack.push({"preview", [] {}, [] {}});
+    REQUIRE(stack.undo());
+    stack.restore(std::move(kept));
+    CHECK(*copies == before);
+    CHECK(stack.position() == 10);
+    CHECK(stack.undoLabel() == "9");
+}

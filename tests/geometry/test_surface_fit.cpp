@@ -799,3 +799,26 @@ TEST_CASE("Fine real shape the fit smooths away is not called scan noise", "[geo
     REQUIRE_FALSE(fit.report.warnings.empty());
     CHECK(fit.report.warnings.back().find("scan noise") == std::string::npos);
 }
+
+TEST_CASE("An outline wholly over a hole is reported although another one lies on the scan", "[geometry][surface]")
+{
+    const auto full = noisySheet(0.0, plain);
+    std::vector<core::TriangleMesh::Triangle> kept;
+    for (const auto& t : full.triangles()) {
+        const auto& v = full.vertices();
+        const double x = (v[t[0]].x + v[t[1]].x + v[t[2]].x) / 3.0;
+        const double y = (v[t[0]].y + v[t[1]].y + v[t[2]].y) / 3.0;
+        if (!(x > 100 && x < 114 && y > 100 && y < 114))
+            kept.push_back(t);
+    }
+    REQUIRE(kept.size() < full.triangleCount());
+    const core::TriangleMesh holed(full.vertices(), std::move(kept));
+    const core::MeshProjector projector(holed, {0, 0, 1});
+    const geometry::Plane plane{{0, 0, 50}, {0, 0, 1}, {1, 0, 0}};
+    const auto part = geometry::partOnScan(projector, areaOver(10, 10, 112, 130, 10),
+                                           {rectangleOutline(plane, 10, 10, 60, 120),
+                                            rectangleOutline(plane, 102, 102, 10, 10)},
+                                           2.0, geometry::ThickenSide::Outside);
+    INFO("bridged " << part.report.bridgedFraction);
+    CHECK(part.report.bridgedFraction > 0.5);
+}
