@@ -32,7 +32,7 @@ Session::Session(RemoteRuns remoteRuns)
     registerInspectCommands(m_registry);
     registerProjectCommands(m_registry);
     registerScanCommands(m_registry);
-    registerSimulationCommands(m_registry);
+    registerSimulationCommands(m_registry, remoteRuns == RemoteRuns::Leave);
     declareCommandEffects(m_registry);
     m_design.setPartLookup([this](model::PartId id) { return m_document.part(id); });
     registerSurfaceFeatures(m_design, m_document, &m_fitStage);

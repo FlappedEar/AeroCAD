@@ -184,13 +184,18 @@ RunInput collectInput(CommandContext& ctx, const Json& params)
     return in;
 }
 
-Json runParams()
+Json runParams(bool webWorker)
 {
     Json props = cfd::settingsSchema();
     props["id"] = {{"type", "integer"}, {"minimum", 1}, {"description", "Part to simulate (see document.parts)."}};
-    props["include"] = {{"type", "array"}, {"items", {{"type", "integer"}, {"minimum", 1}}},
+    if (webWorker) {
+        props["include"] = {{"type", "array"}, {"items", {{"type", "integer"}, {"minimum", 1}}},
                         {"description", "Additional bodies included in the measured force."}};
-    props["match"] = runIdParam("Reuse the resolved tunnel and all physical settings of this project run.");
+        props["match"] = runIdParam("Reuse the resolved tunnel and all physical settings of this project run.");
+    } else {
+        for (const char* key : {"incidence", "domainScale", "turbulenceModel"})
+            props.erase(key);
+    }
     props["context"] = {{"type", "array"},
                         {"items", {{"type", "integer"}, {"minimum", 1}}},
                         {"description", "Other parts in the flow, e.g. the body section the part is mounted on. "
@@ -201,9 +206,9 @@ Json runParams()
 
 /// simulation.propose_run: the run parameters, and whether to check the engine (slow: it
 /// asks Docker, over SSH for a remote engine). The wind tunnel panel previews without it.
-Json proposeParams()
+Json proposeParams(bool webWorker)
 {
-    Json props = runParams();
+    Json props = runParams(webWorker);
     props["checkEngine"] = {{"type", "boolean"},
                             {"description", "Also check the simulation engine (default true; slow when remote)."}};
     return props;
@@ -250,7 +255,7 @@ Json polyDataSummary(const cfd::PolyData& d)
 
 } // namespace
 
-void registerSimulationCommands(CommandRegistry& r)
+void registerSimulationCommands(CommandRegistry& r, bool webWorker)
 {
     r.add({"simulation.environment", "Check simulation engine",
            "Checks whether a simulation engine is available (Docker with the OpenFOAM image, or a local OpenFOAM) "
@@ -330,7 +335,7 @@ void registerSimulationCommands(CommandRegistry& r)
     r.add({"simulation.propose_run", "Propose simulation",
            "Prepares the settings of a wind tunnel run for a part without starting it: resolved settings, "
            "reference area, domain and engine check, so they can be reviewed before simulation.run.",
-           objectSchema(proposeParams(), {"id"})},
+           objectSchema(proposeParams(webWorker), {"id"})},
           [](CommandContext& ctx, const Json& given) {
               Json params = given;
               const bool checkEngine = params.value("checkEngine", true);
@@ -380,8 +385,8 @@ void registerSimulationCommands(CommandRegistry& r)
            "Follow it with simulation.status, stop it with simulation.cancel, read it with simulation.results. "
            "Units: settings in SI (m/s, m^2); the part geometry is converted from mm.",
            objectSchema(
-               [] {
-                   Json p = runParams();
+               [webWorker] {
+                   Json p = runParams(webWorker);
                    p["backend"] = {{"type", "string"},
                                    {"enum", {"docker", "local"}},
                                    {"description", "Engine (default: the one simulation.environment recommends)."}};

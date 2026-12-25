@@ -28,7 +28,7 @@ void registerProjectCommands(CommandRegistry& registry);
 /// Registers the scan commands (mesh.*, part.align, part.calibrate, part.transform, ...).
 void registerScanCommands(CommandRegistry& registry);
 /// Registers the wind tunnel commands (simulation.*).
-void registerSimulationCommands(CommandRegistry& registry);
+void registerSimulationCommands(CommandRegistry& registry, bool webWorker = false);
 /// Declares the effects (files, processes, network, undo) of the registered commands that
 /// do more than read or change the document. Call after registering them.
 void declareCommandEffects(CommandRegistry& registry);
