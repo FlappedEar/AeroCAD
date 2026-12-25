@@ -657,7 +657,8 @@ class Staging:
         """A consistent copy next to the data while the server runs. Saved revisions and uploads
         never change, so they are linked and take no space; the catalogue is copied by SQLite."""
         need((self.data / MARKER).is_file(), f"{self.data} has no {MARKER}: is the disk mounted?")
-        folder = self.root / "snapshots" / time.strftime("%Y%m%d-%H%M%S")
+        while (folder := self.root / "snapshots" / time.strftime("%Y%m%d-%H%M%S")).exists():
+            time.sleep(0.2)  # a command that was repeated within the same second
         for attempt in range(3):
             draft = Path(tempfile.mkdtemp(prefix=".draft-", dir=folder.parent))
             try:

@@ -549,6 +549,14 @@ def test_a_rollback_can_accept_other_parts_but_no_damage(docker, deploy, root, s
     assert running(docker)[0] == ONE
 
 
+def test_two_copies_in_the_same_second_are_two_copies(docker, deploy, root, monkeypatch):
+    deploy(ONE)
+    clock = iter(["20261225-190255", "20261225-190255", "20261225-190255", "20261225-190256"])
+    monkeypatch.setattr(tool.time, "strftime", lambda f: "" if "%T" in f or ":" in f else next(clock))
+    staging = tool.Staging(root)
+    assert [staging.snapshot().name for _ in range(2)] == ["20261225-190255", "20261225-190256"]
+
+
 def test_an_interrupted_rollback_can_be_repeated(docker, deploy, root, monkeypatch):
     """Passes already; a fix of the test above must not turn the repeat into a return."""
     deploy(ONE)
