@@ -572,7 +572,10 @@ def finished_box(server, jobs, last):
 
 def test_final_loads_require_actual_solver_tail(server, jobs):
     api, state, case, url = finished_box(server, jobs, 300)
-    read = lambda: api.ok(api.http.get(url + "/" + case.name))["results"]
+
+    def read():
+        return api.ok(api.http.get(url + "/" + case.name))["results"]
+
     assert read()["finalResults"]["available"] and runs(api, state)[0]["final"]
     for file in ("forces/0/force.dat", "forceCoeffs/0/coefficient.dat"):
         path = case / "postProcessing" / file
@@ -582,6 +585,10 @@ def test_final_loads_require_actual_solver_tail(server, jobs):
     assert result["summary"] is None and not result["finalResults"]["available"]
     assert "300" in " ".join(result["finalResults"]["reasons"])
     assert result["provisional"] and result["history"]["iteration"][-1] == 250
+    for log in ("", "Time = 250\n", "Time = 250.5\nEnd\n", "Time = 250\nEnd\nCreate time\n"):
+        (case / "log.simpleFoam").write_text(log)
+        assert not read()["finalResults"]["available"]
+        assert runs(api, state)[0]["final"] is None
 
 
 @pytest.mark.parametrize("spike", [None, 397, 398])

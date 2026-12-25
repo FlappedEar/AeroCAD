@@ -673,14 +673,17 @@ std::string loadCoverageError(const fs::path& dir, const Table& coeffs, const Ta
     const int last = lastSolverIteration(dir);
     if (!last)
         return "Cannot confirm the final solver step from log.simpleFoam.";
-    for (int i = 0; i < last; ++i) {
-        const auto row = static_cast<std::size_t>(i);
-        if (row >= coeffs.time.size() || coeffs.time[row] != i + 1)
-            return "Missing or invalid loads at step " + std::to_string(i + 1) +
-                   ". The last solver step was " + std::to_string(last) + ".";
+    if (coeffs.empty() || coeffs.time.back() != last)
+        return "Load histories must end at the last solver step " + std::to_string(last) + ".";
+    // Imported cases may save at a regular interval greater than one. The Web
+    // writer always starts at one, so require every intermediate step there.
+    const double interval = coeffs.time.front();
+    if (interval < 1 || interval != std::trunc(interval) || (interval > 1 && coeffs.time.size() == 1))
+        return "Cannot establish the load output interval.";
+    for (std::size_t row = 0; row < coeffs.time.size(); ++row) {
+        if (coeffs.time[row] != interval * static_cast<double>(row + 1))
+            return "Load histories have a gap before the last solver step " + std::to_string(last) + ".";
     }
-    if (coeffs.time.back() != last)
-        return "Loads extend beyond the last solver step " + std::to_string(last) + ".";
     return {};
 }
 
