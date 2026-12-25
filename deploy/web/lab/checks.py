@@ -186,24 +186,27 @@ def exercise_solver(job, port, phase=""):
                 child.kill()
 
 
+def project_request(port, path, data=None):
+    origin = f"http://127.0.0.1:{port}"
+    binary = isinstance(data, bytes)
+    request = urllib.request.Request(
+        origin + "/api/v1/projects" + path,
+        data=data if binary or data is None else json.dumps(data).encode(),
+        headers={
+            "Origin": origin,
+            "Content-Type": "application/octet-stream" if binary else "application/json",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=30) as reply:
+        return json.load(reply)
+
+
 def seed(src, port, with_variants=False, red=False):
     """Saves a project with a scan. `with_variants`: also a lip made on it, with another thickness in a
     second variant, which the version before must still open after a rollback. `red`: the lip has lost its
     outline and is saved as a step that fails."""
-    origin = f"http://127.0.0.1:{port}"
-
     def post(path, data):
-        binary = isinstance(data, bytes)
-        request = urllib.request.Request(
-            origin + "/api/v1/projects" + path,
-            data=data if binary else json.dumps(data).encode(),
-            headers={
-                "Origin": origin,
-                "Content-Type": "application/octet-stream" if binary else "application/json",
-            },
-        )
-        with urllib.request.urlopen(request, timeout=30) as reply:
-            return json.load(reply)
+        return project_request(port, path, data)
 
     name = "Upgrade fixture"
     if with_variants:
@@ -241,12 +244,41 @@ def seed(src, port, with_variants=False, red=False):
 
         made = command(action="add_feature", feature=feature(2))["timeline"]["features"][-1]["id"]
         command(action="duplicate_variant", name="Thicker")
-        command(action="edit_feature", id=made, feature=feature("lip * 2"))
-        command(action="toggle_variant")
+        thicker = command(action="edit_feature", id=made, feature=feature("lip * 2"))
+        active = command(action="toggle_variant")
         if red:
-            command(lost=True, action="delete_curves", sketch=sketch, curves=[0, 1, 2, 3])
+            active = command(lost=True, action="delete_curves", sketch=sketch, curves=[0, 1, 2, 3])
     post(project + "/save", {"expectedRevision": revision})
-    return project[1:]
+    if with_variants:
+        return active, thicker
+
+
+def verify_lip(port, fixture, *, legacy=False):
+    """Compare the pre-save states, including the inactive result, after an actual engine change."""
+    active, thicker = fixture
+    path = "/" + active["id"]
+    actual = project_request(port, path)
+    require(not actual["dirty"] and not actual.get("recovery"), "Lip reopened with pending edits")
+    require(actual["savedRevision"] == actual["revision"] == active["revision"], "Lip revision changed")
+
+    def compare(expected, found, fields):
+        for field in fields:
+            require(found[field] == expected[field],
+                    f"{active['name']} {field} changed: {found[field]} vs {expected[field]}")
+
+    compare(active, actual, ("id", "name", "bounds", "parts"))
+    if legacy:
+        print("M4 read the saved lip with the same geometry and part metadata", flush=True)
+        return  # The old engine must never edit an M6 project.
+    compare(active, actual, ("timeline", "variants"))
+    require(active["parts"] != thicker["parts"], "The lip fixture must distinguish A and B")
+    for wanted in (thicker, active):
+        actual = project_request(port, path + "/commands", {
+            "expectedRevision": actual["revision"], "requestId": str(uuid.uuid4()),
+            "command": {"action": "toggle_variant"},
+        })["project"]
+        compare(wanted, actual, ("bounds", "parts", "timeline", "variants"))
+    print(f"Verified A/B/A for {active['name']}, saved revision {active['revision']}", flush=True)
 
 
 def rehearse(job, src):
@@ -306,9 +338,15 @@ def rehearse(job, src):
         if migrate:
             exercise_solver(job, port, "seed")
     with job.step("upgrade"):
-        release("deploy-staging", bundle, "--solver", "on")
+        if migrate:
+            # Configure the disposable repository first, then run the same guarded update
+            # as the operator. It must restore its own M4 backup before changing the image.
+            release("backup", "--repository", job.data / "restic")
+            release("update", bundle, "--previous", previous)
+        else:
+            release("deploy-staging", bundle, "--solver", "on")
         verify(bundle)
-        seed(src, port, with_variants=True)
+        lips = seed(src, port, with_variants=True)
     with job.step("openfoam"):
         if migrate:
             exercise_solver(job, port, "upgrade")
@@ -323,7 +361,8 @@ def rehearse(job, src):
         installed = root / "releases" / src.name
         # A version that does not know chosen outlines builds the lip that failed here, so it finds a part
         # more than was saved. That must not leave the operator without a way back.
-        red_id = seed(src, port, with_variants=True, red=True)
+        red = seed(src, port, with_variants=True, red=True)
+        red_id = red[0]["id"]
         try:
             release("rollback", tool=installed, stderr=sp.PIPE)
         except sp.CalledProcessError as error:
@@ -335,13 +374,18 @@ def rehearse(job, src):
                 raise
             verify(bundle)
             release("rollback", "--accept-parts", tool=installed)
+        else:
+            require(not migrate, "M4 rollback unexpectedly accepted the lost outline without a refusal")
         verify(old)
         if migrate:
             exercise_solver(job, port, "rollback")
+            verify_lip(port, lips, legacy=True)
         release("rollback", tool=installed)
         verify(bundle)
         if migrate:
             exercise_solver(job, port, "return")
+            verify_lip(port, lips)
+            verify_lip(port, red)
 
 
 def compile_occt(recipe, jobs):
