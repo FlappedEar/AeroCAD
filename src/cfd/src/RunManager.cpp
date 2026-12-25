@@ -1835,22 +1835,24 @@ Json RunManager::results(const std::string& id, int maxPoints)
     j["quality"] = assessQuality(run.caseDir).toJson();
 
     Json fields = Json::object();
-    for (const char* kind : {"surface", "sectionHorizontal", "sectionVertical", "wake", "vortices", "streamlines"}) {
-        const bool streamlines = std::string_view(kind) == "streamlines";
-        const fs::path base = streamlines ? run.caseDir / "postProcessing" / "sets" / "streamLines"
-                                          : run.caseDir / "postProcessing" / "surfaces";
-        const auto dirs = timeDirectories(base);
-        const std::string file = streamlines ? "track0.vtk" : std::string_view(kind) == "surface"
-                                                                  ? "part.vtk"
-                                                                  : std::string(kind) + ".vtk";
+    const std::optional<int> step = st->state == RunState::Finished
+                                        ? std::optional<int>(lastSolverIteration(run.caseDir))
+                                        : std::nullopt;
+    const auto output = run.caseDir / "postProcessing";
+    const auto dirs = timeDirectories(output / "surfaces", step);
+    auto present = [](const auto& times, const std::string& file) {
         std::error_code ec;
-        fields[kind] = !dirs.empty() && fs::is_regular_file(dirs.back() / file, ec);
-    }
+        return !times.empty() && fs::is_regular_file(times.back() / file, ec);
+    };
+    fields["surface"] = present(dirs, "part.vtk");
+    for (const char* kind : {"sectionHorizontal", "sectionVertical", "wake", "vortices"})
+        fields[kind] = present(dirs, std::string(kind) + ".vtk");
+    fields["streamlines"] = present(timeDirectories(output / "sets/streamLines", step), "track0.vtk") ||
+                            present(timeDirectories(output / "sets/wakeLines", step), "track0.vtk");
     // Section stacks (CAD-148): the positions written by this run, for the result view's
     // sliders. Runs made before them have none.
     Json stacks = Json::array();
     if (info && !info->partBounds.isEmpty()) {
-        const auto dirs = timeDirectories(run.caseDir / "postProcessing" / "surfaces");
         const core::Vec3 size = info->partBounds.size();
         for (const SectionStack& stack : sectionStacks()) {
             Json positions = Json::array();
@@ -1858,8 +1860,7 @@ Json RunManager::results(const std::string& id, int maxPoints)
             const double extentMm = (a == 0 ? size.x : a == 1 ? size.y : size.z) * 1000.0;
             for (std::size_t i = 0; i < stack.fractions.size(); ++i) {
                 const std::string name = sectionName(stack.axis, static_cast<int>(i));
-                std::error_code ec;
-                if (dirs.empty() || !fs::is_regular_file(dirs.back() / (name + ".vtk"), ec))
+                if (!present(dirs, name + ".vtk"))
                     continue;
                 const double f = stack.fractions[i];
                 // x: behind the part's front; y: beside its centre line; z: above its bottom.
@@ -1907,22 +1908,26 @@ PolyData RunManager::field(const std::string& id, std::string_view kind)
     const core::BoundingBox region = resultRegion(*info, kind == "streamlines" ? 3.0 : 1.5);
     PolyData d;
     std::error_code ec;
+    // Never mix final pressure with tracks from an earlier write or restart.
+    const std::optional<int> step = readFirstLine(run->caseDir / "aerocad.status") == "finished"
+                                        ? std::optional<int>(lastSolverIteration(run->caseDir))
+                                        : std::nullopt;
     if (kind == "streamlines") {
         // The rake ahead of the part and, for runs since CAD-135, the wake rake behind it.
         for (const char* set : {"streamLines", "wakeLines"}) {
-            const auto dirs = timeDirectories(run->caseDir / "postProcessing" / "sets" / set);
+            const auto dirs = timeDirectories(run->caseDir / "postProcessing" / "sets" / set, step);
             if (dirs.empty() || !fs::is_regular_file(dirs.back() / "track0.vtk", ec))
                 continue;
-            PolyData lines = readVtk(dirs.back() / "track0.vtk");
+            PolyData lines = readVtk(dirs.back() / "track0.vtk", step);
             appendPolyData(d, region.isEmpty() ? lines : cropLines(lines, region));
         }
     } else if (kind == "surface" || kind == "sectionHorizontal" || kind == "sectionVertical" || kind == "wake" ||
                kind == "vortices" || isStackSection(kind)) {
-        const auto dirs = timeDirectories(run->caseDir / "postProcessing" / "surfaces");
+        const auto dirs = timeDirectories(run->caseDir / "postProcessing" / "surfaces", step);
         const std::string file = kind == "surface" ? "part.vtk" : std::string(kind) + ".vtk";
         if (dirs.empty() || !fs::is_regular_file(dirs.back() / file, ec))
             return {};
-        d = readVtk(dirs.back() / file);
+        d = readVtk(dirs.back() / file, step);
         if (kind != "surface" && !region.isEmpty())
             d = cropPolygons(d, region);
         // The total pressure is also lost in the boundary layer, so the isosurface wraps

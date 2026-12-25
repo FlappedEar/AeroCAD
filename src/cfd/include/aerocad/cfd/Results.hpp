@@ -46,7 +46,7 @@ struct PolyData {
 };
 
 /// Throws std::runtime_error on a malformed file.
-[[nodiscard]] PolyData readVtk(const std::filesystem::path& path);
+[[nodiscard]] PolyData readVtk(const std::filesystem::path& path, std::optional<int> expectedStep = {});
 
 /// The polygons of `data` whose centre lies inside `box`, with only the points they use
 /// (scalars and vectors follow). Lines are dropped. Used to keep a cutting plane through
@@ -72,7 +72,9 @@ void appendPolyData(PolyData& data, const PolyData& other);
 [[nodiscard]] PolyData surfaceDifference(const PolyData& a, const PolyData& b, double maxDistance);
 
 /// Directories that OpenFOAM writes a function object's output into, sorted by time.
-[[nodiscard]] std::vector<std::filesystem::path> timeDirectories(const std::filesystem::path& functionObjectDir);
+/// A finished run can request just the final solver step. Zero means no confirmed step.
+[[nodiscard]] std::vector<std::filesystem::path> timeDirectories(const std::filesystem::path& functionObjectDir,
+                                                               std::optional<int> expectedStep = {});
 
 /// Quality checks of a run (CAD-53).
 struct QualityReport {

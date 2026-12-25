@@ -132,7 +132,7 @@ Table readTable(const fs::path& path)
     return t;
 }
 
-PolyData readVtk(const fs::path& path)
+PolyData readVtk(const fs::path& path, std::optional<int> expectedStep)
 {
     std::ifstream in(path);
     if (!in)
@@ -207,6 +207,9 @@ PolyData readVtk(const fs::path& path)
                 for (auto& v : values)
                     if (!(in >> v))
                         fail("bad value in " + name);
+                if (!inPointData && name == "TimeValue" && expectedStep &&
+                    (values.size() != 1 || values.front() != *expectedStep))
+                    fail("field time differs from the final solver step");
                 // Point arrays only (FieldData holds e.g. the time value).
                 if (!inPointData || tuples != pointDataCount || tuples != data.points.size())
                     continue;
@@ -459,14 +462,15 @@ PolyData surfaceDifference(const PolyData& a, const PolyData& b, double maxDista
     return out;
 }
 
-std::vector<fs::path> timeDirectories(const fs::path& dir)
+std::vector<fs::path> timeDirectories(const fs::path& dir, std::optional<int> expectedStep)
 {
     std::vector<std::pair<double, fs::path>> found;
     std::error_code ec;
     for (const auto& entry : fs::directory_iterator(dir, ec)) {
         if (!entry.is_directory())
             continue;
-        if (auto t = toNumber(entry.path().filename().string()))
+        const auto t = toNumber(entry.path().filename().string());
+        if (t && std::isfinite(*t) && (!expectedStep || (*expectedStep > 0 && *t == *expectedStep)))
             found.emplace_back(*t, entry.path());
     }
     std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });

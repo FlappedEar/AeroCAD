@@ -25,6 +25,7 @@
 #include <numbers>
 #include <optional>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 namespace aerocad::worker {
@@ -1353,7 +1354,7 @@ namespace {
 // A field is indexed once. Reuse its points for colour ranges, arrows and animation.
 // ACF1, flags, point count, index count. Arrays are xyz mm, optional Cp, optional U
 // in m/s (float32), then triangle or directed segment indices (uint32).
-std::string flowBuffer(const cfd::PolyData& data, bool lines)
+std::string flowBuffer(const cfd::PolyData& data, std::string_view kind)
 {
     static_assert(std::endian::native == std::endian::little && sizeof(float) == 4);
     if (data.empty() || data.points.size() > 2000000)
@@ -1362,8 +1363,9 @@ std::string flowBuffer(const cfd::PolyData& data, bool lines)
     const auto u = data.vectors.find("U");
     const bool pressure = cp != data.scalars.end() && cp->second.size() == data.points.size();
     const bool velocity = u != data.vectors.end() && u->second.size() == data.points.size();
-    if (!pressure && !velocity)
-        throw std::runtime_error("No supported field in the solver output");
+    const bool lines = kind == "streamlines";
+    if (kind == "surface" ? !pressure : !velocity)
+        throw std::runtime_error("Missing pressure on the surface or velocity in the flow samples");
     const auto& cells = lines ? data.lines : data.polygons;
     std::size_t count = 0;
     for (const auto& cell : cells) {
@@ -1467,8 +1469,7 @@ Frame Worker::handle(const Frame& request)
             response.header["data"] = execute(m_session, "simulation.propose_run", params);
         } else if (op == "flowField") {
             const auto kind = r.at("kind").get<std::string>();
-            response.payload = flowBuffer(m_session.simulations().field(r.at("run").get<std::string>(), kind),
-                                          kind == "streamlines");
+            response.payload = flowBuffer(m_session.simulations().field(r.at("run").get<std::string>(), kind), kind);
         } else if (op == "prepareRun") {
             // Only writes the OpenFOAM case. The solver service decides when it runs.
             Json params = r.value("params", Json::object());

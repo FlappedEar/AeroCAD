@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import time
@@ -643,3 +644,48 @@ def test_web_air_limits_apply_to_preview_and_run(server, jobs):
     warning = api.ok(plan(speed=150))["warnings"]
     assert "Mach 0.3" in " ".join(warning)
     assert api.ok(simulate(api, state, speed=150))["warnings"] == warning
+
+
+def test_field_time_and_acf1_units(server, jobs):
+    api, _, case, url = finished_box(server, jobs, 300)
+    endpoint = url + "/" + case.name
+    output = case / "postProcessing"
+
+    def vtk(relative, time, tracks=False, pressure=True):
+        file = output / relative
+        file.parent.mkdir(parents=True, exist_ok=True)
+        cells = "LINES 1 4\n3 0 1 2" if tracks else "POLYGONS 1 4\n3 0 1 2"
+        p = "p 1 3 float\n25 -50 0\n" if pressure else ""
+        file.write_text(
+            "# vtk DataFile Version 2.0\nfixture\nASCII\nDATASET POLYDATA\n"
+            f"FIELD FieldData 1\nTimeValue 1 1 float\n{time}\n"
+            f"POINTS 3 float\n0 0 0 0.1 0 0 0 0.1 0\n{cells}\n"
+            f"POINT_DATA 3\nFIELD FieldData {1 + int(pressure)}\n{p}U 3 3 float\n10 2 3 10 2 3 10 2 3\n"
+        )
+
+    def field(name):
+        return api.http.get(endpoint + "/fields/" + name)
+
+    vtk("surfaces/250/part.vtk", 250)
+    vtk("surfaces/250/sectionX_2.vtk", 250)
+    vtk("sets/streamLines/250/track0.vtk", 250, tracks=True)
+    metadata = api.ok(api.http.get(endpoint))["results"]["fields"]
+    assert not metadata["surface"] and not metadata["streamlines"] and not metadata["sections"]
+    for name in ("surface", "streamlines", "sectionX_2"):
+        assert code(field(name)) == (422, "no_field")
+    vtk("surfaces/300/part.vtk", 250)
+    assert code(field("surface")) == (422, "no_field")
+    vtk("surfaces/300/part.vtk", 300, pressure=False)
+    assert code(field("surface")) == (422, "no_field")
+    vtk("surfaces/300/part.vtk", 300)
+    vtk("sets/wakeLines/300/track0.vtk", 300, tracks=True)
+    assert api.ok(api.http.get(endpoint))["results"]["fields"]["streamlines"]
+    tracks = field("streamlines").content
+    assert struct.unpack_from("<4sIII", tracks) == (b"ACF1", 7, 3, 4)
+    data = field("surface").content
+    assert struct.unpack_from("<4sIII", data) == (b"ACF1", 6, 3, 3)
+    # +Y flow. One solver metre is 1000 model mm. Pressure is kinematic.
+    assert struct.unpack_from("<9f", data, 16) == pytest.approx((500, 500, 500, 500, 600, 500, 400, 500, 500))
+    assert struct.unpack_from("<3f", data, 52) == pytest.approx((0.5, -1, 0))
+    assert struct.unpack_from("<3f", data, 64) == pytest.approx((-2, 10, 3))
+    assert struct.unpack_from("<3I", data, 100) == (0, 1, 2)
