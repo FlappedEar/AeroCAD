@@ -71,11 +71,13 @@ test("wind tunnel bounds, provenance, report ownership and context lifetime", as
   console.log("CAD-403", await rows.locator("button.name").allTextContents());
   await capture("records");
   await button("Compare runs").click();
-  await app.getByLabel("Run B", { exact: true }).selectOption("run-1");
+  await app.getByRole("combobox", { name: "Run B", exact: true }).selectOption("run-1");
   await capture("loading");
   release();
   const report = app.getByRole("dialog", { name: "Aerodynamic comparison" });
   await expect(report).toBeVisible();
-  console.log("CAD-406 B selector", await app.getByLabel("Run B", { exact: true }).inputValue(),
+  await expect(report).toContainText("B · Wing");
+  await expect(app.locator(".wind-compare select").last()).toHaveValue("run-1");
+  console.log("CAD-406 B selector", await app.locator(".wind-compare select").last().inputValue(),
     "report", await report.locator("strong").allTextContents());
 });
