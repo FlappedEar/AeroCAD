@@ -113,7 +113,8 @@ function Comparison({ project, a, b, close }: { project: string; a: Study; b: St
       </div>
       <div>
         <p>Solid A · dashed B · shared iteration and value scales</p>
-        {a.results.history && <HistoryPlot history={a.results.history} other={b.results.history} provisional={false} />}
+        {a.results.history && <HistoryPlot history={a.results.history} other={b.results.history}
+          provisional={[a, b].some(s => !s.results.summary || !s.results.finalResults?.available)} />}
         <details open={!matched || !!review}>
           <summary>Checks and interpretation</summary>
           {notes.slice(1).map((note, i) => <p key={i}>{note}</p>)}

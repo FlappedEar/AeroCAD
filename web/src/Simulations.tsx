@@ -241,7 +241,9 @@ export function Simulations(props: {
               {run.label || run.part.name}
               <span className="muted"> {run.settings.speed} m/s, {run.settings.mesh}</span>
             </button>
-            <span className={STATES[run.state][1]}>{STATES[run.state][0]}</span>
+            {run.state === "finished" && !run.final
+              ? <span className="wide warning">Finished without final loads</span>
+              : <span className={STATES[run.state][1]}>{STATES[run.state][0]}</span>}
             {run.state === "running" && (
               <div className="wide">
                 <progress max={1} value={run.progress} aria-label="Progress" />
@@ -318,9 +320,10 @@ function Details({ project, run, onError }: { project: string; run: Run; onError
         <button onClick={() => setFlow(true)}>Inspect flow</button>
         {flow && <FlowView project={project} a={{run, results}} close={() => setFlow(false)} />}
       </>}
-      {results?.history && <HistoryPlot history={results.history} provisional={run.state !== "finished"} />}
+      {results?.history && <HistoryPlot history={results.history}
+        provisional={!summary || !results.finalResults?.available} />}
       {results && <RunChecks run={run} results={results} />}
-      {run.state === "finished" && (
+      {summary && (
         <p className="muted">
           ± shows the swing over the last 20% of the iterations. Compare only runs with the same settings, and
           repeat an important one with a finer mesh.

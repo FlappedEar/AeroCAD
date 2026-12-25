@@ -214,7 +214,11 @@ Choose A and B in **Compare runs**. The report checks both resolved cases, inclu
 the frame, solver and build. A mismatch suppresses deltas and pressure comparison.
 Both histories must cover every solver step through the actual end of the run and
 pass the force consistency checks. If either fails, the API keeps the history and
-withholds the final summary. A match only establishes common inputs. Review warnings, swings and mesh sensitivity.
+withholds the final summary. **Finished without final loads** means the solver stopped
+normally but the load checks failed. Open the run to see the reason. Its history remains
+available as **Provisional history**, including in a comparison. The app withholds
+differences, CSV and paired pressure maps for that pair. A match only establishes common
+inputs. Review warnings, swings and mesh sensitivity.
 Use the same pressure range and camera for both maps. Export a signed-difference CSV,
 a Markdown report or JSON with the two histories and case evidence. Percentages use
 the magnitude of A as denominator. For |A| ≤ 10⁻¹² the percentage is omitted. The CSV keeps

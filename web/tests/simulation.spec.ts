@@ -294,6 +294,56 @@ test("the history follows the solver's separate sample grids and handles missing
   await app.screenshot({ path: test.info().outputPath("mesh-and-history.png") });
 });
 
+test("finished jobs with rejected loads retain provisional plots in details and A/B", async ({ app, server }) => {
+  test.skip(!!server.external, "Uses a temporary catalogue and controlled solver responses");
+  await createWithScan(app, "Load completeness");
+  const build = (await (await app.request.get("/api/ready")).json()).build;
+  const settings = { speed: 20, flowDirection: "+Y", mesh: "coarse", yaw: 0, incidence: 0,
+    density: 1.205, kinematicViscosity: 0.000015, turbulenceModel: "kOmegaSST", turbulenceIntensity: 0.01,
+    viscosityRatio: 10, domainScale: 1, ground: false, groundMoving: true, rotatingWheels: false, iterations: 300 };
+  const body = { id: 1, name: "dome_scan", geometry: "public-scan" };
+  const common = { state: "finished", revision: 1, sourceInDocument: true, settings, build,
+    part: body, members: [body], variant: { id: 1, name: "A" }, openfoam: "v2506", processes: 4 };
+  const loads = { dragN: 2, liftN: 1, sideN: 0, cd: 0.2, cl: 0.1, cs: 0 };
+  const runs = [
+    { ...common, id: "cut", label: "Truncated", final: null },
+    { ...common, id: "full", label: "Complete", final: loads },
+  ];
+  const reason = "Load histories must cover every step through the last solver step 300.";
+  await app.route("**/simulations", route => route.fulfill({ json: {
+    solver: { available: true, openfoam: "v2506", processes: 4 }, runs,
+  } }));
+  for (const run of runs) {
+    await app.route("**/simulations/" + run.id, route => route.fulfill({ json: { run, results: {
+      summary: run.final, fields: { surface: true, sections: [], streamlines: false },
+      conditions: { settings, referenceArea: 1, referenceLength: 1, frame: { origin: [0, 0, 0] },
+        domain: { min: [-1, -1, -1], max: [1, 1, 1] }, baseCellSize: 0.1, engine: "2506",
+        contextHash: "0", geometryHash: body.geometry, wheels: [] },
+      quality: { status: "warning", warnings: ["Check mesh"], alerts: ["Missing final y+ for part."] },
+      finalResults: { available: !!run.final, reasons: run.final ? [] : [reason] },
+      history: { forceIteration: [1, 2], dragN: [1, 2] },
+    } } }));
+  }
+  await open(app);
+  const cut = app.getByTestId("run").filter({ hasText: "Truncated" });
+  const full = app.getByTestId("run").filter({ hasText: "Complete" });
+  await expect(cut).toContainText("Finished without final loads");
+  await full.locator("button.name").click();
+  await expect(full.getByRole("region", { name: "Iteration history" })).toContainText("Iteration history");
+  await expect(full).toContainText("Missing final y+");
+  await cut.locator("button.name").click();
+  await expect(cut).toContainText("Provisional history");
+  await expect(cut).toContainText(reason);
+  await expect(cut.getByRole("button", { name: "Inspect flow" })).toHaveCount(0);
+  await app.getByRole("button", { name: "Compare runs" }).click();
+  const report = app.getByRole("dialog", { name: "Aerodynamic comparison" });
+  await expect(report).toContainText("Provisional history");
+  await expect(report).toContainText(reason);
+  await expect(report.getByRole("button", { name: "Download CSV" })).toBeDisabled();
+  await expect(report.getByRole("button", { name: "Compare pressure" })).toBeDisabled();
+  await expect(report.locator("tbody tr").first().locator("td").nth(2)).toHaveText("–");
+});
+
 test("the Web setup previews the worker tunnel and writes the chosen physics", async ({ app, server }) => {
   test.skip(!!server.external, "Uses a temporary solver heartbeat");
   await createWithScan(app, "Configure the tunnel");
