@@ -167,8 +167,8 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
         source.partName = "ahmed-25";
         source.label = level;
         const auto started = std::chrono::steady_clock::now();
-        // The lab isolates a change of surface spacing from the rest of the medium
-        // policy. Keep the application preset and its acceptance run untouched.
+        // Vary surface spacing and clearance refinement independently. Keep the
+        // application preset and its acceptance run untouched.
         const char* probe = std::getenv("AEROCAD_VALIDATION_PROBE");
         const std::string id = probe ? runs.prepare(g, s, source) : runs.start(g, s, source);
         if (probe) {
@@ -187,6 +187,17 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
                 REQUIRE(level == "medium");
                 replace("snappyHexMeshDict", "part { level (4 5)", "part { level (5 6)");
                 replace("snappyHexMeshDict", "part.eMesh\"; level 5", "part.eMesh\"; level 6");
+            } else if (std::string_view(probe) == "gap") {
+                REQUIRE(level == "medium");
+                // This benchmark alone has a fixed ground at z=-0.194 and a 50 mm
+                // clearance. Refine the passage plus a short approach and exit.
+                replace("snappyHexMeshDict", "    near { type box;",
+                        "    gap { type box; min (-0.8 -0.35 -0.21); max (0.8 0.35 -0.136); }\n"
+                        "    near { type box;");
+                replace("snappyHexMeshDict", "        near { mode inside;",
+                        "        gap { mode inside; levels ((1e15 5)); }\n        near { mode inside;");
+            } else {
+                FAIL("Unknown lab mesh probe");
             }
             auto proc = cfd::Process::start({"/bin/bash", "-c", "rc=$1; shift; . \"$rc\" && exec ./Allrun", "probe",
                                              env.openfoamBashrc.string()}, dir, dir / "log.probe");

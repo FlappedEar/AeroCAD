@@ -311,8 +311,14 @@ def study(job, src):
         for levels, scale in (("coarse,medium,medium", "1"), ("medium", "1.5")):
             run(*job.container(image, "env", "AEROCAD_VALIDATION_MESH=" + levels,
                                "AEROCAD_VALIDATION_DOMAIN=" + scale, "/usr/bin/test_cfd_validation", "[validation]"))
-        if "AEROCAD_VALIDATION_PROBE" in (src / "tests/cfd/test_cfd_validation.cpp").read_text():
-            for levels, probe in (("coarse,medium", "wall"), ("medium", "surface")):
+        validation = (src / "tests/cfd/test_cfd_validation.cpp").read_text()
+        if "AEROCAD_VALIDATION_PROBE" in validation:
+            probes = [("medium", "surface")]
+            if '== "gap"' in validation:
+                probes.append(("medium", "gap"))
+            elif "useWallFunction" in validation:
+                probes.append(("coarse,medium", "wall"))
+            for levels, probe in probes:
                 run(*job.container(image, "env", "AEROCAD_VALIDATION_MESH=" + levels,
                                    "AEROCAD_VALIDATION_PROBE=" + probe, "/usr/bin/test_cfd_validation", "[validation]"))
     with job.step("naca-grids"):
