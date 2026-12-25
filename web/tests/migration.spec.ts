@@ -58,8 +58,8 @@ test("completed M4 run and saved variants across upgrade and rollback", async ({
   };
   const inventory = async () => {
     const { runs } = await get("/simulations") as { runs: Run[] };
-    return runs.map(({ id, state, revision, label, part, geometry, processes, openfoam, final }) =>
-      ({ id, state, revision, label, part, geometry, processes, openfoam, final }));
+    return runs.map(({ id, state, revision, label, part, processes, openfoam, final }) =>
+      ({ id, state, revision, label, part, processes, openfoam, final }));
   };
   const fieldDigest = async (run: string) => {
     const data = await page.request.get(path + "/simulations/" + run + "/fields/surface");
@@ -128,6 +128,7 @@ test("completed M4 run and saved variants across upgrade and rollback", async ({
   await old.locator("button.name").click();
   await expect(old).toContainText("Mesh cells");
   const legacy = await get("/simulations/" + previous("original")[0].id);
+  expect(legacy.run.geometry).toBe(previous("A").parts[0].geometry);
   expect(legacy.run.variant).toBeNull();
   expect(legacy.run.members).toEqual([]);
   expect(legacy.results.summary.dragN).toBeCloseTo(legacy.run.final.dragN, 5);
@@ -175,9 +176,21 @@ test("completed M4 run and saved variants across upgrade and rollback", async ({
     console.log("Surface SHA-256", study.run.id, digest);
     snapshot(study.run.id, digest);
   }
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.setViewportSize({ width: 960, height: 640 });
+  await run("M6 assembly").locator("button.name").click();
+  await button("Inspect flow").click();
+  const view = page.getByRole("dialog", { name: "Flow inspection" });
+  await expect(view.locator("canvas")).toBeVisible();
+  await view.getByLabel("Min", { exact: true }).fill("0");
+  await view.getByLabel("Max", { exact: true }).fill("0");
+  await capture("scale");
+  await view.getByRole("button", { name: "Close", exact: true }).click();
   await button("Compare runs").click();
   await expect(page.getByText(/Incompatible conditions/)).toBeVisible();
   await expect(button("Download CSV")).toBeDisabled();
+  await capture("narrow");
+  await page.setViewportSize({ width: 1440, height: 900 });
   await capture("refusal");
   await page.context().close();
   await server.restart();

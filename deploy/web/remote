@@ -322,7 +322,10 @@ class Job:
 
             if self.state["mode"] == "migration":
                 with self.step("migration-browser"):
-                    self.build(src, "browser", self.project + ":browser", checks.BROWSER)
+                    image = self.project + ":browser"
+                    self.build(src, "browser", image, checks.BROWSER)
+                    run(*self.container(image, "node", "node_modules/@playwright/test/cli.js",
+                                        "test", "simulation", "--workers=2"))
                 checks.rehearse(self, src)
                 return
             checks.suites(self, src)

@@ -263,8 +263,7 @@ def rehearse(job, src):
     with job.step("openfoam"):
         if migrate:
             exercise_solver(job, port, "upgrade")
-        if not focused:
-            exercise_solver(job, port)
+        exercise_solver(job, port)
         verify(bundle)
     with job.step("backup-restore"):
         release("backup", "--repository", job.data / "restic")
