@@ -13,11 +13,14 @@ test("what a page hears of another pixel ratio", async ({ app }) => {
     addEventListener("resize", () => heard.push(`resize ${devicePixelRatio}`));
     new ResizeObserver(() => heard.push(`device box ${devicePixelRatio}`)).observe(canvas, { box: "device-pixel-content-box" });
   });
-  const look = async (what: string) => console.log(JSON.stringify({ name: what, ...(await app.evaluate(() => {
-    const canvas = document.querySelector<HTMLCanvasElement>(".viewport canvas")!;
-    const w = window as unknown as { heard: string[]; list: MediaQueryList };
-    return { heard: w.heard, media: w.list.media, matches: w.list.matches, ratio: devicePixelRatio, canvas: canvas.width, css: canvas.clientWidth };
-  }))) }));
+  const look = async (name: string) => {
+    const seen = await app.evaluate(() => {
+      const canvas = document.querySelector<HTMLCanvasElement>(".viewport canvas")!;
+      const w = window as unknown as { heard: string[]; list: MediaQueryList };
+      return { heard: w.heard, media: w.list.media, matches: w.list.matches, ratio: devicePixelRatio, canvas: canvas.width, css: canvas.clientWidth };
+    });
+    console.log(JSON.stringify({ name, ...seen }));
+  };
   await look("ratio before");
   const cdp = await app.context().newCDPSession(app);
   await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 2, mobile: false });
