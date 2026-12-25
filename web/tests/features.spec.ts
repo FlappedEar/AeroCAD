@@ -262,3 +262,77 @@ test("a cylinder made with a radius and no explicit centre can be edited", async
   await chip(app, "Cylinder1").dblclick();
   await expect(dialog.getByLabel("Height", { exact: true })).toHaveValue("24");
 });
+
+test("a slow OK does not close the panel that was opened meanwhile", async ({ app }) => {
+  await create(app, "Slow OK");
+  await open(app, "Create", "Box");
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await app.route("**/commands", async (route) => {
+    await held;
+    await route.continue();
+  }, { times: 1 });
+  const asked = app.waitForRequest("**/commands");
+  await panel(app, "Box").getByRole("button", { name: "OK" }).click();
+  await asked;
+  await open(app, "Create", "Sphere");
+  const sphere = panel(app, "Sphere");
+  await sphere.getByLabel("Diameter", { exact: true }).fill("33");
+  release();
+  await expect(chip(app, "Box1")).toBeVisible();
+  await app.waitForTimeout(500);
+  await expect(sphere).toBeVisible();
+  await expect(sphere.getByLabel("Diameter", { exact: true })).toHaveValue("33");
+});
+
+test("Delete in a feature dialog never deletes the part", async ({ app }) => {
+  await create(app, "Delete in a dialog");
+  await cube(app);
+  await open(app, "Modify", "Fillet");
+  const fillet = panel(app, "Fillet");
+  await click(app, 2, 9);
+  await expect(fillet.getByRole("button", { name: "1 chosen" })).toBeVisible();
+  for (const key of ["Delete", "Backspace"]) {
+    await app.keyboard.press(key);
+    await app.waitForTimeout(500);
+    await expect(part(app)).toHaveCount(1);
+    await expect(chip(app, "Box1")).toBeVisible();
+  }
+  await expect(fillet).toBeVisible();
+});
+
+test("Escape in a part name drops the name and leaves the open dialog alone", async ({ app }) => {
+  await create(app, "Escape a name");
+  await cube(app);
+  const name = await part(app).innerText();
+  await open(app, "Modify", "Fillet");
+  await part(app).dblclick();
+  await app.getByLabel("Part name").pressSequentially("Wrong");
+  await app.keyboard.press("Escape");
+  await expect(app.getByLabel("Part name")).toBeHidden();
+  await expect(panel(app, "Fillet")).toBeVisible();
+  await expect(part(app)).toHaveText(name);
+});
+
+test("a press that slips off the timeline does not move a feature later", async ({ app }) => {
+  await create(app, "Slipped");
+  await cube(app);
+  await open(app, "Create", "Sphere");
+  await panel(app, "Sphere").getByRole("button", { name: "OK" }).click();
+  await expect(chip(app, "Sphere1")).toBeVisible();
+  const names = () => timeline(app).locator("[data-chip]").allInnerTexts().then((t) => t.map((n) => n.trim()));
+  expect(await names()).toEqual(["Box1", "Sphere1"]);
+
+  const box = (await chip(app, "Box1").boundingBox())!;
+  const list = (await timeline(app).locator("ol").boundingBox())!;
+  await app.mouse.move(box.x + 20, box.y + 10);
+  await app.mouse.down();
+  await app.mouse.move(box.x + 20, list.y - 80, { steps: 5 }); // straight up, into the view
+  await app.mouse.up();
+
+  await app.mouse.move(list.x + list.width - 20, list.y + 12, { steps: 6 }); // no button is held
+  await expect(timeline(app).locator(".marker.thin")).toHaveCount(0);
+  await app.mouse.click(list.x + list.width - 20, list.y + 12);
+  await app.waitForTimeout(800); // a command would have been answered
+  expect(await names()).toEqual(["Box1", "Sphere1"]);
+});

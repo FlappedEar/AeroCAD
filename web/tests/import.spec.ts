@@ -108,3 +108,19 @@ test("the importing tab recognizes its cancellation before the start response", 
   send({ revision, task: { ...other, state: "cancelled" } });
   await expect(app.getByRole("alert")).toContainText("The import of other.stl was cancelled.");
 });
+
+test("a project is not left silently while files are still being uploaded", async ({ app }) => {
+  await createWithScan(app, "Leaving");
+  const address = app.url();
+  await app.route("**/assets?**", () => {}); // the upload does not get on
+  await importFile(app, [file("one.stl"), file("two.stl")]);
+  await expect(running(app)).toContainText("Uploading one.stl (1 of 2)");
+  await app.getByTitle("All projects").click();
+  await expect(app.getByRole("alert")).toContainText("Not left yet");
+  await expect.poll(() => app.url()).toBe(address);
+  await expect(running(app)).toContainText("Uploading one.stl (1 of 2)");
+  await running(app).getByRole("button", { name: "Cancel" }).click();
+  await expect(running(app)).toHaveCount(0);
+  await app.getByTitle("All projects").click();
+  await expect(app.getByLabel("Name of the new project")).toBeVisible();
+});

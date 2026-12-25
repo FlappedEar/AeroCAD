@@ -335,3 +335,56 @@ test("a failed project list can be retried before creating a project", async ({ 
   await expect(app.getByLabel("Name of the new project")).toBeVisible();
   await expect(app.getByRole("alert")).toHaveCount(0);
 });
+
+test("a page that is newer than the server says that it has to be loaded again", async ({ app }) => {
+  await createWithScan(app, "Rolled back");
+  // What the version before the variants answers after a rollback.
+  await app.route(/\/api\/v1\/projects\/[a-z0-9]{20}(\/commands)?$/, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    delete body.variants;
+    if (body.project) delete body.project.variants;
+    await route.fulfill({ response, json: body });
+  });
+  await rename(app, "After the rollback");
+  await expect(app.getByRole("alert")).toContainText(/reload the page/i);
+  await expect(app.getByRole("alert")).not.toContainText("undefined");
+});
+
+test("a double click creates one project", async ({ app }) => {
+  let made = 0;
+  app.on("request", (r) => {
+    if (r.method() === "POST" && r.url().endsWith("/api/v1/projects")) made++;
+  });
+  await app.getByLabel("Name of the new project").fill(`Once ${Math.random()}`);
+  await app.getByRole("button", { name: "Create project" }).dblclick();
+  await expect(app.getByText("Empty project", { exact: true })).toBeVisible();
+  expect(made).toBe(1);
+});
+
+test("an open tab of a saved project follows a restart of the server", async ({ app, server }) => {
+  await createWithScan(app, "Restarted");
+  await save(app);
+  const undo = app.getByRole("button", { name: "Undo" });
+  await expect(undo).toBeEnabled();
+  await server.restart();
+  await expect(app.getByText("Connection lost. Reconnecting…")).toBeHidden({ timeout: 20_000 });
+  await expect(undo, "the new process has no history").toBeDisabled({ timeout: 10_000 });
+  await expect(saveState(app)).toHaveText(/^Saved /);
+  await rename(app, "Work goes on");
+  await expect(part(app)).toHaveText("Work goes on");
+});
+
+test("an error can be read in a small window with a panel open", async ({ app }) => {
+  await app.setViewportSize({ width: 853, height: 533 }); // 1280 x 800 at 150 %
+  await createWithScan(app, "Small window");
+  await app.keyboard.press("i");
+  await expect(app.getByRole("complementary", { name: "Measure" })).toBeVisible();
+  await importFile(app, { name: "broken.stl", mimeType: "model/stl", buffer: Buffer.from("not a mesh at all") });
+  const alert = app.getByRole("alert");
+  await expect(alert).toBeVisible();
+  const box = (await alert.boundingBox())!;
+  expect(box.width).toBeGreaterThan(240);
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(853);
+});
