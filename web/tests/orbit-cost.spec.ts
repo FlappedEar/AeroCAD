@@ -41,7 +41,7 @@ for (const [name, variant] of Object.entries(VARIANTS))
     if (variant.side) {
       await app.getByLabel("Name of the new project").fill(`Cost ${name}`);
       await app.keyboard.press("Enter");
-      await importFile(app, { name: "sheet.stl", mimeType: "model/stl", buffer: waves(variant.side) });
+      await importFile(app, waves(variant.side));
       await expect(app.getByTestId("part")).toHaveCount(1, { timeout: 30_000 });
     } else await createWithScan(app, `Cost ${name}`);
     await expect(app.getByTestId("viewport")).toHaveAttribute("data-loading", "0");
