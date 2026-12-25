@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iostream>
 #include <optional>
 #include <random>
 #include <sstream>
@@ -1301,7 +1302,7 @@ TEST_CASE("OpenFOAM: box in a wind tunnel", "[.openfoam]")
     if (!env.recommended)
         SKIP("No simulation engine: " + env.message);
     TempDir tmp;
-    cfd::RunManager runs(tmp.path());
+    cfd::RunManager runs(tmp.path(), cfd::RunManager::Mode::WebWorker);
     cfd::CaseGeometry g;
     g.part = box({0, 0, 0}, {80, 200, 60});
     cfd::Settings s; // +Y flow, 20 m/s, coarse.
@@ -2926,5 +2927,95 @@ TEST_CASE("Web rotating walls roll with the signed road velocity on each radius 
             CHECK(contact.x == Approx(30 * std::cos(a)).margin(1e-6));
             CHECK(contact.y == Approx(0.0).margin(1e-6));
         }
+    }
+}
+
+TEST_CASE("OpenFOAM: Web road and incidence controls with raw field readback", "[.openfoam]")
+{
+    const auto env = cfd::detectEnvironment();
+    if (!env.recommended)
+        SKIP("No simulation engine: " + env.message);
+    TempDir tmp;
+    cfd::RunManager runs(tmp.path(), cfd::RunManager::Mode::WebWorker);
+    cfd::CaseGeometry g;
+    g.part = car(1.0, true);
+    for (const bool road : {false, true}) {
+        CAPTURE(road);
+        const auto s = cfd::settingsFromJson({{"flowDirection", "+X"}, {"yaw", 8}, {"speed", 25},
+                                              {"processes", 4}, {"domainScale", 1.2}, {"referenceArea", 0.12},
+                                              {"incidence", road ? 0 : 5}, {"ground", road}, {"groundMoving", true},
+                                              {"rotatingWheels", road}, {"turbulenceModel", road ? "kOmegaSST" : "kOmega"}});
+        const auto id = runs.start(g, s, {});
+        auto status = runs.status(id);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(10);
+        while (status->state == cfd::RunState::Running && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+            status = runs.status(id);
+        }
+        INFO(status->message);
+        REQUIRE(status->state == cfd::RunState::Finished);
+        const auto result = runs.results(id);
+        INFO(result.at("finalResults").dump());
+        REQUIRE(result.at("finalResults").at("available").get<bool>());
+        const auto& sum = result.at("summary");
+        const auto info = runs.caseInfo(id);
+        REQUIRE(info);
+        CHECK(info->wheels.size() == (road ? 4 : 0));
+        CHECK(sum.at("wheelDragN").is_number() == road);
+        CHECK(sum.at("frontLiftN").is_number() == road);
+        const auto output = tmp.path() / id / "postProcessing";
+        const auto time = cfd::lastSolverIteration(tmp.path() / id);
+        REQUIRE(time > 0);
+        const auto raw = cfd::readVtk(output / "surfaces" / std::to_string(time) / "part.vtk");
+        const auto wall = runs.field(id, "surface");
+        REQUIRE_FALSE(raw.empty());
+        REQUIRE(wall.points.size() == raw.points.size());
+        double maxError = 0;
+        for (std::size_t i = 0; i < wall.points.size(); ++i) {
+            const double p = raw.scalars.at("p")[i];
+            maxError = std::max({maxError, std::abs(wall.scalars.at("Cp")[i] - 2 * p / (25 * 25)),
+                                 std::abs(wall.scalars.at("pressure")[i] - s.density * p),
+                                 (info->frame.toCase(wall.points[i]) - raw.points[i]).length(),
+                                 (info->frame.rotate(wall.vectors.at("U")[i]) - raw.vectors.at("U")[i]).length()});
+        }
+        CHECK(maxError < 1e-9);
+        const auto moments = cfd::readTable(output / "forces/0/moment.dat");
+        REQUIRE(moments.time.size() == static_cast<std::size_t>(time));
+        const auto centre = info->partBounds.center();
+        const auto correction = centre.cross({sum.at("dragN").get<double>(), sum.at("sideN").get<double>(),
+                                              sum.at("liftN").get<double>()});
+        const auto n = moments.time.size() / 5;
+        REQUIRE(n > 0);
+        const auto mean = [&](const char* key) {
+            const auto* values = moments.column(key);
+            REQUIRE(values);
+            double total = 0;
+            for (std::size_t i = values->size() - n; i < values->size(); ++i)
+                total += values->at(i);
+            return total / static_cast<double>(n);
+        };
+        const auto& m = sum.at("momentsNm");
+        CHECK(m.at(0).get<double>() == Approx(mean("total_x") + correction.x).margin(1e-9));
+        CHECK(m.at(1).get<double>() == Approx(mean("total_y") + correction.y).margin(1e-9));
+        CHECK(m.at(2).get<double>() == Approx(mean("total_z") + correction.z).margin(1e-9));
+        std::cout << "GMK-CONTROL " << nlohmann::json{{"road", road}, {"time", time}, {"samples", wall.points.size()},
+                          {"maxError", maxError}, {"summary", sum}, {"quality", result.at("quality")}}.dump() << std::endl;
+
+        // Truncate both real tables in lockstep. Agreement between them cannot
+        // substitute for the independent end-of-solve marker.
+        REQUIRE(time > 5);
+        for (const auto* name : {"forces/0/force.dat", "forceCoeffs/0/coefficient.dat"}) {
+            std::istringstream input(slurp(output / name));
+            std::ostringstream shortened;
+            for (std::string line; std::getline(input, line);)
+                if (line.empty() || line[0] == '#' || std::stod(line) <= time - 5)
+                    shortened << line << '\n';
+            write(output / name, shortened.str());
+        }
+        CHECK_FALSE(runs.status(id)->finalCd);
+        const auto truncated = runs.results(id);
+        CHECK_FALSE(truncated.at("finalResults").at("available").get<bool>());
+        CHECK(truncated.at("current").at("iterations") == time - 5);
+        CHECK(truncated.at("summary").at("cd").is_null());
     }
 }

@@ -1423,7 +1423,11 @@ std::optional<AxleLoads> axleLoads(const CaseInfo& info, const Table& forces, co
         contact[k] = contact[k] * (1.0 / count[k]);
     const Vec3 d = contact[0] - contact[1]; // Rear to front.
     const double wheelbase = std::hypot(d.x, d.y);
-    if (!(wheelbase > 1e-9))
+    // Distinct spin rates can split one physical axle into two patches. A
+    // left/right pair alone cannot determine a longitudinal load split.
+    const double yaw = info.settings.yaw * 3.14159265358979323846 / 180.0;
+    const double longitudinal = -d.x * std::cos(yaw) + d.y * std::sin(yaw);
+    if (moments.incomplete || moments.invalidTime || !(longitudinal > 1e-9) || !(wheelbase > 1e-9))
         return std::nullopt;
     const Vec3 a{d.y / wheelbase, -d.x / wheelbase, 0.0};
     // The forces function object takes moments about the part centre (controlDict CofR).
@@ -1955,10 +1959,10 @@ PolyData RunManager::field(const std::string& id, std::string_view kind)
         // the whole part in a skin about a cell off its surface that would hide the
         // pressure map; only what lies further away is the wake (CAD-165).
         if (kind == "wake" && !d.empty() && fs::is_regular_file(dirs.back() / "part.vtk", ec))
-            d = dropNearPoints(d, readVtk(dirs.back() / "part.vtk").points, surfaceCellSize(*info));
+            d = dropNearPoints(d, readVtk(dirs.back() / "part.vtk", step).points, surfaceCellSize(*info));
         // Q is also high in the boundary layer, which is a few cells thick (CAD-175).
         if (kind == "vortices" && !d.empty() && fs::is_regular_file(dirs.back() / "part.vtk", ec))
-            d = dropNearPoints(d, readVtk(dirs.back() / "part.vtk").points, kVortexSkin * surfaceCellSize(*info));
+            d = dropNearPoints(d, readVtk(dirs.back() / "part.vtk", step).points, kVortexSkin * surfaceCellSize(*info));
     } else {
         throw std::runtime_error("Unknown field '" + std::string(kind) +
                                  "' (surface, sectionHorizontal, sectionVertical, wake, vortices, sectionX_<i>, sectionY_<i>, "

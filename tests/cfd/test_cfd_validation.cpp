@@ -149,7 +149,7 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
         levels.push_back(level);
 
     TempDir tmp;
-    cfd::RunManager runs(tmp.path());
+    cfd::RunManager runs(tmp.path(), cfd::RunManager::Mode::WebWorker);
     cfd::CaseGeometry g;
     g.part = ahmedMesh();
 
