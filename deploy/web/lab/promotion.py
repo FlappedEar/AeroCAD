@@ -11,6 +11,7 @@ from pathlib import Path
 
 FILES = ("compose.yaml", "solver.sh", "aerocad_release.py")
 REQUIRED = {
+    "checkout",
     "gateway",
     "cpp-worker-integration",
     "openfoam-box",
@@ -25,11 +26,15 @@ REQUIRED = {
 
 
 def validate(state, commit, manifest):
+    previous = state.get("previous") or ""
+    releases = {"release-" + commit[:10], "release-" + previous[:10]}
     if (
         state["mode"] != "build"
         or state["status"] != "passed"
         or state["commit"] != commit
-        or not REQUIRED <= state["tests"].keys()
+        or not re.fullmatch("[a-f0-9]{40}", previous)
+        or previous == commit
+        or not (REQUIRED | releases) <= state["tests"].keys()
         or set(state["tests"].values()) != {"passed"}
     ):
         raise ValueError("A completed full build of this exact commit is required")
@@ -64,7 +69,9 @@ def export(job, commit, image):
         print(json.dumps([job.state, manifest.decode()]))
 
 
-def ship(host, call, commit, apply):
+def ship(host, call, commit, apply, *, prepare=False):
+    if apply and prepare:
+        raise ValueError("Preparing and applying a bundle are separate operations")
     state, manifest = json.loads(sp.check_output(["ssh", "-T", host, call]))
     data = validate(state, commit, manifest.encode())
     # Never run an installer supplied by the lab account with host privileges.
@@ -85,36 +92,65 @@ def ship(host, call, commit, apply):
         trusted[name] = content
     rehearsed = state.get("previous") or "an unnamed version"
     print("Verified", state["job"], commit, state["imageId"], state["manifest"], "update from", rehearsed)
-    if not apply:
+    if not (apply or prepare):
         print("Dry run. No staging access.")
         return
-    installed = json.loads(sp.check_output(["ssh", "-T", host, "cat /srv/apps/aerocad-staging/state.json"]))[
-        "current"
-    ]
-    if installed not in (commit, state.get("previous")):
-        raise ValueError(
-            f"The update was rehearsed from {rehearsed}, but {installed} is installed. "
-            f"Build again with --previous {installed}"
-        )
+    if apply:
+        installed = json.loads(sp.check_output(["ssh", "-T", host, "cat /srv/apps/aerocad-staging/state.json"]))[
+            "current"
+        ]
+        if installed not in (commit, rehearsed):
+            raise ValueError(
+                f"The update was rehearsed from {rehearsed}, but {installed} is installed. "
+                f"Build again with --previous {installed}"
+            )
+    prefix = f"aerocad-{commit[:10]}-" if prepare else "/var/tmp/aerocad-"
     folder = sp.check_output(
-        ["ssh", host, "umask 077; mktemp -d /var/tmp/aerocad-XXXXXXXXXX"], text=True
+        ["ssh", host, f"umask 077; mktemp -d {prefix}XXXXXXXXXX"], text=True
     ).strip()
-    if not re.fullmatch("/var/tmp/aerocad-[a-zA-Z0-9]{10}", folder):
+    if not re.fullmatch(re.escape(prefix) + "[a-zA-Z0-9]{10}", folder):
         raise ValueError("Unexpected temporary path")
+    keep = False
     try:
         # Keep the image on the server. Rehash the copy before asking for sudo.
         for name, content in {**trusted, "manifest.json": manifest.encode()}.items():
             sp.run(["ssh", "-T", host, f"cat >{folder}/{name}"], input=content, check=True)
         cmd = f"set -e; {call} --image >{folder}/image.tar.gz; cd {folder}; sha256sum -c -"
         checksums = {**data["files"], "manifest.json": state["manifest"]}
+        sums = "".join(f"{h}  {n}\n" for n, h in checksums.items())
         sp.run(
             ["ssh", "-T", host, cmd],
-            input="".join(f"{h}  {n}\n" for n, h in checksums.items()).encode(),
+            input=sums.encode(),
             check=True,
         )
+        if prepare:
+            # The operator owns this directory. The lab account can neither install nor replace its files.
+            receipt = (json.dumps(state, indent=2) + "\n").encode()
+            sums += f"{hashlib.sha256(receipt).hexdigest()}  receipt.json\n"
+            script = f"""#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+sha256sum -c - <<'CHECKSUMS'
+{sums}CHECKSUMS
+case "$*" in
+    --verify) exit 0 ;;
+    --apply) exec sudo python3 -I ./aerocad_release.py update . --previous {rehearsed} ;;
+    *) echo "Use --verify or --apply" >&2; exit 2 ;;
+esac
+"""
+            sp.run(["ssh", "-T", host, f"cat >{folder}/receipt.json"], input=receipt, check=True)
+            sp.run(["ssh", "-T", host,
+                    f"cd {folder} && cat >install && chmod 700 install && ./install --verify"],
+                   input=script.encode(), check=True)
+            keep = True
+            print(f"Prepared ~/{folder} on {host}. No staging access.")
+            print("Installer SHA256", hashlib.sha256(script.encode()).hexdigest())
+            print(f"Operator command: ssh -t {host} './{folder}/install --apply'")
+            return
         deploy = shlex.join(
             ["sudo", "python3", "-I", folder + "/aerocad_release.py", "deploy-staging", folder]
         )
         sp.run(["ssh", "-t", host, deploy], check=True)
     finally:
-        sp.run(["ssh", host, f"rm -rf -- {folder}"], check=True)
+        if not keep:
+            sp.run(["ssh", host, f"rm -rf -- {folder}"], check=True)

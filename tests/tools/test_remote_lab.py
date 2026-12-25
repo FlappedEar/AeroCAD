@@ -46,8 +46,9 @@ class Lab(unittest.TestCase):
             job=KEY,
             status="passed",
             mode="build",
-            tests=dict.fromkeys(promotion.REQUIRED, "passed"),
+            tests=dict.fromkeys(promotion.REQUIRED | {"release-" + SHA[:10], "release-" + "a" * 10}, "passed"),
             commit=SHA,
+            previous="a" * 40,
             imageId="sha256:" + "2" * 64,
         )
         self.files = {name: "3" * 64 for name in (*promotion.FILES, "image.tar.gz")}
@@ -67,6 +68,7 @@ class Lab(unittest.TestCase):
             ["build", SHA, "--previous", SHA],
             ["build", SHA, "--jobs", "100"],
             ["build", SHA, "--previous", "other"],
+            ["ship", KEY, SHA, "--apply", "--prepare"],
         ):
             with (
                 self.subTest(args=args),
@@ -235,6 +237,9 @@ class Lab(unittest.TestCase):
             {"mode": "quick"},
             {"mode": "test"},
             {"tests": {"gateway": "passed"}},
+            {"tests": dict.fromkeys(promotion.REQUIRED, "passed")},
+            {"previous": "b" * 40},
+            {"previous": None},
             {"commit": "a" * 40},
             {"imageId": "sha256:" + "a" * 64},
             {"manifest": "0" * 64},
@@ -288,6 +293,32 @@ class Lab(unittest.TestCase):
         self.assertTrue(any("--image >/var/tmp/" in cmd and "sha256sum -c" in cmd for cmd in commands))
         self.assertEqual(sum("deploy-staging" in cmd for cmd in commands), 1)
         self.assertFalse(any("buildx" in cmd for cmd in commands))
+
+    def test_prepared_operator_bundle_is_offline_and_pins_the_rehearsed_update(self):
+        contents = {name: name.encode() for name in self.files}
+        self.files.update({name: hashlib.sha256(body).hexdigest() for name, body in contents.items()})
+        contents["manifest.json"] = self.manifest()
+        receipt = json.dumps([self.job.state, contents["manifest.json"].decode()]).encode()
+        folder = "aerocad-" + SHA[:10] + "-abcdefghij"
+        with (
+            patch.object(promotion.sp, "check_output",
+                         side_effect=[receipt, *[contents[name] for name in promotion.FILES], folder]) as read,
+            patch.object(promotion.sp, "run") as call,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            promotion.ship("example", "lab ship JOB SHA --prepare", SHA, False, prepare=True)
+        commands = [c.args[0][-1] for c in read.call_args_list + call.call_args_list]
+        self.assertFalse(any("state.json" in cmd or "--apply" in cmd or "rm -rf" in cmd for cmd in commands))
+        self.assertIn("./install --verify", commands[-1])
+        contents["receipt.json"] = call.call_args_list[-2].kwargs["input"]
+        contents["install"] = call.call_args_list[-1].kwargs["input"]
+        self.assertIn(("update . --previous " + "a" * 40).encode(), contents["install"])
+        for name, body in contents.items():
+            (self.job.out / name).write_bytes(body)
+        check = ["sh", self.job.out / "install", "--verify"]
+        promotion.sp.run(check, check=True, capture_output=True)
+        (self.job.out / "image.tar.gz").write_bytes(b"other image")
+        self.assertNotEqual(promotion.sp.run(check, capture_output=True).returncode, 0)
 
     def test_untrusted_installer_never_reaches_sudo(self):
         data = self.manifest()

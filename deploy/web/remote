@@ -633,7 +633,10 @@ def cli():
     ship = sub.add_parser("ship", allow_abbrev=False)
     ship.add_argument("job")
     ship.add_argument("commit")
-    ship.add_argument("--apply", action="store_true")
+    destination = ship.add_mutually_exclusive_group()
+    destination.add_argument("--apply", action="store_true")
+    destination.add_argument("--prepare", action="store_true",
+                             help="keep a verified operator bundle on GMK without accessing staging")
     ship.add_argument("--image", action="store_true", help=argparse.SUPPRESS)
     args = p.parse_args()
     if args.command == "migration" and not args.previous:
@@ -681,7 +684,7 @@ def cli():
         from lab import promotion
 
         sp.run(["ssh", "-T", args.host, upload], input=code, check=True)
-        promotion.ship(args.host, call, args.commit, args.apply)
+        promotion.ship(args.host, call, args.commit, args.apply, prepare=args.prepare)
     else:
         sys.exit(
             sp.run(["ssh", "-T", args.host, upload + "; exec " + call], input=code, check=False).returncode
