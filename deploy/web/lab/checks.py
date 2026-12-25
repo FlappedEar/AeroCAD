@@ -355,6 +355,12 @@ ENTRYPOINT ["/bin/bash","-c"]
             # with a low-Re wall condition at the same cap as a separate sensitivity.
             cases[3:3] = [("225-65", 10.12, "--fixed-steps --steps 3200" + wall)
                           for wall in ("", " --low-re")]
+        if "--reynolds" in (src / "deploy/web/lab/naca.py").read_text():
+            # Match the measured Reynolds number in TM 4074 Table IX separately
+            # from TMR's nominal value. Hold the iteration count across grids.
+            fixed = "--fixed-steps --steps 3200"
+            cases.extend([("225-65", 10.12, fixed + " --reynolds 5950000"),
+                          ("113-33", 10.12, fixed), ("449-129", 10.12, fixed)])
         for size, angle, options in cases:
             path = job.work / ("n0012_" + size + ".p2dfmt")
             # A reference sample can miss convergence. naca.py records it as such.

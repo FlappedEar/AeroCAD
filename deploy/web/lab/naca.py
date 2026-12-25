@@ -98,11 +98,11 @@ def grid(path):
     return (ni - 1) * (nj - 1)
 
 
-def case(angle, steps, fixed_steps, low_re):
+def case(angle, steps, fixed_steps, low_re, reynolds):
     alpha = math.radians(angle)
     c, s = math.cos(alpha), math.sin(alpha)
     u = 50
-    nu = u / 6e6
+    nu = u / reynolds
     k = 1.5 * (u * 0.00052) ** 2
     omega = k / (nu * 0.009)
     write("constant/transportProperties", f"transportModel Newtonian;\nnu {nu};")
@@ -227,9 +227,9 @@ def execute(binary):
     return output
 
 
-def solve(path, angle, steps, fixed_steps, low_re):
+def solve(path, angle, steps, fixed_steps, low_re, reynolds):
     cells = grid(path)
-    case(angle, steps, fixed_steps, low_re)
+    case(angle, steps, fixed_steps, low_re, reynolds)
     check = execute("checkMesh")
     print(check[-850:], flush=True)
     # The published C-grid joins a y+ wall spacing to a 500-chord wake. Preserve the
@@ -301,7 +301,7 @@ def solve(path, angle, steps, fixed_steps, low_re):
     wall = Path("postProcessing/yPlus/0/yPlus.dat").read_text()
     result["yPlus"] = list(map(float, next(row.split()[-3:] for row in reversed(wall.splitlines())
                                           if "foil" in row)))
-    result.update(fixedSteps=fixed_steps, lowReWall=low_re,
+    result.update(reynolds=reynolds, fixedSteps=fixed_steps, lowReWall=low_re,
                   meshDetail=[line.strip() for line in check.splitlines() if "non-orthog" in line.lower()])
     print("GMK-NACA", json.dumps(result, allow_nan=False), flush=True)
 
@@ -310,6 +310,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("grid", type=Path)
     parser.add_argument("--angle", type=float, choices=REFERENCE, default=4.04)
+    parser.add_argument("--reynolds", type=int, choices=(6000000, 5950000), default=6000000)
     parser.add_argument("--steps", type=int, default=1800)
     parser.add_argument("--fixed-steps", action="store_true")
     parser.add_argument("--low-re", action="store_true")
@@ -319,4 +320,4 @@ if __name__ == "__main__":
     source = args.grid.resolve()
     with tempfile.TemporaryDirectory() as work:
         os.chdir(work)
-        solve(source, args.angle, args.steps, args.fixed_steps, args.low_re)
+        solve(source, args.angle, args.steps, args.fixed_steps, args.low_re, args.reynolds)
