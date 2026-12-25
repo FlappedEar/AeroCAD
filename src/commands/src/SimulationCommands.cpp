@@ -24,6 +24,8 @@ namespace {
 Json partWarnings(const cfd::CaseInfo& info, const core::TriangleMesh& part)
 {
     Json w = Json::array();
+    if (info.settings.speed >= 100.0)
+        w.push_back("Near or above Mach 0.3 in ambient air. Incompressible results may be unreliable.");
     const auto extent = info.partBounds.size(); // A matched tunnel retains A's length, but B has its own bounds.
     if (const std::string size = cfd::partSizeWarning(std::max({extent.x, extent.y, extent.z})); !size.empty())
         w.push_back(size);

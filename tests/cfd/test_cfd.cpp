@@ -2873,3 +2873,21 @@ TEST_CASE("Web Allrun refuses an aborted mesh check before potentialFoam (CAD-40
     }
 }
 #endif
+
+TEST_CASE("Web turbulence inputs resolve to finite SI values (CAD-401)", "[cfd]")
+{
+    TempDir tmp;
+    cfd::CaseGeometry g;
+    g.part = box({0, 0, 0}, {400, 200, 60});
+    auto s = cfd::settingsFromJson({{"speed", 20}, {"turbulenceIntensity", 0.02}, {"viscosityRatio", 8},
+                                    {"kinematicViscosity", 1.5e-5}});
+    cfd::writeCase(tmp.path(), g, s);
+    const auto ic = slurp(tmp.path() / "0.orig/include/initialConditions");
+    CHECK(ic.find("turbulentKE     0.24;") != std::string::npos);
+    CHECK(ic.find("turbulentOmega  2000;") != std::string::npos);
+    s.turbulenceIntensity = 1e-200;
+    CHECK_THROWS(cfd::planCase(g, s));
+    s.turbulenceIntensity = 0.02;
+    s.viscosityRatio = 1e-310;
+    CHECK_THROWS(cfd::planCase(g, s));
+}

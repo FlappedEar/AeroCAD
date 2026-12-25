@@ -626,3 +626,20 @@ def test_matched_size_warning_uses_current_body(server, jobs):
     run = api.ok(api.http.post(url, json={**data, "requestId": str(uuid.uuid4())}))
     saved = json.loads((case.parent / run["id"] / "request.json").read_text())
     assert matched["warnings"] == run["warnings"] == saved["warnings"] == single["warnings"]
+
+
+def test_web_air_limits_apply_to_preview_and_run(server, jobs):
+    api, state, _, url = finished_box(server, jobs, 300)
+
+    def plan(**settings):
+        data = {"part": state["parts"][0]["id"], "expectedRevision": state["revision"], "settings": settings}
+        return api.http.post(url + "/plan", json=data)
+
+    for invalid in (dict(speed=1e-200), dict(turbulenceIntensity=1e-200), dict(viscosityRatio=1e-310),
+                    dict(referenceArea=1e-310), dict(referenceLength=1e-310)):
+        assert plan(**invalid).status_code == simulate(api, state, **invalid).status_code == 422
+    assert len(runs(api, state)) == 1
+    assert api.ok(plan(speed=40))["warnings"] == []
+    warning = api.ok(plan(speed=150))["warnings"]
+    assert "Mach 0.3" in " ".join(warning)
+    assert api.ok(simulate(api, state, speed=150))["warnings"] == warning

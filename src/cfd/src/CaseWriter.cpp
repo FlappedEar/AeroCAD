@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace aerocad::cfd {
@@ -651,13 +652,21 @@ std::string decomposeParDict(int processes)
     return t.str();
 }
 
+std::pair<double, double> turbulenceInlet(const Settings& s)
+{
+    const double k = 1.5 * std::pow(s.speed * s.turbulenceIntensity, 2);
+    const double nut = s.kinematicViscosity * s.viscosityRatio;
+    if (!std::isnormal(k) || !std::isnormal(nut) || nut <= 0 || !std::isnormal(k / nut))
+        throw std::invalid_argument("Check air speed, viscosity, turbulence intensity and viscosity ratio.");
+    return {k, k / nut};
+}
+
 /// Initial and boundary conditions. Patches: inlet, outlet, farfield (slip), ground
 /// (optional moving floor), part and context (walls, group "walls").
 void writeFields(const fs::path& zero, const Settings& s, const std::vector<Wheel>& wheels)
 {
     const double U = s.speed;
-    const double k = 1.5 * std::pow(U * s.turbulenceIntensity, 2);
-    const double omega = k / (s.kinematicViscosity * s.viscosityRatio);
+    const auto [k, omega] = turbulenceInlet(s);
     Text ic;
     ic << "flowVelocity    (" << U << " 0 0);\nturbulentKE     " << k << ";\nturbulentOmega  " << omega << ";\n";
     writeFile(zero / "include" / "initialConditions", ic.str());
@@ -817,6 +826,7 @@ CaseInfo planCase(const CaseGeometry& geometry, const Settings& s)
     if (geometry.part.isEmpty())
         throw std::runtime_error("The part has no surface triangles to simulate");
 
+    turbulenceInlet(s); // Also validate settings inherited from a matched case.
     CaseInfo info;
     info.settings = s;
     const BoundingBox modelBounds = geometry.part.bounds();

@@ -36,7 +36,8 @@ class RunSettings(BaseModel):
     """What the user chooses. Everything else keeps the defaults of the engine."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
-    speed: Annotated[float, Field(gt=0, le=150)] = 20.0
+    # Match the SI limits of the Web form. The intensity arrives as a fraction.
+    speed: Annotated[float, Field(ge=0.1, le=150)] = 20.0
     flowDirection: Literal["+X", "-X", "+Y", "-Y"] = "+Y"
     mesh: Literal["coarse", "medium", "fine"] = "coarse"
     yaw: Annotated[float, Field(ge=-30, le=30)] = 0.0
@@ -45,10 +46,10 @@ class RunSettings(BaseModel):
     density: Annotated[float, Field(ge=0.1, le=5)] = 1.205
     kinematicViscosity: Annotated[float, Field(ge=1e-7, le=0.001)] = 1.5e-5
     turbulenceModel: Literal["kOmegaSST", "kOmega"] = "kOmegaSST"
-    turbulenceIntensity: Annotated[float, Field(gt=0, le=0.5)] = 0.01
-    viscosityRatio: Annotated[float, Field(gt=0, le=1000)] = 10.0
-    referenceArea: Annotated[float, Field(gt=0, le=10000)] | None = None
-    referenceLength: Annotated[float, Field(gt=0, le=1000)] | None = None
+    turbulenceIntensity: Annotated[float, Field(ge=1e-6, le=0.5)] = 0.01
+    viscosityRatio: Annotated[float, Field(ge=1e-4, le=1000)] = 10.0
+    referenceArea: Annotated[float, Field(ge=1e-10, le=10000)] | None = None
+    referenceLength: Annotated[float, Field(ge=1e-8, le=1000)] | None = None
     ground: bool = False
     groundMoving: bool = True
     groundHeight: Annotated[float, Field(ge=-1e6, le=1e6)] | None = None
