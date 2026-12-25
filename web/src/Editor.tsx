@@ -183,20 +183,37 @@ export function Editor({ id, leave, onLoggedOut }: {
     [onLoggedOut],
   );
 
-  const reload = useCallback(() => getProject(id).then(show).catch(fail), [id, show, fail]);
+  // A reconnect may overtake an in-flight read or write. Revisions alone cannot
+  // order two different worker sessions, even when both opened the same save.
+  const read = useRef(0);
+  const reload = useCallback(async () => {
+    const request = ++read.current;
+    try {
+      const state = await getProject(id);
+      if (request === read.current) show(state);
+    } catch (e) {
+      if (request === read.current) fail(e);
+    }
+  }, [id, show, fail]);
 
   /** One change after another, each made against the state the previous one left. One that was meant for
    *  the design before a switch is dropped; `whole` ones are about the project. */
   const change = useCallback(
     (action: (current: Project) => Promise<Project>, whole = false) => {
+      const session = latest.current?.session;
       const next = queue.current.then(async () => {
         if (!latest.current) return false;
+        if (session !== latest.current.session) {
+          setNotice({ text: "Not done: the server reopened this project. Check the current design.", kind: "warning" });
+          return false;
+        }
         if (!whole && generation !== context.current) {
           setNotice({ text: "Not done: another design was made active meanwhile.", kind: "warning" });
           return false;
         }
         try {
           const answer = await action(latest.current);
+          if (session !== latest.current.session) return false;
           if (!whole && generation !== context.current) return false;
           show(answer);
           return true;
@@ -222,7 +239,7 @@ export function Editor({ id, leave, onLoggedOut }: {
     async (command: Command, revision?: number) => {
       clearNotice();
       let report: CommandResult | null = null;
-      await change(async (current) => {
+      const applied = await change(async (current) => {
         if (revision !== undefined && revision !== current.revision) {
           setNotice({ text: "The sketch has just changed. Choose again.", kind: "warning" });
           return current;
@@ -231,7 +248,7 @@ export function Editor({ id, leave, onLoggedOut }: {
         report = result;
         return project;
       });
-      if (context.current !== generation) return null;
+      if (!applied || context.current !== generation) return null;
       return report as CommandResult | null;
     },
     [id, change, clearNotice, generation],
@@ -247,6 +264,7 @@ export function Editor({ id, leave, onLoggedOut }: {
           startedHere.current = newRequestId();
           const begun = await startTask(id, current.revision, order, startedHere.current);
           const now = latest.current ?? current;
+          if (now.session !== current.session) return now;
           // The events can have overtaken the answer.
           const known = now.task?.id === begun.id ? now.task : begun;
           if (running(known)) end = new Promise((ended) => (ours.current = { id: begun.id, ended }));
