@@ -6,7 +6,8 @@
 Every revision and upload must be there with its checksum, and the last save of every project must
 be in the catalogue and open in the engine with the number of parts and triangles recorded there.
 Parts made in the project, such as a fitted surface, get new triangles when it is opened, so with such
-parts only their number counts. A project that was never saved has nothing to open and is no problem.
+parts only their number counts. Where a step fails in this engine its parts are missing: that is told, but
+it is no damage. A project that was never saved has nothing to open and is no problem.
 """
 
 import asyncio
@@ -40,7 +41,7 @@ async def verify(settings: Settings, root: Path) -> dict:
         elif file_digest(path) != digest:
             problems.append(f"changed: {path.relative_to(root)}")
 
-    saved = []
+    saved, failing = [], []
     for row in db.execute(
         "SELECT p.id, p.saved, r.* FROM projects p "
         "LEFT JOIN revisions r ON r.project = p.id AND r.revision = p.saved WHERE p.saved IS NOT NULL"
@@ -63,12 +64,19 @@ async def verify(settings: Settings, root: Path) -> dict:
                 )
                 path = root / "projects" / row["project"] / row["file"]
                 await worker.execute("project.open", {"path": str(path)})
-                parts = (await worker.request("state"))["parts"]
+                state = await worker.request("state")
+                parts = state["parts"]
+                errors = [f for f in state["timeline"]["features"] if f["status"] == "error"]
+                failing += [f"project {row['project']}: {f['name']}: {f['error']}" for f in errors]
                 found = {"parts": len(parts), "triangles": sum(p["triangles"] for p in parts)}
                 expected = json.loads(row["summary"])
                 if any(p["kind"] != "imported" for p in parts):
                     expected["triangles"] = found["triangles"]
-                if found != expected:
+                if errors and found["parts"] < expected["parts"]:
+                    failing.append(
+                        f"project {row['project']}: {found['parts']} of {expected['parts']} saved parts are there"
+                    )
+                elif found != expected:
                     problems.append(f"project {row['project']}: {found}, expected {row['summary']}")
             except (WorkerFailed, WorkerLost) as e:
                 problems.append(f"project {row['project']} does not open: {e}")
@@ -77,7 +85,9 @@ async def verify(settings: Settings, root: Path) -> dict:
                     await worker.stop()
     projects = db.execute("SELECT count(*) FROM projects").fetchone()[0]
     db.close()
-    return {
+    # No problem of the data: a project may be saved with a step that fails. After a change of the engine
+    # it is worth a look all the same.
+    return ({"failing": failing} if failing else {}) | {
         "ok": not problems,
         "projects": projects,
         "opened": len(saved),

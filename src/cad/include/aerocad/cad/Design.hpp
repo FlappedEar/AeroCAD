@@ -386,6 +386,9 @@ public:
     struct StoredResult {
         FeatureId feature = 0;
         std::string key;
+        /// The key that versions up to CAD-307 M4 look for: they opened the file and would build
+        /// everything again. Empty when it is not known.
+        std::string legacyKey;
         FeatureEvaluator::Output output;
     };
     /// The evaluator results the current model uses, one per evaluated feature.
@@ -448,6 +451,7 @@ private:
     /// undo / redo and roll back do not recompute.
     struct EvaluatedFeature {
         std::string key;
+        std::string legacy;
         FeatureEvaluator::Output output;
     };
     std::map<FeatureId, std::vector<EvaluatedFeature>> m_evaluated;
@@ -458,6 +462,12 @@ private:
 };
 
 [[nodiscard]] std::string_view toString(FeatureStatus::State state);
+
+/// The edge or face of a body that a stored reference ({point} and the hints that were saved with it)
+/// means, found as the features find it. It may be another one than the nearest to the point: that is
+/// from before earlier dimensions were changed.
+[[nodiscard]] std::optional<std::size_t> referencedSubShape(const geometry::Shape& shape, const Json& reference,
+                                                            bool edge);
 
 /// Where the marker goes back to when the sketch edit of `state` ends: the end if it was
 /// there, else just after the last surviving feature that was active, so features that were

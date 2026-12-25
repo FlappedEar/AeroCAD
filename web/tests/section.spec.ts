@@ -101,3 +101,16 @@ test("a click on the filled cut selects the part that was cut, not one behind it
   await app.mouse.click(...(await at(50, 20)));
   await expect(rows.nth(0)).toHaveClass(/selected/);
 });
+
+test("the position of a section can be typed key by key, also below zero", async ({ app }) => {
+  await createWithScan(app, "Typed section");
+  await app.getByRole("button", { name: "Section", exact: true }).click();
+  const position = app.getByRole("complementary", { name: "Section" }).getByLabel("Y (mm)");
+  await position.fill("12");
+  await position.press("ControlOrMeta+a");
+  await position.pressSequentially("-5");
+  await expect(position).toHaveValue("-5");
+  await position.press("ControlOrMeta+a");
+  await position.pressSequentially("1.5");
+  await expect(position).toHaveValue("1.5");
+});

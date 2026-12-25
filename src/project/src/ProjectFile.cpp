@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <ctime>
+#include <map>
 #include <memory>
 #include <set>
 #include <utility>
@@ -202,20 +203,32 @@ std::string encodeProject(const ProjectData& data)
     }
 
     Json results = Json::array();
+    std::map<cad::FeatureId, std::size_t> resultsOf; // two variants can have different ones of a feature
     for (const auto& r : data.timelineResults) {
+        const std::size_t other = resultsOf[r.feature]++;
+        const std::string place =
+            "results/" + std::to_string(r.feature) + (other == 0 ? "" : "." + std::to_string(other)) + "-";
         Json bodies = Json::array();
         for (std::size_t k = 0; k < r.output.bodies.size(); ++k) {
             const auto& [shape, name] = r.output.bodies[k];
             if (shape.isNull())
                 continue;
-            const std::string entry = "results/" + std::to_string(r.feature) + "-" + std::to_string(k) + ".brep";
+            const std::string entry = place + std::to_string(k) + ".brep";
             blobs.emplace_back(entry, geometry::toBrep(shape));
             Json body{{"name", name}, {"brep", entry}};
             if (k < r.output.bodySlots.size())
                 body["slot"] = r.output.bodySlots[k];
             bodies.push_back(std::move(body));
         }
-        results.push_back({{"feature", r.feature}, {"key", r.key}, {"report", r.output.report}, {"bodies", bodies}});
+        Json result{{"feature", r.feature}, {"key", r.key}, {"report", r.output.report}, {"bodies", bodies}};
+        if (!r.legacyKey.empty() && r.legacyKey != r.key) {
+            // The same bodies again, for a version before the key was made shorter.
+            Json before = result;
+            before["key"] = r.legacyKey;
+            before["legacy"] = true;
+            results.push_back(std::move(before));
+        }
+        results.push_back(std::move(result));
     }
 
     Json variants = Json::array();
@@ -244,7 +257,8 @@ std::string encodeProject(const ProjectData& data)
         manifest["originalPath"] = data.originalPath;
 
     // The manifest goes first so tools can sniff the format cheaply.
-    zip.add(kManifest, manifest.dump(1), MZ_DEFAULT_LEVEL);
+    // A name from a damaged import may be no UTF-8, which must not make the project impossible to save.
+    zip.add(kManifest, manifest.dump(1, ' ', false, Json::error_handler_t::replace), MZ_DEFAULT_LEVEL);
     for (const auto& [name, bytes] : blobs)
         zip.add(name, bytes, name.starts_with("meshes/") ? MZ_BEST_SPEED : MZ_DEFAULT_LEVEL);
     return zip.finish();
@@ -347,6 +361,8 @@ ProjectData decodeImpl(std::string_view bytes)
     // Cached results are an optimisation: one that cannot be read is rebuilt instead.
     for (const auto& j : m.value("timelineResults", Json::array())) {
         try {
+            if (j.value("legacy", false))
+                continue; // for earlier versions
             cad::Design::StoredResult r;
             r.feature = j.at("feature").get<cad::FeatureId>();
             r.key = j.at("key").get<std::string>();

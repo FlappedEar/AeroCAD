@@ -117,9 +117,22 @@ void requireMeshOnly(const model::Part& p, const char* what)
                            "': it has exact CAD geometry (STEP/IGES/BREP); mesh repair is for scans and mesh files");
 }
 
-/// Replaces the part's mesh (and optionally its shape) and records one undo step.
+/// The inverse of a rigid motion with a uniform scale, which is all that is done to whole parts here.
+core::Affine inverseOf(const core::Affine& tf)
+{
+    const core::Vec3 x = tf.linear * core::Vec3{1, 0, 0};
+    const core::Vec3 y = tf.linear * core::Vec3{0, 1, 0};
+    const core::Vec3 z = tf.linear * core::Vec3{0, 0, 1};
+    const double scale2 = x.dot(x);
+    const core::Mat3 back = core::Mat3::fromRows(x * (1.0 / scale2), y * (1.0 / scale2), z * (1.0 / scale2));
+    return {back, back * tf.translation * -1.0};
+}
+
+/// Replaces the part's mesh (and optionally its shape) and records one undo step. With `moved`, how the
+/// whole part was moved, the dimensions kept on it go with it.
 void replaceGeometry(CommandContext& ctx, const model::Part& before, std::string label,
-                     std::shared_ptr<const core::TriangleMesh> mesh, std::optional<geometry::Shape> shape)
+                     std::shared_ptr<const core::TriangleMesh> mesh, std::optional<geometry::Shape> shape,
+                     const std::optional<core::Affine>& moved = std::nullopt)
 {
     const model::PartId id = before.id;
     model::Part saved = before;
@@ -129,9 +142,22 @@ void replaceGeometry(CommandContext& ctx, const model::Part& before, std::string
     });
     model::Part after = *ctx.document.part(id);
     model::Document& doc = ctx.document;
+    InspectState* inspect = moved ? ctx.inspect : nullptr;
+    const core::Affine there = moved.value_or(core::Affine{});
+    const core::Affine back = inverseOf(there);
+    if (inspect != nullptr)
+        inspect->transformSelections(id, there);
     ctx.undoStack.push({std::move(label),
-                        [&doc, id, saved]() { doc.modifyPart(id, [&](model::Part& p) { p = saved; }); },
-                        [&doc, id, after]() { doc.modifyPart(id, [&](model::Part& p) { p = after; }); }});
+                        [&doc, id, saved, inspect, back]() {
+                            doc.modifyPart(id, [&](model::Part& p) { p = saved; });
+                            if (inspect != nullptr)
+                                inspect->transformSelections(id, back);
+                        },
+                        [&doc, id, after, inspect, there]() {
+                            doc.modifyPart(id, [&](model::Part& p) { p = after; });
+                            if (inspect != nullptr)
+                                inspect->transformSelections(id, there);
+                        }});
 }
 
 /// Applies a transform to mesh and exact shape. Uniform scale goes through
@@ -148,7 +174,7 @@ void applyTransform(CommandContext& ctx, const model::Part& part, const std::str
         else
             shape = geometry::transformed(*shape, tf);
     }
-    replaceGeometry(ctx, part, label, std::move(mesh), std::move(shape));
+    replaceGeometry(ctx, part, label, std::move(mesh), std::move(shape), tf);
 }
 
 core::Affine scaleAbout(double factor, const core::Vec3& origin)
@@ -444,8 +470,8 @@ void registerPlacementCommands(CommandRegistry& r)
                   std::optional<geometry::Shape> shape = part.shape;
                   if (shape)
                       shape = geometry::transformed(geometry::scaled(*shape, factor, c), tf);
-                  replaceGeometry(ctx, part, "Move " + part.name, std::move(mesh), std::move(shape));
                   tf = tf.after(s);
+                  replaceGeometry(ctx, part, "Move " + part.name, std::move(mesh), std::move(shape), tf);
               }
               Json out = partSummary(*ctx.document.part(part.id));
               out["transform"] = affineToJson(tf);

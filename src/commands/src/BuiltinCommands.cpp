@@ -235,6 +235,8 @@ void registerPartCommands(CommandRegistry& r)
                   copy.kind = model::PartKind::Imported;
                   copy.featureId = 0;
                   copy.source = "copy of " + source.name;
+                  // Edges are drawn for bodies of the timeline only: a project file does not have them.
+                  copy.edgeSegments.clear();
               }
               copy.name = params.contains("name") ? params["name"].get<std::string>() : source.name + " (copy)";
               const model::PartId id = doc.addPart(copy);

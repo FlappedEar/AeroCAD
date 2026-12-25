@@ -163,6 +163,7 @@ dd { text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-n
 .marks .handle rect { fill: var(--raised); stroke: var(--text); stroke-width: 1.5; }
 .marks .handle.lit rect { fill: var(--accent); }
 .marks .curve { stroke: light-dark(#1d4ed8, #8fbcff); stroke-opacity: 1; stroke-width: 2; }
+.marks .casing { stroke: light-dark(transparent, #10203f); stroke-opacity: 1; stroke-width: 4.5; }
 .marks .curve.construction { stroke-dasharray: 6 4; stroke-width: 1.5; }
 .marks .curve.fixed { stroke: var(--text); }
 .marks .curve.surface { stroke: #f76b15; stroke-width: 1.5; }
@@ -170,7 +171,7 @@ dd { text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-n
 .marks .curve.lit { stroke: var(--region); stroke-width: 4; }
 .marks .curve.axis-x { stroke: #e5484d; stroke-width: 1; }
 .marks .curve.axis-y { stroke: #30a46c; stroke-width: 1; }
-.marks .on-board { fill: light-dark(#1d4ed8, #8fbcff); stroke: none; }
+.marks .on-board { fill: light-dark(#1d4ed8, #8fbcff); stroke: light-dark(transparent, #10203f); stroke-width: 1; }
 .marks .on-board.new, .marks .on-board.grid { fill: var(--region); }
 .marks .on-board.snapped { fill: none; stroke: var(--region); stroke-width: 2; }
 .marks .curve.cut { stroke: #e5484d; stroke-width: 4; }
@@ -248,6 +249,7 @@ dd { text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-n
 }
 .editor.with-panel { grid-template-columns: 260px minmax(0, 1fr) 320px; }
 .with-panel .notices { right: 468px; }
+@media (max-width: 1100px) { .notices, .with-panel .notices { left: 12px; right: 12px; } }
 .tool[aria-pressed="true"] { background: var(--accent-soft); }
 .panel { background: var(--surface); border-left: 1px solid var(--border); overflow: auto; padding: 8px 12px 12px; }
 .panel h2 { padding: 12px 0 4px; }

@@ -179,3 +179,53 @@ test("isolate, colour, duplicate and delete a part from its menu", async ({ app 
   await app.keyboard.press("Escape");
   await expect(menu).toBeHidden();
 });
+
+test("the view comes back by itself after the graphics context was lost", async ({ app }) => {
+  await createWithScan(app, "Lost context");
+  const view = app.getByTestId("viewport");
+  await expect(view).toHaveAttribute("data-loading", "0");
+  await app.waitForTimeout(500); // the fit animation
+  const box = (await view.boundingBox())!;
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  await app.mouse.move(x, y);
+  await expect(view).toHaveAttribute("data-hovered", /^\d+$/);
+  await app.mouse.move(5, 5);
+  await expect(view).toHaveAttribute("data-hovered", "");
+  await app.waitForTimeout(200);
+  const before = await view.screenshot();
+
+  await app.evaluate(async () => {
+    const canvas = document.querySelector<HTMLCanvasElement>(".viewport canvas")!;
+    const extension = canvas.getContext("webgl2")!.getExtension("WEBGL_lose_context")!;
+    (window as unknown as { lost: WEBGL_lose_context }).lost = extension;
+    const gone = new Promise((r) => canvas.addEventListener("webglcontextlost", r, { once: true }));
+    extension.loseContext();
+    await gone;
+  });
+  await app.mouse.move(x, y, { steps: 3 }); // the pointer goes on meanwhile
+  await app.waitForTimeout(100);
+  await app.mouse.move(5, 5);
+  await app.evaluate(async () => {
+    const canvas = document.querySelector<HTMLCanvasElement>(".viewport canvas")!;
+    const back = new Promise((r) => canvas.addEventListener("webglcontextrestored", r, { once: true }));
+    (window as unknown as { lost: WEBGL_lose_context }).lost.restoreContext();
+    await back;
+  });
+  await expect(async () => expect((await view.screenshot()).equals(before)).toBe(true)).toPass({ timeout: 5000 });
+  await app.mouse.move(x, y);
+  await expect(view, "what is under the pointer is found again").toHaveAttribute("data-hovered", /^\d+$/);
+});
+
+test("the view is as sharp as the screen after the pixel ratio changes", async ({ app }) => {
+  await createWithScan(app, "Sharp");
+  const ratio = () => app.evaluate(() => {
+    const canvas = document.querySelector<HTMLCanvasElement>(".viewport canvas")!;
+    return canvas.width / canvas.clientWidth;
+  });
+  expect(await ratio()).toBeCloseTo(1, 1);
+  const cdp = await app.context().newCDPSession(app);
+  // As after a zoom of the browser: fewer and bigger CSS pixels. The emulation tells nobody of another ratio alone.
+  await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 2, mobile: false });
+  await expect.poll(() => app.evaluate(() => devicePixelRatio)).toBe(2);
+  await expect.poll(ratio).toBeCloseTo(2, 1);
+});

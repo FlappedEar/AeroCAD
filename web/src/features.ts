@@ -27,7 +27,7 @@ export type Field = {
   /** All curves of a sketch, and sketches one after another. */
   | { type: "path" | "sections" }
   /** Closed areas of the field `sketch`, as points in them. */
-  | { type: "profiles"; hint: string }
+  | { type: "profiles"; hint: string; listed?: true }
   /** A world or construction axis, or the line that was clicked. `kept`: with the edge or face that it belongs
    *  to, so that it follows the body. `fixed`: only an axis with a name. */
   | { type: "axis"; hint: string; kept?: boolean; fixed?: boolean }
@@ -67,7 +67,7 @@ const sketched: Field[] = [
   { key: "sketch", type: "sketch", label: "Sketch" },
   { key: "points", type: "profiles", label: "Profiles", hint: "Click closed areas of the sketch" },
 ];
-const outlines: Field = { key: "profiles", type: "profiles", label: "Closed outlines", hint: "Click areas in the view to include or exclude them" };
+const outlines: Field = { key: "points", type: "profiles", listed: true, label: "Closed outlines", hint: "Click areas in the view to include or exclude them" };
 /** Extents with a distance. */
 const measured = ({ extent }: Values) => ["one_side", "symmetric", "two_sides"].includes(extent as string);
 /** An expression counts as something else than the number. */
@@ -131,7 +131,7 @@ export const KINDS: Record<string, Kind> = {
   part_on_surface: { title: "Part on surface", menu: "Create", fields: [
     { ...sketched[0]!, label: "Surface sketch" }, outlines,
     { key: "thickness", type: "number", label: "Thickness", init: 2 },
-    { key: "side", type: "choice", label: "Side", init: "inside", options: { inside: "Inside", outside: "Outside", both: "Both" } },
+    { key: "side", type: "choice", label: "Side", init: "outside", absent: "inside", options: { inside: "Inside", outside: "Outside", both: "Both" } },
     { key: "thickness_end", type: "number", label: "End thickness (0 keeps it constant)", init: 0 },
     { key: "ridge_height", type: "number", label: "Ridge height", init: 0 },
     { key: "ridge_position", type: "number", label: "Crest position (0–1)", init: 0.5, showIf: not("ridge_height", 0) },
@@ -456,8 +456,11 @@ export function order(type: string, values: Values): FeatureOrder {
   return { type: engine, params: write(params, values) };
 }
 
-/** "12.5" is a number, and "width / 2" an expression. */
-export const typed = (text: string) => (text.trim() === "" || Number.isNaN(Number(text)) ? text.trim() : Number(text));
+/** "12.5" and "12,5" are numbers, and "width / 2" is an expression. */
+export const typed = (text: string) => {
+  const plain = /^\s*[+-]?\d*,\d+\s*$/.test(text) ? text.replace(",", ".") : text;
+  return plain.trim() === "" || Number.isNaN(Number(plain)) ? plain.trim() : Number(plain);
+};
 
 /** The places that were clicked, wherever they are in a value. */
 export function points(value: unknown): Vec3[] {

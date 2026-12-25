@@ -87,11 +87,14 @@ nav:
       - Browser client: web/client.md
       - Solver: web/solver.md
       - M6 wind tunnel report: web/m6.md
+      - M6 browser audit: web/m6-audit.md
+      - M6 numerical audit: web/m6-numerics.md
       - Remote builds and tests: web/remote.md
       - GMK checks on 25 December 2026: web/gmk-2026-12-25.md
       - Staging deployment: web/deployment.md
       - Scheduled backups and recovery: web/automated-backup.md
       - Parity matrix: web/parity.md
+      - Audit of M4 and M5: web/audit-m4-m5.md
   - Developers:
       - Building: building.md
       - macOS: macos.md

@@ -52,7 +52,7 @@ An older release used for upgrade testing keeps its standard dependencies.
 For a migration, supply `--previous FULL_SHA` to `build`. The default reference is CAD-327
 (`c7cbc1c`), or its parent when testing that exact commit. The installer loads both bundles in
 a new lab project. The test saves a dome scan with the first version, checks the upgrade, runs the
-solver and verifies two projects through backup and rollback. It uses a fresh restic repository per
+solver and checks saved projects through backup and rollback. It uses a fresh restic repository per
 job. When CAD-333 is present in the selected commit, the gateway check also requires restic,
 rclone and its scheduled-backup test module. The lab installs no backup timers on the host.
 
@@ -72,6 +72,12 @@ restart during a solve. The backup covers saved revisions and assets. The compar
 and surface field bytes uses the surviving lab job directory. Rollback opens B in M4 without editing
 it. The return to M6 verifies both variants and both historical runs. Other upgrade baselines keep
 the standard seed workflow.
+
+The lab keeps the M4 project ID separate from two modelling projects. One holds two
+lip thicknesses and participates in the backup. The second loses a selected outline
+after the backup. During the rollback rehearsal the controller may accept a part-count
+difference only for that second project. An unexpected mismatch stops the rehearsal.
+This exception applies only to the isolated lab.
 
 The standalone Chromium suite skips the installed migration and solver scenarios. Full builds run that case
 separately against the deployed lab image. The test closes the browser, restarts the server
@@ -181,7 +187,9 @@ Jobs remove their own sandbox, containers, network and temporary image tags on e
 The release archive survives independently. Each new job expires artifacts after seven
 days or 24 completed jobs, whichever comes first. Logs and receipts last 30 days.
 `deploy/web/remote gmk clean` also expires unused BuildKit cache older than seven days
-on the private builder. It refuses to compete with an active job. Never prune the host daemon.
+on the private builder and shows what the lab uses. It refuses to compete with an active job.
+When a job ends with "Insufficient disk", `clean --keep 55` also trims that cache to 55 GB; what was
+used last stays. Never prune the host daemon.
 
 If a job is interrupted by a power failure, inspect its exact systemd unit, receipt, labels
 and log before recovery. Never promote an incomplete job. To retire the infrastructure,

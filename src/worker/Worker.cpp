@@ -13,6 +13,7 @@
 #include "aerocad/core/MeshSimplify.hpp"
 #include "aerocad/core/Path.hpp"
 #include "aerocad/geometry/Inspect.hpp"
+#include "aerocad/geometry/KernelError.hpp"
 #include "aerocad/geometry/Modeling.hpp"
 #include "aerocad/geometry/Sketch.hpp"
 #include "aerocad/geometry/Tessellation.hpp"
@@ -58,6 +59,33 @@ core::CutPlane toPlane(const Json& j)
     if (plane.normal.length() == 0.0)
         throw std::runtime_error("The normal must not be zero");
     return plane;
+}
+
+/// The parameters of a feature without the scan region of a fit. That is a list of up to millions of
+/// triangles that nobody shows, and an answer has a size limit.
+Json withoutRegion(const Json& params)
+{
+    if (!params.is_object() || !(params.contains("triangles") || params.contains("topology")))
+        return params;
+    Json out = Json::object();
+    for (const auto& [key, value] : params.items())
+        if (key != "triangles" && key != "topology")
+            out[key] = value;
+    return out;
+}
+
+/// The same for the answer of a command, which may list the features.
+Json withoutRegions(Json data)
+{
+    if (!data.is_object())
+        return data;
+    if (const auto features = data.find("features"); features != data.end() && features->is_array())
+        for (Json& feature : *features)
+            if (feature.is_object() && feature.contains("params"))
+                feature["params"] = withoutRegion(feature["params"]);
+    if (data.contains("params"))
+        data["params"] = withoutRegion(data["params"]);
+    return data;
 }
 
 /// Whether a point of the plane is on the surface of a cut.
@@ -155,6 +183,7 @@ Json Worker::begin(const std::string& name, const Json& params)
     auto task = std::make_unique<Task>();
     task->command = name;
     task->params = params;
+    task->variant = m_session.project().variants.active();
     std::size_t triangles = 0;
     if (import) {
         task->work = [path = core::pathFromUtf8(params.at("path").get<std::string>())](Task& t) {
@@ -218,6 +247,9 @@ Json Worker::finish()
         throw std::runtime_error(task->error);
     const std::string path = task->params.value("path", "");
     if (task->fitted) {
+        if (m_session.project().variants.active() != task->variant)
+            throw std::runtime_error("Another variant was made active while the surface was fitted, "
+                                     "so the surface was not added");
         const auto now = commands::prepareFit(m_session.document(), m_session.design(), task->command, task->params);
         if (!now || now->key != task->fitKey)
             throw std::runtime_error("The scan or its selection was changed while the surface was fitted, "
@@ -279,6 +311,9 @@ Json Worker::run(const std::string& name, Json params)
         Json of{{"show", params.at("show")}, {"a", pick(picks.at(0), cut)}};
         if (picks.size() > 1)
             of["b"] = pick(picks.at(1), cut);
+        for (const char* key : {"a", "b"})
+            if (of.contains(key))
+                of[key] = followed(std::move(of[key]));
         params = std::move(of);
     }
     const Isolation* before = isolation();
@@ -328,7 +363,7 @@ Json Worker::runTogether(const Json& request)
     auto& history = m_session.undoStack();
     // Only a group needs a snapshot to roll back earlier steps if a later command fails.
     if (commands.size() == 1)
-        return run(commands.front().at("name").get<std::string>(), commands.front().at("params"));
+        return withoutRegions(run(commands.front().at("name").get<std::string>(), commands.front().at("params")));
     const auto before = history.snapshot();
     std::vector<std::uint64_t> steps;
     std::string label;
@@ -354,7 +389,7 @@ Json Worker::runTogether(const Json& request)
     }
     if (steps.size() > 1)
         history.mergeIds(steps, label);
-    return data;
+    return withoutRegions(std::move(data));
 }
 
 /// On while its Isolate is done, its Unisolate is not, and a part it hid is still hidden: it also
@@ -456,7 +491,11 @@ Json Worker::timeline() const
                      {"status", std::string(cad::toString(status.state))},
                      {"error", status.message},
                      {"warnings", report.is_object() ? report.value("warnings", Json::array()) : Json::array()}};
-        feature["params"] = f.type == "sketch" ? Json::object() : f.params;
+        feature["params"] = f.type == "sketch" ? Json::object() : withoutRegion(f.params);
+        if (f.type == "sketch" && f.params.contains("onSurface")) {
+            const Json& on = f.params.at("onSurface"); // what a lip or a fin can be made on
+            feature["over"] = {{"part", on.value("part", Json())}, {"across", on.value("across", false)}};
+        }
         features.push_back(std::move(feature));
     }
     Json parameters = Json::array();
@@ -493,6 +532,7 @@ Json Worker::state()
     m_geometry = std::move(kept); // removed parts must not keep their meshes alive
     std::erase_if(m_reduced, [this](const auto& entry) { return !m_geometry.contains(entry.first.first); });
     std::erase_if(m_selected, [this](const auto& entry) { return !m_geometry.contains(entry.first); });
+    m_session.inspect().forgetUnused(m_session.document());
     Json isolated = nullptr;
     if (const Isolation* on = isolation())
         isolated = {{"id", on->id}, {"hidden", on->hidden}};
@@ -719,14 +759,21 @@ Json pulledAt(const cad::Design& now, const std::string& command, const Json& gi
     const geometry::Shape& shape = body->second.shape;
     core::Vec3 base = toVec(list[0].at("point"));
     if (!edge) {
-        const auto face = geometry::nearestFace(shape, base);
+        const auto face = cad::referencedSubShape(shape, list[0], false);
+        // The point went with the body when its size changed.
+        if (list[0].contains("relative")) {
+            const core::Vec3 at = toVec(list[0].at("relative"));
+            const auto box = shape.bounds();
+            const core::Vec3 size = box.size();
+            base = {box.min.x + at.x * size.x, box.min.y + at.y * size.y, box.min.z + at.z * size.z};
+        }
         const auto surface = face ? geometry::faceSurfaceNear(shape, *face, base) : std::nullopt;
         if (!surface)
             return nullptr;
         return {{"base", vec(surface->point)},
                 {"way", vec(type == "shell" ? surface->normal * -1.0 : surface->normal)}};
     }
-    const auto index = geometry::nearestEdge(shape, base);
+    const auto index = cad::referencedSubShape(shape, list[0], true);
     if (!index)
         return nullptr;
     for (const auto& e : geometry::edges(shape))
@@ -1092,7 +1139,9 @@ Json Worker::reference(const Json& request)
     Json same = Json::array();
     std::size_t place = 0;
     for (const Json& other : request.value("among", Json::array())) {
-        const auto of = other.is_object() ? nearest(toVec(other.at("point"))) : std::optional(other.get<std::size_t>());
+        // As the feature finds it: earlier dimensions may have changed since it was picked.
+        const auto of = other.is_object() ? cad::referencedSubShape(shape, other, edge)
+                                          : std::optional(other.get<std::size_t>());
         if (of == index)
             same.push_back(place);
         ++place;
@@ -1260,6 +1309,34 @@ Json Worker::pick(const Json& ray, const std::optional<core::CutPlane>& cut)
     return selection;
 }
 
+/// A picked face or edge as a kept dimension refers to it: by its place, which is still right after the
+/// body has changed. Its number is needed only when another one is nearer, behind a section.
+Json Worker::followed(Json selection) const
+{
+    const std::string kind = selection.value("pick", "");
+    if ((kind != "face" && kind != "edge" && kind != "vertex") || !selection.contains(kind))
+        return selection;
+    const model::Part* part = m_session.document().part(selection.at("part").get<model::PartId>());
+    if (part == nullptr || !part->shape)
+        return selection;
+    const core::Vec3 at = toVec(selection.at("point"));
+    std::optional<std::size_t> nearest;
+    if (kind == "face") {
+        nearest = geometry::nearestFace(*part->shape, at);
+    } else if (kind == "edge") {
+        nearest = geometry::nearestEdge(*part->shape, at);
+    } else {
+        const auto corners = geometry::vertices(*part->shape);
+        const auto closest = std::ranges::min_element(
+            corners, {}, [&](const geometry::VertexInfo& corner) { return (corner.point - at).length(); });
+        if (closest != corners.end())
+            nearest = closest->index;
+    }
+    if (nearest && *nearest == selection.at(kind).get<std::size_t>())
+        selection.erase(kind);
+    return selection;
+}
+
 /// Finds what lies under a path drawn on the screen, for a command that takes points of a part. The
 /// part is the first one that is hit; where the path leaves it or crosses another one, nothing is painted.
 Json Worker::onSurface(const std::string& name, Json params)
@@ -1418,65 +1495,76 @@ std::string flowBuffer(const cfd::PolyData& data, std::string_view kind)
 
 } // namespace
 
+Frame Worker::answer(const Json& r)
+{
+    Frame response;
+    const std::string op = r.at("op").get<std::string>();
+    if (op == "hello") {
+        response.header["data"] = identity();
+    } else if (op == "state") {
+        response.header["data"] = state();
+    } else if (op == "mesh") {
+        response = mesh(r);
+    } else if (op == "execute") {
+        response.header["data"] = runTogether(r);
+    } else if (op == "compareVariants") {
+        response.header["data"] = execute(m_session, "variant.compare", {{"a", r.at("a")}, {"b", r.at("b")}});
+    } else if (op == "measure") {
+        const Json cut = r.value("section", Json());
+        response.header["data"] =
+            measure(r.at("picks"), cut.is_null() ? std::nullopt : std::optional(toPlane(cut)));
+    } else if (op == "face") {
+        response.header["data"] = face(r);
+    } else if (op == "section") {
+        response = section(toPlane(r));
+    } else if (op == "heat") {
+        response = heat(r);
+    } else if (op == "preview") {
+        response = preview(r);
+    } else if (op == "sketch") {
+        response = sketch(r);
+    } else if (op == "trySketch") {
+        response.header["data"] = trySketch(r);
+    } else if (op == "pick") {
+        response.header["data"] = reference(r);
+    } else if (op == "selection") {
+        response = selection(r);
+    } else if (op == "begin") {
+        response.header["data"] = begin(r.at("name").get<std::string>(), r.at("params"));
+    } else if (op == "poll") {
+        response.header["data"] = poll();
+    } else if (op == "cancel") {
+        if (m_task)
+            m_task->cancel = true;
+    } else if (op == "finish") {
+        response.header["data"] = finish();
+    } else if (op == "planRun") {
+        Json params = r.at("params");
+        params["checkEngine"] = false;
+        response.header["data"] = execute(m_session, "simulation.propose_run", params);
+    } else if (op == "flowField") {
+        const auto kind = r.at("kind").get<std::string>();
+        response.payload = flowBuffer(m_session.simulations().field(r.at("run").get<std::string>(), kind), kind);
+    } else if (op == "prepareRun") {
+        // Only writes the OpenFOAM case. The solver service decides when it runs.
+        Json params = r.value("params", Json::object());
+        params["prepareOnly"] = true;
+        response.header["data"] = execute(m_session, "simulation.run", params);
+    } else {
+        throw std::runtime_error("Unknown request: " + op);
+    }
+    return response;
+}
+
 Frame Worker::handle(const Frame& request)
 {
     Frame response;
     const Json& r = request.header;
     try {
-        const std::string op = r.at("op").get<std::string>();
-        if (op == "hello") {
-            response.header["data"] = identity();
-        } else if (op == "state") {
-            response.header["data"] = state();
-        } else if (op == "mesh") {
-            response = mesh(r);
-        } else if (op == "execute") {
-            response.header["data"] = runTogether(r);
-        } else if (op == "compareVariants") {
-            response.header["data"] = execute(m_session, "variant.compare", {{"a", r.at("a")}, {"b", r.at("b")}});
-        } else if (op == "measure") {
-            const Json cut = r.value("section", Json());
-            response.header["data"] =
-                measure(r.at("picks"), cut.is_null() ? std::nullopt : std::optional(toPlane(cut)));
-        } else if (op == "face") {
-            response.header["data"] = face(r);
-        } else if (op == "section") {
-            response = section(toPlane(r));
-        } else if (op == "heat") {
-            response = heat(r);
-        } else if (op == "preview") {
-            response = preview(r);
-        } else if (op == "sketch") {
-            response = sketch(r);
-        } else if (op == "trySketch") {
-            response.header["data"] = trySketch(r);
-        } else if (op == "pick") {
-            response.header["data"] = reference(r);
-        } else if (op == "selection") {
-            response = selection(r);
-        } else if (op == "begin") {
-            response.header["data"] = begin(r.at("name").get<std::string>(), r.at("params"));
-        } else if (op == "poll") {
-            response.header["data"] = poll();
-        } else if (op == "cancel") {
-            if (m_task)
-                m_task->cancel = true;
-        } else if (op == "finish") {
-            response.header["data"] = finish();
-        } else if (op == "planRun") {
-            Json params = r.at("params");
-            params["checkEngine"] = false;
-            response.header["data"] = execute(m_session, "simulation.propose_run", params);
-        } else if (op == "flowField") {
-            const auto kind = r.at("kind").get<std::string>();
-            response.payload = flowBuffer(m_session.simulations().field(r.at("run").get<std::string>(), kind), kind);
-        } else if (op == "prepareRun") {
-            // Only writes the OpenFOAM case. The solver service decides when it runs.
-            Json params = r.value("params", Json::object());
-            params["prepareOnly"] = true;
-            response.header["data"] = execute(m_session, "simulation.run", params);
-        } else {
-            throw std::runtime_error("Unknown request: " + op);
+        try {
+            response = answer(r);
+        } catch (...) {
+            geometry::rethrowAsKernelError(); // an error of Open CASCADE is no std::exception
         }
         response.header["ok"] = true;
     } catch (const std::bad_alloc&) {
@@ -1487,6 +1575,10 @@ Frame Worker::handle(const Frame& request)
         response = {};
         response.header["ok"] = false;
         response.header["error"] = e.what();
+    } catch (...) {
+        response = {};
+        response.header["ok"] = false;
+        response.header["error"] = "The operation failed";
     }
     response.header["id"] = r.contains("id") ? r.at("id") : Json(nullptr);
     return response;

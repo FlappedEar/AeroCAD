@@ -19,6 +19,7 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <numeric>
 #include <string>
 #include <thread>
 #include <unistd.h>
@@ -1617,4 +1618,211 @@ TEST_CASE("A section face thickness and its saved dimension start under the curs
     checkEndpoints(hit.at("thickness"));
     execute(worker, "inspect.add_dimension", {{"picks", picks}, {"section", section}, {"show", "thickness"}});
     checkEndpoints(state(worker).at("dimensions").at(0));
+}
+
+TEST_CASE("a preview leaves nothing behind when the history is full", "[worker]")
+{
+    Worker worker;
+    const auto box = execute(worker, "feature.box", {{"size", {20, 10, 5}}}).at("id");
+    const auto part = state(worker).at("parts")[0].at("id");
+    const Json square{{"type", "rectangle"}, {"corner", {40, 0}}, {"width", 10}, {"height", 10}};
+    const auto sketch =
+        execute(worker, "sketch.create", {{"plane", "XY"}, {"curves", Json::array({square})}}).at("id");
+    // One more step than the history keeps, so it is full whatever its limit is.
+    std::size_t kept = 0;
+    for (int i = 0; i < 5000; ++i) {
+        execute(worker, "part.rename", {{"id", part}, {"name", "Name " + std::to_string(i)}});
+        const std::size_t now = worker.session().undoStack().position();
+        if (now == kept)
+            break;
+        kept = now;
+    }
+    const Json before = state(worker);
+    const Json curves = ask(worker, {{"id", 1}, {"op", "sketch"}, {"sketch", sketch}}).header.at("data");
+
+    // A cancelled edit: its dimension must not stay in the project.
+    const Frame edited = ask(worker, {{"id", 1},
+                                      {"op", "preview"},
+                                      {"name", "feature.edit"},
+                                      {"params", {{"id", box}, {"params", {{"size", {30, 10, 5}}}}}}});
+    INFO(edited.header.dump());
+    REQUIRE(edited.header.at("ok") == true);
+    CHECK(state(worker) == before);
+
+    // A cancelled new feature.
+    for (const double radius : {1.0, 0.5}) {
+        const Frame shown = ask(worker, {{"id", 1},
+                                         {"op", "preview"},
+                                         {"name", "feature.fillet"},
+                                         {"params", {{"body", box}, {"edges", {0}}, {"radius", radius}}}});
+        INFO(shown.header.dump());
+        REQUIRE(shown.header.at("ok") == true);
+        CHECK(state(worker) == before);
+    }
+
+    // A step of a drag in a sketch.
+    const Json line{{"type", "line"}, {"start", {60, 0}}, {"end", {70, 0}}};
+    const Frame tried = ask(worker, {{"id", 1},
+                                     {"op", "trySketch"},
+                                     {"name", "sketch.add_curves"},
+                                     {"params", {{"sketch", sketch}, {"curves", Json::array({line})}}}});
+    INFO(tried.header.dump());
+    REQUIRE(tried.header.at("ok") == true);
+    CHECK(state(worker) == before);
+    CHECK(ask(worker, {{"id", 1}, {"op", "sketch"}, {"sketch", sketch}}).header.at("data") == curves);
+    CHECK(worker.session().design().features().size() == 2);
+    CHECK(worker.session().undoStack().position() == kept);
+}
+
+TEST_CASE("fits of large areas do not outgrow an answer", "[worker]")
+{
+    Worker worker;
+    auto design = worker.session().design().state();
+    for (std::uint64_t id = 1; id <= 6; ++id) {
+        std::vector<std::uint32_t> triangles(200'000); // the most that one smooth surface may have
+        std::iota(triangles.begin(), triangles.end(), 2'000'000U);
+        aerocad::cad::Feature fit;
+        fit.id = id;
+        fit.type = "fit_selection";
+        fit.name = "FitSurface" + std::to_string(id);
+        fit.params = {{"id", 1}, {"tolerance", 0.25}, {"triangles", triangles}};
+        fit.suppressed = true; // nothing is computed here
+        design.features.push_back(std::move(fit));
+    }
+    design.marker = design.features.size();
+    design.nextId = 7;
+    worker.session().design().restore(std::move(design));
+
+    // Commands of the timeline answer with the features as well.
+    const Frame moved = ask(
+        worker, {{"id", 1}, {"op", "execute"}, {"name", "timeline.set_marker"}, {"params", {{"position", 5}}}});
+    REQUIRE(moved.header.at("ok") == true);
+    CHECK(moved.header.dump().size() < 60'000);
+
+    const Frame answer = ask(worker, {{"id", 1}, {"op", "state"}});
+    REQUIRE(answer.header.at("ok") == true);
+    const Json& features = answer.header.at("data").at("timeline").at("features");
+    REQUIRE(features.size() == 6);
+    CHECK_FALSE(features[0].at("params").contains("triangles"));
+    REQUIRE(answer.header.dump().size() < 60'000); // also fits into the pipe below
+    Pipe out;
+    CHECK_NOTHROW(aerocad::worker::writeFrame(out.fd[1], answer));
+
+    // The fits themselves keep their region.
+    CHECK(worker.session().design().features()[0].params.at("triangles").size() == 200'000);
+}
+
+TEST_CASE("a new body does not take the name of something that was cancelled or undone", "[worker]")
+{
+    Worker fresh;
+    execute(fresh, "feature.box", {{"size", {5, 5, 5}}});
+    const Json expected = state(fresh).at("parts")[0].at("name");
+
+    Worker cancelled;
+    const Frame shown = ask(cancelled, {{"id", 1},
+                                        {"op", "preview"},
+                                        {"name", "feature.plane"},
+                                        {"params", {{"base", "XY"}, {"offset", 10}}}});
+    INFO(shown.header.dump());
+    REQUIRE(shown.header.at("ok") == true);
+    execute(cancelled, "feature.box", {{"size", {5, 5, 5}}});
+    CHECK(state(cancelled).at("parts")[0].at("name") == expected);
+
+    const TempDir dir;
+    const std::string file = (dir.path / "undone.aerocad").string();
+    Worker undone;
+    const Json square{{"type", "rectangle"}, {"corner", {0, 0}}, {"width", 10}, {"height", 10}};
+    execute(undone, "sketch.create", {{"plane", "XY"}, {"curves", Json::array({square})}});
+    execute(undone, "edit.undo");
+    execute(undone, "project.save", {{"path", file}});
+    execute(undone, "feature.box", {{"size", {5, 5, 5}}});
+    CHECK(state(undone).at("parts")[0].at("name") == expected);
+
+    // Nor after the project was saved and opened in between.
+    Worker reopened;
+    execute(reopened, "project.open", {{"path", file}});
+    execute(reopened, "feature.box", {{"size", {5, 5, 5}}});
+    CHECK(state(reopened).at("parts")[0].at("name") == expected);
+
+    // A name that the user gave still comes back with its part.
+    const auto part = state(undone).at("parts")[0].at("id");
+    execute(undone, "part.rename", {{"id", part}, {"name", "Splitter"}});
+    execute(undone, "edit.undo");
+    execute(undone, "edit.undo");
+    execute(undone, "edit.redo");
+    execute(undone, "edit.redo");
+    CHECK(state(undone).at("parts")[0].at("name") == "Splitter");
+}
+
+TEST_CASE("an error that is no std::exception fails the request, not the worker", "[worker]")
+{
+    // Open CASCADE failures do not derive from std::exception. The listener runs outside the handler
+    // of the registry, like the worker's own calls of the kernel.
+    struct KernelLike {};
+    Worker worker;
+    execute(worker, "feature.box", {{"size", {20, 10, 5}}});
+    const Json before = state(worker);
+    worker.session().registry().setListener(
+        [](const auto&, const auto&, const auto&) { throw KernelLike{}; });
+    Frame answer;
+    REQUIRE_NOTHROW(answer = ask(worker, {{"id", 9}, {"op", "state"}}));
+    CHECK(answer.header.at("ok") == false);
+    CHECK(answer.header.at("id") == 9);
+    CHECK_FALSE(answer.header.at("error").get<std::string>().empty());
+    worker.session().registry().setListener({});
+    CHECK(state(worker) == before);
+}
+
+TEST_CASE("A dimension kept in a section view stays on its faces in another variant", "[worker]")
+{
+    Worker worker;
+    const Json square = Json::array({{{"type", "rectangle"}, {"corner", {-10, -10}}, {"width", 20}, {"height", 20}}});
+    const auto sketch = execute(worker, "sketch.create", {{"plane", "XY"}, {"curves", square}}).at("id").get<std::uint64_t>();
+    execute(worker, "feature.extrude", {{"sketch", sketch}, {"distance", 10}});
+    const Json top{{"origin", {0, 0, 500}}, {"direction", {0, 0, -1}}, {"tolerance", 0.1}};
+    const Json bottom{{"origin", {0, 0, -500}}, {"direction", {0, 0, 1}}, {"tolerance", 0.1}};
+    const Json section{{"origin", {5, 0, 0}}, {"normal", {1, 0, 0}}};
+    execute(worker, "inspect.add_dimension",
+            {{"picks", Json::array({top, bottom})}, {"section", section}, {"show", "distance"}});
+    CHECK(state(worker).at("dimensions").at(0).at("value").get<double>() == Catch::Approx(10));
+
+    // An L shape: the same height, but two more side faces. The clicked point is still on it.
+    execute(worker, "variant.create");
+    const std::vector<std::array<int, 2>> corners{{-10, -10}, {10, -10}, {10, 10}, {2, 10}, {2, 4}, {-10, 4}};
+    Json outline = Json::array();
+    for (std::size_t i = 0; i < corners.size(); ++i)
+        outline.push_back({{"type", "line"}, {"start", corners[i]}, {"end", corners[(i + 1) % corners.size()]}});
+    execute(worker, "feature.edit", {{"id", sketch}, {"params", {{"curves", outline}}}});
+    const Json after = state(worker).at("dimensions").at(0);
+    INFO(after.dump());
+    REQUIRE(after.contains("value"));
+    CHECK(after.at("value").get<double>() == Catch::Approx(10));
+    execute(worker, "variant.toggle");
+    CHECK(state(worker).at("dimensions").at(0).at("value").get<double>() == Catch::Approx(10));
+}
+
+TEST_CASE("A fit is not added to another variant than the one it was started in", "[worker]")
+{
+    Worker worker;
+    const auto scan = execute(worker, "document.import", {{"path", kScan}}).at("id").get<std::uint64_t>();
+    const Json flat{{"eye", {0, 0, 500}}, {"forward", {0, 0, -1}}, {"up", {0, 1, 0}}, {"fov", 40},
+                    {"aspect", 1},        {"orthographic", true},  {"height", 200}};
+    execute(worker, "selection.brush", {{"view", flat}, {"path", {{0.5, 0.5}}}, {"radius", 15}});
+    execute(worker, "variant.create");
+    const auto send = [&](Json header) { return ask(worker, std::move(header)).header; };
+    REQUIRE(send({{"op", "begin"}, {"name", "surface.fit_selection"},
+                  {"params", {{"id", scan}, {"tolerance", 0.5}}}}).at("ok") == true);
+    execute(worker, "edit.undo"); // back in A, B is gone
+    bool running = true;
+    for (int i = 0; i < 6000 && running; ++i) {
+        running = send({{"op", "poll"}}).at("data").at("running").get<bool>();
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    REQUIRE_FALSE(running);
+    const Json finished = send({{"op", "finish"}});
+    CHECK(finished.at("ok") == false);
+    CHECK(finished.value("error", "").find("variant") != std::string::npos);
+    CHECK(state(worker).at("timeline").at("features").empty());
+    execute(worker, "edit.redo"); // the duplicate can still be brought back
+    CHECK(state(worker).at("variants").at("items").size() == 2);
 }

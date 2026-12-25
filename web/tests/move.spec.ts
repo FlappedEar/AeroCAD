@@ -363,3 +363,14 @@ test("a near-axis body rotation retains the small transverse component", async (
   const tilt = Math.PI / 180000;
   expect(bounds.max[2] - bounds.min[2]).toBeCloseTo(20 * Math.cos(tilt) + 2000 * Math.sin(tilt), 5);
 });
+
+test("a decimal comma is a decimal point", async ({ app }) => {
+  await start(app, "Comma");
+  const before = (await where(app)).min[0];
+  const x = field(app, "X (mm)");
+  await x.fill("");
+  await x.pressSequentially("1,5");
+  await expect(x).toHaveValue(/^1[.,]5$/);
+  await panel(app).getByRole("button", { name: "Done" }).click();
+  await expect.poll(async () => (await where(app)).min[0] - before).toBeCloseTo(1.5, 6);
+});

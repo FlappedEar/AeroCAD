@@ -276,6 +276,7 @@ class Lab(unittest.TestCase):
                 side_effect=[
                     receipt,
                     *[name.encode() for name in promotion.FILES],
+                    json.dumps({"current": SHA}).encode(),
                     "/var/tmp/aerocad-abcdefghij",
                 ],
             ),
@@ -300,6 +301,31 @@ class Lab(unittest.TestCase):
             self.assertRaises(ValueError),
         ):
             promotion.ship("example", "lab ship JOB SHA", SHA, True)
+        call.assert_not_called()
+
+    def test_apply_needs_a_rehearsal_from_the_installed_version(self):
+        self.files.update({name: hashlib.sha256(name.encode()).hexdigest() for name in promotion.FILES})
+        self.job.update(previous="a" * 40)
+        data = self.manifest()
+        receipt = json.dumps([self.job.state, data.decode()]).encode()
+
+        def answer(cmd, **_):
+            last = str(cmd[-1])
+            if cmd[0] == "git":
+                return last.rsplit("/", 1)[-1].encode()
+            if "state.json" in last:
+                return json.dumps({"current": "b" * 40, "previous": None}).encode()
+            if "mktemp" in last:
+                return "/var/tmp/aerocad-abcdefghij"
+            return receipt
+
+        with (
+            patch.object(promotion.sp, "check_output", side_effect=answer),
+            patch.object(promotion.sp, "run") as call,
+            contextlib.redirect_stdout(io.StringIO()),
+            self.assertRaisesRegex(ValueError, "rehearsed"),
+        ):
+            promotion.ship("example", "lab ship JOB SHA --apply", SHA, True)
         call.assert_not_called()
 
     def test_solver_skip_cannot_be_promoted(self):

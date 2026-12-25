@@ -186,7 +186,10 @@ def exercise_solver(job, port, phase=""):
                 child.kill()
 
 
-def seed(src, port):
+def seed(src, port, with_variants=False, red=False):
+    """Saves a project with a scan. `with_variants`: also a lip made on it, with another thickness in a
+    second variant, which the version before must still open after a rollback. `red`: the lip has lost its
+    outline and is saved as a step that fails."""
     origin = f"http://127.0.0.1:{port}"
 
     def post(path, data):
@@ -202,19 +205,48 @@ def seed(src, port):
         with urllib.request.urlopen(request, timeout=30) as reply:
             return json.load(reply)
 
-    project = "/" + post("", {"name": "Upgrade fixture"})["id"]
+    name = "Upgrade fixture"
+    if with_variants:
+        name = "Lost outline fixture" if red else "Lip variants fixture"
+    project = "/" + post("", {"name": name})["id"]
     asset = post(
         project + "/assets?name=dome_scan.stl", (src / "tests/data/models/dome_scan.stl").read_bytes()
     )
-    result = post(
-        project + "/commands",
-        {
-            "expectedRevision": 0,
-            "requestId": str(uuid.uuid4()),
-            "command": {"action": "import", "asset": asset["id"]},
-        },
-    )
-    post(project + "/save", {"expectedRevision": result["project"]["revision"]})
+    revision = 0
+
+    def command(lost=False, **action):
+        nonlocal revision
+        body = {"expectedRevision": revision, "requestId": str(uuid.uuid4()), "command": action}
+        state = post(project + "/commands", body)["project"]
+        revision = state["revision"]
+        failed = [f["name"] for f in state["timeline"]["features"] if f["status"] == "error"]
+        require(bool(failed) == lost, f"Failed steps of the fixture: {failed}")
+        return state
+
+    scan = command(action="import", asset=asset["id"])["parts"][0]
+    if with_variants:
+        low, high = scan["bounds"]["min"], scan["bounds"]["max"]
+        point = [(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, high[2]]
+        on = {"part": scan["id"], "point": point, "across": False}
+        sketch = command(action="create_sketch", on=on)["timeline"]["features"][-1]["id"]
+        for corner in ([-15, -10], [10, 10]):
+            rectangle = {"type": "rectangle", "corner": corner, "width": 12, "height": 8}
+            command(action="add_curves", sketch=sketch, curves=[rectangle])
+        command(action="set_parameter", name="unused", expression="3 mm")
+        command(action="set_parameter", name="lip", expression="2 mm")
+        lip = {"sketch": sketch, "side": "outside", "points": [[-9, -6]]}
+
+        def feature(thickness):
+            return {"type": "part_on_surface", "params": lip | {"thickness": thickness}}
+
+        made = command(action="add_feature", feature=feature(2))["timeline"]["features"][-1]["id"]
+        command(action="duplicate_variant", name="Thicker")
+        command(action="edit_feature", id=made, feature=feature("lip * 2"))
+        command(action="toggle_variant")
+        if red:
+            command(lost=True, action="delete_curves", sketch=sketch, curves=[0, 1, 2, 3])
+    post(project + "/save", {"expectedRevision": revision})
+    return project[1:]
 
 
 def rehearse(job, src):
@@ -233,7 +265,7 @@ def rehearse(job, src):
     )
     shim.chmod(0o700)
 
-    def release(*args):
+    def release(*args, tool=bundle, stderr=None):
         run(
             "rootlesskit",
             "--net=host",
@@ -242,13 +274,14 @@ def rehearse(job, src):
             "-B",
             "-c",
             INSTALL,
-            bundle / "aerocad_release.py",
+            tool / "aerocad_release.py",
             job.project,
             "--root",
             root,
             "--port",
             str(port),
             *args,
+            stderr=stderr,
             env={**os.environ, "PATH": f"{job.work}:/usr/bin:/bin"},
         )
 
@@ -275,6 +308,7 @@ def rehearse(job, src):
     with job.step("upgrade"):
         release("deploy-staging", bundle, "--solver", "on")
         verify(bundle)
+        seed(src, port, with_variants=True)
     with job.step("openfoam"):
         if migrate:
             exercise_solver(job, port, "upgrade")
@@ -284,11 +318,27 @@ def rehearse(job, src):
         release("backup", "--repository", job.data / "restic")
         release("restore-check")
     with job.step("rollback"):
-        release("rollback")
+        # With the installed tool, as on the server: the bundle is gone there after an update. The
+        # version before opens a copy of every project first.
+        installed = root / "releases" / src.name
+        # A version that does not know chosen outlines builds the lip that failed here, so it finds a part
+        # more than was saved. That must not leave the operator without a way back.
+        red_id = seed(src, port, with_variants=True, red=True)
+        try:
+            release("rollback", tool=installed, stderr=sp.PIPE)
+        except sp.CalledProcessError as error:
+            message = (error.stderr or b"").decode(errors="replace")
+            print(message, flush=True)
+            # Only the deliberately broken lip in this disposable lab may change part count.
+            affected = re.findall(r"project (\w+): \{'parts':", message)
+            if error.returncode != 1 or "rollback --accept-parts" not in message or affected != [red_id]:
+                raise
+            verify(bundle)
+            release("rollback", "--accept-parts", tool=installed)
         verify(old)
         if migrate:
             exercise_solver(job, port, "rollback")
-        release("rollback")
+        release("rollback", tool=installed)
         verify(bundle)
         if migrate:
             exercise_solver(job, port, "return")

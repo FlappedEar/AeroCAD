@@ -79,6 +79,28 @@ void InspectState::setDimensions(std::vector<Dimension> dimensions)
     changed();
 }
 
+void InspectState::transformSelections(model::PartId part, const core::Affine& transform)
+{
+    bool moved = false;
+    for (Dimension& dimension : m_dimensions) {
+        for (nlohmann::json* selection : {&dimension.a, &dimension.b}) {
+            if (!selection->is_object() || selection->value("part", nlohmann::json()) != part ||
+                !selection->contains("point"))
+                continue;
+            nlohmann::json& point = selection->at("point");
+            if (!point.is_array() || point.size() != 3 ||
+                !std::ranges::all_of(point, [](const auto& c) { return c.is_number(); }))
+                continue;
+            const core::Vec3 at =
+                transform.apply({point[0].get<double>(), point[1].get<double>(), point[2].get<double>()});
+            point = nlohmann::json::array({at.x, at.y, at.z});
+            moved = true;
+        }
+    }
+    if (moved)
+        changed();
+}
+
 nlohmann::json dimensionsToJson(const std::vector<Dimension>& dimensions)
 {
     Json list = Json::array();
@@ -120,15 +142,34 @@ void InspectState::changed()
 
 std::shared_ptr<const core::MeshBvh> InspectState::bvh(const std::shared_ptr<const core::TriangleMesh>& mesh)
 {
-    for (const auto& b : m_bvhCache)
-        if (&b->mesh() == mesh.get())
-            return b;
-    auto built = std::make_shared<const core::MeshBvh>(mesh);
-    m_bvhCache.insert(m_bvhCache.begin(), built);
-    constexpr std::size_t kCacheSize = 4;
-    if (m_bvhCache.size() > kCacheSize)
-        m_bvhCache.resize(kCacheSize);
-    return built;
+    const auto known = std::ranges::find(m_bvhCache, mesh.get(), [](const auto& tree) { return &tree->mesh(); });
+    if (known != m_bvhCache.end()) {
+        std::rotate(m_bvhCache.begin(), known, known + 1);
+        return m_bvhCache.front();
+    }
+    m_bvhCache.insert(m_bvhCache.begin(), std::make_shared<const core::MeshBvh>(mesh));
+    // Every part under the pointer is asked in turn, so a fixed small number of trees would build that
+    // of a big scan again for each point of a stroke. Their size counts; the newest always stays.
+    constexpr std::size_t kMaxTrees = 64;
+    constexpr std::size_t kMaxTriangles = 8'000'000;
+    std::size_t triangles = 0;
+    std::size_t kept = 0;
+    while (kept < std::min(m_bvhCache.size(), kMaxTrees)) {
+        triangles += m_bvhCache[kept]->mesh().triangleCount();
+        if (kept > 0 && triangles > kMaxTriangles)
+            break;
+        ++kept;
+    }
+    m_bvhCache.resize(kept);
+    return m_bvhCache.front();
+}
+
+void InspectState::forgetUnused(const model::Document& document)
+{
+    std::erase_if(m_bvhCache, [&](const auto& tree) {
+        const auto uses = [&](const auto& owner) { return owner.mesh.get() == &tree->mesh(); };
+        return std::ranges::none_of(document.parts(), uses) && std::ranges::none_of(m_denseCache, uses);
+    });
 }
 
 bool InspectState::closedMesh(const std::shared_ptr<const core::TriangleMesh>& mesh)

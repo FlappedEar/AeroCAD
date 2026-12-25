@@ -6,7 +6,9 @@
 #include <nlohmann/json.hpp>
 
 #include <cstdint>
+#include <map>
 #include <string>
+#include <vector>
 
 namespace aerocad::commands {
 
@@ -24,6 +26,9 @@ struct ProjectState {
     /// Opened from an autosave copy: unsaved until the next save.
     bool recovered = false;
     cad::VariantSet variants;
+    /// What the steps built on a scan made in each variant when it was last active: showing it again,
+    /// also from a saved project, must not fit its surfaces anew.
+    std::map<cad::VariantId, std::vector<cad::Design::StoredResult>> results;
     /// View state (camera) of the last save / open, opaque JSON from the UI.
     nlohmann::json view = nlohmann::json::object();
     /// Written into project files ("AeroCAD 0.1.0"); set by the application.

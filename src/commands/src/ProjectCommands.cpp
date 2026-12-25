@@ -70,6 +70,20 @@ void storeDimensions(const CommandContext& ctx, Json& view)
         view.erase("dimensions");
 }
 
+/// Keeps the scan surfaces of the active variant before another one is shown.
+void keepResults(ProjectState& p, const cad::Design& d)
+{
+    p.results[p.variants.active()] = d.currentResults();
+}
+
+/// Offers them to the design, which is about to show the active variant.
+void useResults(const ProjectState& p, cad::Design& d)
+{
+    if (const auto kept = p.results.find(p.variants.active()); kept != p.results.end())
+        for (const auto& result : kept->second)
+            d.seedResult(result);
+}
+
 /// Collects the current session as project data.
 project::ProjectData snapshot(CommandContext& ctx)
 {
@@ -91,6 +105,17 @@ project::ProjectData snapshot(CommandContext& ctx)
         data.timelineParts.push_back(std::move(t));
     data.design = ctx.design->state();
     data.timelineResults = ctx.design->currentResults();
+    std::set<std::pair<cad::FeatureId, std::string>> stored;
+    for (const auto& result : data.timelineResults)
+        stored.emplace(result.feature, result.key);
+    for (const auto& variant : p.variants.variants()) {
+        const auto kept = p.results.find(variant.id);
+        if (variant.id == p.variants.active() || kept == p.results.end())
+            continue;
+        for (const auto& result : kept->second)
+            if (stored.emplace(result.feature, result.key).second)
+                data.timelineResults.push_back(result);
+    }
     data.variants = p.variants;
     data.view = p.view;
     storeDimensions(ctx, data.view);
@@ -108,12 +133,18 @@ void applyProject(CommandContext& ctx, project::ProjectData data)
     for (auto& part : data.parts)
         ctx.document.addPart(std::move(part));
     std::vector<std::pair<model::PartId, std::shared_ptr<const core::TriangleSet>>> selections;
+    cad::FeatureId nextId = data.design.nextId;
+    for (const auto& variant : data.variants.variants())
+        nextId = std::max(nextId, variant.state.nextId);
     for (auto& t : data.timelineParts) {
         ctx.document.reserveIds(t.id); // also ids of parts that are not regenerated now
+        if (cad::featureOfBody(t.feature) >= nextId)
+            continue; // of something undone before the project was saved: the next feature is another one
         if (t.selection)
             selections.emplace_back(t.id, t.selection);
         d.setPartInfo(t.feature, t.id, std::move(t.name), t.visible, std::move(t.color));
     }
+    std::map<cad::VariantId, std::vector<cad::Design::StoredResult>> results;
     for (auto& r : data.timelineResults) {
         // Fit reports saved before CAD-85 lack the requested tolerance and the
         // approximation warning: those features are fitted again instead of reused.
@@ -121,6 +152,12 @@ void applyProject(CommandContext& ctx, project::ProjectData data)
         if (report.is_object() && report.contains("fit") && report["fit"].is_object() &&
             !report["fit"].contains("tolerance"))
             continue;
+        // The file does not say whose they are. They are kept until the variant is shown.
+        for (const auto& variant : data.variants.variants())
+            if (variant.id != data.variants.active() &&
+                std::ranges::find(variant.state.features, r.feature, &cad::Feature::id) !=
+                    variant.state.features.end())
+                results[variant.id].push_back(r);
         d.seedResult(std::move(r));
     }
     d.restore(std::move(data.design));
@@ -141,6 +178,7 @@ void applyProject(CommandContext& ctx, project::ProjectData data)
     if (ctx.importStage != nullptr)
         ctx.importStage->clear();
     p.variants = std::move(data.variants);
+    p.results = std::move(results);
     p.view = std::move(data.view);
     if (ctx.inspect != nullptr) {
         // Analyses belong to the project shown: a new or opened one starts without any.
@@ -336,21 +374,29 @@ template <typename Fn> void variantChange(CommandContext& ctx, const std::string
     cad::Design* dp = &d;
     ctx.undoStack.push({label,
                         [pp, dp, &doc, beforeVariants, beforeDesign]() {
+                            keepResults(*pp, *dp);
                             pp->variants = beforeVariants;
+                            useResults(*pp, *dp);
                             dp->restore(beforeDesign);
                             dp->syncDocument(doc);
                         },
                         [pp, dp, &doc, afterVariants, afterDesign]() {
+                            keepResults(*pp, *dp);
                             pp->variants = afterVariants;
+                            useResults(*pp, *dp);
                             dp->restore(afterDesign);
                             dp->syncDocument(doc);
                         }});
 }
 
-void activate(cad::VariantSet& vs, cad::Design& d, cad::VariantId id)
+void activate(ProjectState& p, cad::Design& d, cad::VariantId id)
 {
-    if (id != vs.active())
-        d.restore(vs.activate(id, d.state()));
+    if (id == p.variants.active())
+        return;
+    keepResults(p, d);
+    cad::Design::State state = p.variants.activate(id, d.state());
+    useResults(p, d);
+    d.restore(std::move(state));
 }
 
 /// Differences between two design states, for variant.compare.
@@ -429,7 +475,7 @@ void registerVariantCommands(CommandRegistry& r)
               variantChange(ctx, "Duplicate Variant", [&](cad::VariantSet& vs, cad::Design& d) {
                   id = vs.add(params.value("name", std::string()), vs.stateOf(from, d.state()));
                   if (params.value("activate", true))
-                      activate(vs, d, id);
+                      activate(p, d, id);
               });
               Json out = variantsToJson(ctx);
               out["created"] = id;
@@ -445,7 +491,7 @@ void registerVariantCommands(CommandRegistry& r)
               const cad::Variant& v = requireVariant(p, params.at("variant"));
               const cad::VariantId id = v.id;
               variantChange(ctx, "Activate Variant " + v.name,
-                            [&](cad::VariantSet& vs, cad::Design& d) { activate(vs, d, id); });
+                            [&](cad::VariantSet&, cad::Design& d) { activate(p, d, id); });
               return variantsToJson(ctx);
           });
 
@@ -465,7 +511,7 @@ void registerVariantCommands(CommandRegistry& r)
                   throw CommandError("No other variant to switch to; create one with variant.create");
               const std::string name = p.variants.find(target)->name;
               variantChange(ctx, "Activate Variant " + name,
-                            [&](cad::VariantSet& vs, cad::Design& d) { activate(vs, d, target); });
+                            [&](cad::VariantSet&, cad::Design& d) { activate(p, d, target); });
               return variantsToJson(ctx);
           });
 

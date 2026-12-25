@@ -6231,3 +6231,17 @@ TEST_CASE("Design commands: a newly picked reference replaces the old one when a
     run(s, "feature.edit", {{"id", pull}, {"params", {{"to", {{"offset", 9}}}}}});
     CHECK(params(pull).at("to") == Json{{"plane", "XY"}, {"offset", 9}});
 }
+
+TEST_CASE("Design commands: an edge added to an earlier fillet is found on the body of that step", "[commands][cad]")
+{
+    commands::Session s;
+    const auto body = run(s, "feature.box", {{"size", {40, 20, 20}}}).at("id").get<std::uint64_t>();
+    const Json f = run(s, "feature.fillet",
+                       {{"body", body}, {"edges", Json::array({{{"point", {0, 0, 10}}}})}, {"radius", 2}});
+    run(s, "feature.box", {{"corner", {40, 5, 5}}, {"size", {60, 10, 10}}, {"operation", "join"}});
+    Json edges = f.at("params").at("edges");
+    edges.push_back(Json{{"point", {40, 0, 10}}});
+    run(s, "feature.edit", {{"id", f.at("id")}, {"params", {{"edges", edges}}}});
+    const double loss = (4 - std::numbers::pi) * 20; // of one edge
+    CHECK(s.design().bodies().at(body).shape.volume() == Approx(16000 + 6000 - 2 * loss));
+}

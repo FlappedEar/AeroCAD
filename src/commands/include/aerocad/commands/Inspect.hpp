@@ -4,6 +4,7 @@
 // commands (inspect.*) so that an AI agent can drive them like the user.
 #pragma once
 
+#include "aerocad/core/Align.hpp"
 #include "aerocad/core/MeshQuery.hpp"
 #include "aerocad/core/MeshSection.hpp"
 #include "aerocad/model/Part.hpp"
@@ -16,6 +17,10 @@
 #include <memory>
 #include <string>
 #include <vector>
+
+namespace aerocad::model {
+class Document;
+}
 
 namespace aerocad::commands {
 
@@ -81,14 +86,18 @@ public:
     std::uint64_t addDimension(Dimension dimension);
     bool removeDimension(std::uint64_t id);
     void setDimensions(std::vector<Dimension> dimensions);
+    /// Takes the selections on a part along when the whole part is moved, turned or scaled.
+    void transformSelections(model::PartId part, const core::Affine& transform);
 
     /// Called after every change.
     void setListener(Listener listener) { m_listener = std::move(listener); }
     [[nodiscard]] std::uint64_t revision() const { return m_revision; }
 
-    /// Spatial index of a mesh, cached for the last few meshes (index building is the
+    /// Spatial index of a mesh, cached for the meshes used last (index building is the
     /// expensive part of repeated measurements on large scans).
     [[nodiscard]] std::shared_ptr<const core::MeshBvh> bvh(const std::shared_ptr<const core::TriangleMesh>& mesh);
+    /// Drops the cached indices of meshes that the document no longer has: they keep them in memory.
+    void forgetUnused(const model::Document& document);
 
     /// A dense triangulation of an exact shape (linear deflection `deflection` mm), cached
     /// for the last few shapes: distances to a B-rep part are measured on it rather than on

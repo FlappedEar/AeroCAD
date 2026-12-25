@@ -83,6 +83,9 @@ public:
     [[nodiscard]] static nlohmann::json identity();
 
 private:
+    /// Carries out one request; it throws when that fails.
+    [[nodiscard]] Frame answer(const nlohmann::json& r);
+
     struct Geometry {
         std::shared_ptr<const core::TriangleMesh> mesh;
         std::vector<core::Vec3> segments;
@@ -123,6 +126,7 @@ private:
     /// Work on a thread. It only touches `work`, the atomics, `fitted`, `imported` and `error`; the
     /// last three belong to the main thread once `running` is false.
     struct Task {
+        cad::VariantId variant = 0; ///< The active one when it was started.
         std::string command;
         nlohmann::json params;
         std::string fitKey; ///< What was fitted, see commands::PreparedFit.
@@ -176,6 +180,7 @@ private:
     [[nodiscard]] nlohmann::json surfaceUnder(cad::FeatureId id);
     [[nodiscard]] nlohmann::json face(const nlohmann::json& request);
     [[nodiscard]] nlohmann::json pick(const nlohmann::json& ray, const std::optional<core::CutPlane>& cut);
+    [[nodiscard]] nlohmann::json followed(nlohmann::json selection) const;
     [[nodiscard]] nlohmann::json measure(const nlohmann::json& picks, const std::optional<core::CutPlane>& cut);
 
     commands::Session m_session;

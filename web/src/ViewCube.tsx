@@ -58,6 +58,7 @@ export function ViewCube({ view, cube }: { view: RefObject<View | null>; cube: R
   const move = (e: PointerEvent) => {
     const from = drag.current;
     if (!from) return;
+    if (!(e.buttons & 1)) return void (drag.current = null); // released where the cube did not see it
     const [dx, dy] = [e.clientX - from.x, e.clientY - from.y];
     if (!from.moved && Math.hypot(dx, dy) < 4) return;
     // Only now: a captured pointer would take the click away from the button.

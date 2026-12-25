@@ -403,3 +403,55 @@ TEST_CASE("A fit computed ahead of time is used by the fit command (CAD-259)", "
     run(session, "selection.clear", {{"id", source}});
     CHECK_FALSE(commands::prepareFit(session.document(), session.design(), "surface.fit_selection", selectionParams));
 }
+
+TEST_CASE("A parameter that a scan step does not use does not fit the scan again", "[commands][surface-timeline]")
+{
+    commands::Session session;
+    const auto source = sheet(session);
+    const Json fit = run(session, "surface.fit_selection", {{"id", source}, {"tolerance", 0.1}, {"method", "plane"}});
+    const Json offset = run(session, "surface.offset", {{"id", fit.at("id")}, {"distance", 2}});
+    const auto offsetPart = offset.at("id").get<model::PartId>();
+    const auto runs = session.design().evaluatorRuns();
+
+    run(session, "parameter.set", {{"name", "width"}, {"expression", "30 mm"}});
+    run(session, "parameter.set", {{"name", "width"}, {"expression", "42 mm"}});
+    CHECK(session.design().evaluatorRuns() == runs);
+
+    // A step that uses the parameter still follows it, also through another one, and only that step.
+    run(session, "parameter.set", {{"name", "gap"}, {"expression", "width / 10"}});
+    run(session, "feature.edit", {{"id", offset.at("feature")}, {"params", {{"distance", "gap"}}}});
+    CHECK(session.document().part(offsetPart)->mesh->bounds().max.z == Approx(4.2).margin(0.001));
+    const auto used = session.design().evaluatorRuns();
+    run(session, "parameter.set", {{"name", "width"}, {"expression", "50 mm"}});
+    CHECK(session.document().part(offsetPart)->mesh->bounds().max.z == Approx(5).margin(0.001));
+    CHECK(session.design().evaluatorRuns() == used + 1);
+}
+
+TEST_CASE("A reopened project keeps the fitted surfaces of its inactive variants", "[commands][surface-timeline][variants]")
+{
+    commands::Session session;
+    const auto source = sheet(session);
+    const Json fit = run(session, "surface.fit_selection", {{"id", source}, {"tolerance", 0.1}, {"method", "plane"}});
+    run(session, "variant.create");
+    // The step of both variants with another result, and one that only B has.
+    run(session, "feature.edit", {{"id", fit.at("feature")}, {"params", {{"tolerance", 0.2}}}});
+    run(session, "surface.fit_selection", {{"id", source}, {"tolerance", 0.3}, {"method", "plane"}});
+    run(session, "variant.activate", {{"variant", "A"}});
+    const auto path = std::filesystem::temp_directory_path() /
+                      ("aerocad_variant_fit_" + std::to_string(std::random_device{}()) + ".aerocad");
+    run(session, "project.save", {{"path", core::pathToUtf8(path)}});
+
+    commands::Session reopened;
+    run(reopened, "project.open", {{"path", core::pathToUtf8(path)}});
+    // A save that never showed B must not drop its results either.
+    run(reopened, "project.save", {{"path", core::pathToUtf8(path)}});
+    commands::Session again;
+    run(again, "project.open", {{"path", core::pathToUtf8(path)}});
+    std::filesystem::remove(path);
+    const auto runs = again.design().evaluatorRuns();
+    run(again, "variant.activate", {{"variant", "B"}});
+    CHECK(again.design().features().size() == 2);
+    CHECK(again.design().evaluatorRuns() == runs);
+    run(again, "variant.activate", {{"variant", "A"}});
+    CHECK(again.design().evaluatorRuns() == runs);
+}

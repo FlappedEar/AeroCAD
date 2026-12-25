@@ -13,7 +13,9 @@ const snapshot = (name: string, value: unknown) =>
 const previous = (name: string) => JSON.parse(readFileSync("/bridge/" + name + ".json", "utf8"));
 
 function design({ id, name, parts, bounds, timeline }: Project) {
-  return { id, name, parts, bounds, timeline };
+  // M4 omits the support of a sketch. A box has no support on either version.
+  const features = timeline.features.map(f => ({ ...f, over: f.over ?? null }));
+  return { id, name, parts, bounds, timeline: { ...timeline, features } };
 }
 
 async function addDeflector(page: Page, project: Project) {
@@ -34,7 +36,10 @@ async function addDeflector(page: Page, project: Project) {
 test("completed M4 run and saved variants across upgrade and rollback", async ({ app, browser, server }) => {
   test.setTimeout(420_000);
   const projects = (await (await app.request.get("/api/v1/projects")).json()).projects;
-  const { id } = projects.find((p: { name: string }) => p.name === "Upgrade fixture");
+  const fixtures = projects.filter((p: { name: string }) => p.name === "Upgrade fixture");
+  expect(fixtures).toHaveLength(1);
+  const { id } = fixtures[0];
+  if (phase !== "seed") expect(id).toBe(previous("A").id);
   const path = "/api/v1/projects/" + id;
   const url = "/#/project/" + id;
   let page = app;
@@ -76,6 +81,7 @@ test("completed M4 run and saved variants across upgrade and rollback", async ({
     expect(design(saved)).toEqual(design(previous("B")));
     expect(await inventory()).toEqual(previous("runs"));
     if (phase === "rollback") return; // M4 has no variant selector. Never save over the M6 file.
+    expect(saved.timeline).toEqual(previous("B").timeline);
     expect(saved.variants).toEqual(previous("B").variants);
     for (const [label, expected] of [["M4 original", previous("legacy")], ["M6 assembly", previous("assembly")]]) {
       const actual = await get("/simulations/" + expected.run.id);

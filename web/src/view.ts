@@ -160,9 +160,8 @@ export class View {
   private kept: Line[] = [];
 
   constructor(private readonly host: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    this.renderer = new THREE.WebGLRenderer({ antialias: !drawnBySoftware(), alpha: true });
     this.renderer.localClippingEnabled = true;
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.marks.classList.add("marks");
     host.prepend(this.renderer.domElement, this.marks); // under the overlays
 
@@ -178,6 +177,8 @@ export class View {
     this.fit(null, HOME);
     const observer = new ResizeObserver(() => this.resize());
     observer.observe(host);
+    // A window that goes to another monitor keeps its size, but not its pixels. Safari cannot tell.
+    try { observer.observe(this.renderer.domElement, { box: "device-pixel-content-box" }); } catch { /* at the next change of size */ }
     this.stop.signal.addEventListener("abort", () => observer.disconnect());
     this.resize();
     this.listen();
@@ -998,6 +999,8 @@ export class View {
   private listen() {
     const element = this.renderer.domElement;
     const options = { signal: this.stop.signal };
+    // three.js brings everything back but does not draw, and the canvas is empty.
+    element.addEventListener("webglcontextrestored", () => this.resize(), options);
     type Drag = { button: number; x: number; y: number; pivot: THREE.Vector3 | null; move: Move | null };
     let drag: Drag | null = null;
     /** The left button is drawing on the board. */
@@ -1083,6 +1086,7 @@ export class View {
       "pointermove",
       (e) => {
         if (fingers.has(e.pointerId)) fingers.set(e.pointerId, at(e));
+        if (drag && e.pointerType === "mouse" && !e.buttons) cancel(e);
         if (pinch && fingers.size === 2) {
           const now = between();
           this.zoom(pinch.apart / now.apart, pinch.pivot);
@@ -1165,6 +1169,8 @@ export class View {
         fingers.delete(e.pointerId);
         // The finger that stays does nothing until it is lifted too: it would turn the view by accident.
         if (!fingers.size) pinch = null;
+        // A mouse tells only that its last button was released, and that may be another one.
+        if (drag && drag.button !== e.button && e.pointerType === "mouse") return cancel(e);
         if (drag?.button !== e.button) return;
         const { pivot } = drag;
         drag = null;
@@ -1252,6 +1258,7 @@ export class View {
   private resize() {
     const { clientWidth: width, clientHeight: height } = this.host;
     if (!width || !height) return;
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); // another one after a zoom of the browser
     this.renderer.setSize(width, height);
     this.camera.aspect = width / height;
     this.draw(); // now, or the resized canvas is empty for one frame
@@ -1316,11 +1323,13 @@ export class View {
         const at = seen(toWorld(plane, p));
         return at.z <= limit ? pixel(at) : null;
       };
-      for (const { points, kind } of this.drawing.paths) {
+      // In the dark theme a light curve on a light model needs an edge; all of them are below all curves.
+      for (const below of [true, false]) for (const { points, kind } of this.drawing.paths) {
+        if (below && kind.startsWith("axis")) continue;
         const drawn = shape("polyline", {});
         // What is behind the eye is left out.
         drawn.setAttribute("points", points.flatMap((p) => place(p)?.map((v) => v.toFixed(1)).join() ?? []).join(" "));
-        drawn.setAttribute("class", `curve ${kind}`);
+        drawn.setAttribute("class", below ? "casing" : `curve ${kind}`);
         shapes.push(drawn);
       }
       for (const { at, kind } of this.drawing.dots) {
@@ -1414,6 +1423,15 @@ function shape(name: string, attributes: Record<string, number>, text = "") {
   for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value.toFixed(1));
   element.textContent = text;
   return element;
+}
+
+/** Whether the processor draws instead of a graphics card. Smooth edges make it several times slower there. */
+function drawnBySoftware() {
+  const gl = document.createElement("canvas").getContext("webgl2");
+  const names = gl?.getExtension("WEBGL_debug_renderer_info");
+  const name = gl && names ? String(gl.getParameter(names.UNMASKED_RENDERER_WEBGL)) : "";
+  gl?.getExtension("WEBGL_lose_context")?.loseContext(); // a page has only a few
+  return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(name);
 }
 
 /** What a part is drawn with. `geometry` can bring more attributes. */

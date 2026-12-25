@@ -13,6 +13,7 @@
 #include "aerocad/geometry/Offset.hpp"
 #include "aerocad/geometry/RegionFit.hpp"
 #include "aerocad/geometry/Shape.hpp"
+#include "aerocad/geometry/Sketch.hpp"
 #include "aerocad/geometry/SurfaceFit.hpp"
 #include "aerocad/geometry/Tessellation.hpp"
 #include "aerocad/geometry/Transform.hpp"
@@ -25,6 +26,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -106,7 +108,8 @@ const cad::SketchResult& requireSketch(CommandContext& ctx, const Json& id)
     return it->second;
 }
 
-/// The sketch's closed profiles (all, or the given indices).
+/// The sketch's closed profiles: all, those around the given points of the sketch, or the given indices.
+/// An index means another profile as soon as one is drawn before it, a point does not.
 std::vector<geometry::Shape> sketchOutlines(const cad::SketchResult& sk, const Json& params)
 {
     std::vector<geometry::Shape> outlines;
@@ -117,6 +120,20 @@ std::vector<geometry::Shape> sketchOutlines(const cad::SketchResult& sk, const J
                 throw CommandError("Sketch " + sk.name + " has no profile " + std::to_string(index));
             outlines.push_back(sk.geometry.profiles[index]);
         }
+    } else if (params.contains("points")) {
+        std::set<std::size_t> chosen; // two points may have come into one outline
+        for (const auto& at : params.at("points")) {
+            const core::Vec3 point = sk.plane.toWorld({at.at(0).get<double>(), at.at(1).get<double>()});
+            const auto& all = sk.geometry.profiles;
+            const auto found = std::ranges::find_if(
+                all, [&](const geometry::Shape& profile) { return geometry::faceContains(profile, point); });
+            if (found == all.end())
+                throw CommandError("Sketch " + sk.name + " has no closed profile around the point " + at.dump() +
+                                   ". Choose the outline again");
+            chosen.insert(static_cast<std::size_t>(found - all.begin()));
+        }
+        for (const std::size_t index : chosen)
+            outlines.push_back(sk.geometry.profiles[index]);
     } else {
         outlines = sk.geometry.profiles;
     }
@@ -162,6 +179,16 @@ double positive(const cad::Design& d, const Json& params, const char* key)
     if (!(v > 0.0))
         throw CommandError(std::string(key) + " must be positive");
     return v;
+}
+
+/// The outlines of a sketch by points inside them.
+Json outlinePointsSchema()
+{
+    return Json{{"type", "array"},
+                {"minItems", 1},
+                {"items", {{"type", "array"}, {"items", {{"type", "number"}}}, {"minItems", 2}, {"maxItems", 2}}},
+                {"description", "In place of `profiles`: a point [x, y] of the sketch inside each. Stays right when "
+                                "the sketch is edited."}};
 }
 
 /// A number or an expression with user parameters.
@@ -1541,9 +1568,8 @@ void registerSurfaceCommands(CommandRegistry& r)
                  {{"type", "integer"},
                   {"minimum", 0},
                   {"maximum", 50},
-                  {"description", "Where a smooth region is split into several patches, each is fit to this many "
-                                  "rings of triangles past its seam so the patches meet with matching tangents. "
-                                  "0: fit each patch alone. Default 6."}}},
+                  {"description", "Rings of triangles past its seam that each patch of a smooth region is fit to, so "
+                                  "patches meet with matching tangents. 0: each alone. Default 6."}}},
                 {"name", {{"type", "string"}, {"description", "Name of the new part."}}}},
                {"id"}),
            true},
@@ -1553,15 +1579,15 @@ void registerSurfaceCommands(CommandRegistry& r)
     r.add({"surface.trim_by_sketch", "Trim surface by sketch",
            "Projects the closed profiles of a sketch onto a curved surface part along the sketch normal and keeps "
            "the part of the surface inside them (keep: inside, default) or outside, as a new surface part that "
-           "lies exactly on the original surface. Typical use: fit a surface to a scan (surface.fit_selection), "
-           "sketch the outline of a part over it (sketch.create with surface: {part}), trim, then thicken "
-           "(surface.thicken) into a solid that follows the scan, e.g. an aileron or a flap.",
+           "lies exactly on the original surface. Typical use: surface.fit_selection, sketch.create with "
+           "surface: {part}, trim, then surface.thicken into a solid that follows the scan.",
            objectSchema({{"id", idParam()},
                          {"sketch", {{"type", "integer"}, {"minimum", 1}, {"description", "Sketch feature id."}}},
                          {"profiles",
                           {{"type", "array"},
                            {"items", {{"type", "integer"}, {"minimum", 0}}},
                            {"description", "Profile indices (sketch.profiles); default all."}}},
+                         {"points", outlinePointsSchema()},
                          {"keep", {{"type", "string"}, {"enum", {"inside", "outside"}},
                                    {"description", "Keep the surface inside the profiles (default) or outside them."}}},
                          {"extend",
@@ -1576,11 +1602,11 @@ void registerSurfaceCommands(CommandRegistry& r)
               return addSurfaceStep(ctx, "trim_by_sketch", params, "Trim surface");
           });
     r.add({"surface.part_from_sketch", "Part on surface",
-           "One step from a sketch outline to a solid part that follows a curved surface or scan, e.g. an aileron "
-           "or flap drawn over a scanned wing: the outline is projected onto the surface along the sketch normal, "
+           "One step from a sketch outline to a solid part that follows a curved surface or scan: the "
+           "outline is projected onto the surface along the sketch normal, "
            "the surface inside it is cut out and thickened. On a scan (mesh) a smooth surface is first fitted to "
-           "the area under the outline, so no region selection or separate fit is needed. The edges follow the "
-           "sketch outline exactly. The sketch should be made with sketch.create surface: {part}; that part is "
+           "the area under the outline. The edges follow the sketch outline exactly. The "
+           "sketch should be made with sketch.create surface: {part}; that part is "
            "used unless `id` is given.",
            objectSchema({{"sketch", {{"type", "integer"}, {"minimum", 1}, {"description", "Sketch feature id."}}},
                          {"id", idParam()},
@@ -1595,9 +1621,10 @@ void registerSurfaceCommands(CommandRegistry& r)
                           {{"type", "array"},
                            {"items", {{"type", "integer"}, {"minimum", 0}}},
                            {"description", "Profile indices (sketch.profiles); default all."}}},
+                         {"points", outlinePointsSchema()},
                          {"tolerance",
-                          {{"type", "number"}, {"exclusiveMinimum", 0}, {"description", "Fit tolerance (scan), mm. Default 0.25. On a noisy scan the fit also counts as within it "
-                                           "when what is left is the scan's own noise (fit.scanNoise, fit.withinScanNoise)."}}},
+                          {{"type", "number"}, {"exclusiveMinimum", 0}, {"description", "Fit tolerance (scan), mm. Default 0.25. Only the scan's own "
+                                           "noise may exceed it (fit.scanNoise, fit.withinScanNoise)."}}},
                          {"ridge_height", shapeParam("Shaping (scan only): ridge standing on the outer surface, mm.")},
                          {"ridge_position", shapeParam("0..1 across the part, default 0.5.")},
                          {"ridge_width", shapeParam("Ridge base width, mm; 0 (default): the whole part.")},
@@ -1625,28 +1652,27 @@ void registerSurfaceCommands(CommandRegistry& r)
                           {{"type", "array"},
                            {"items", {{"type", "integer"}, {"minimum", 0}}},
                            {"description", "Profile indices (sketch.profiles); default all."}}},
+                         {"points", outlinePointsSchema()},
                          {"tolerance",
-                          {{"type", "number"}, {"exclusiveMinimum", 0}, {"description", "Fit tolerance (scan), mm. Default 0.25. On a noisy scan the fit also counts as within it "
-                                           "when what is left is the scan's own noise (fit.scanNoise, fit.withinScanNoise)."}}},
+                          {{"type", "number"}, {"exclusiveMinimum", 0}, {"description", "Fit tolerance (scan), mm. Default 0.25. Only the scan's own "
+                                           "noise may exceed it (fit.scanNoise, fit.withinScanNoise)."}}},
                          {"rootFillet",
                           {{"type", Json::array({"number", "string"})},
                            {"minimum", 0},
-                           {"description", "Radius of the fillet where the fin meets the surface, mm; 0 (default) for none. At most twice the thickness; when it does not fit, a smaller one is used and a warning says so."}}},
+                           {"description", "Radius of the fillet where the fin meets the surface, mm; 0 (default) for none. At most twice the thickness; smaller, with a warning, where it does not fit."}}},
                          {"count",
                           {{"type", Json::array({"integer", "string"})},
                            {"minimum", 1},
                            {"maximum", 20},
-                           {"description", "Number of fins, e.g. 2 for a stacked pair of canards (default 1). The copies "
-                                           "are spaced along the sketch normal, each with its root set on the surface "
-                                           "where it lands."}}},
+                           {"description", "Number of fins (default 1), e.g. 2 for a stacked pair of canards. Each "
+                                           "root is set on the surface where it lands."}}},
                          {"spacing",
                           {{"type", Json::array({"number", "string"})},
                            {"description", "Distance between the fins along the sketch normal, mm (default 40; negative "
                                            "for the other side)."}}},
                          {"mirror",
                           {{"type", "boolean"},
-                           {"description", "Also make the fins on the other side: mirrored in the symmetry plane, each "
-                                           "set on the surface there (default false)."}}},
+                           {"description", "Also mirrored in the symmetry plane, on the surface there (default false)."}}},
                          {"mirrorPlane",
                           {{"description", "auto (default: the scan's own symmetry plane, e.g. a car's centre plane), "
                                            "yz / xz / xy (world planes through the origin) or {point, normal}."}}},
@@ -1657,9 +1683,9 @@ void registerSurfaceCommands(CommandRegistry& r)
               return addSurfaceFeature(ctx, "fin_on_surface", params, "Fin on surface");
           });
     r.add({"surface.offset", "Offset surface",
-           "Adds a copy of a surface part moved by a distance along its normal (negative: against it), for "
-           "example a clearance surface that keeps 2 mm off a body. The fitted base surface's normal points to "
-           "the side the mesh triangles face (usually outward).",
+           "Adds a copy of a surface part moved by a distance along its normal (negative: against it), "
+           "e.g. for a clearance of 2 mm. Its normal points where "
+           "the mesh triangles face (usually outward).",
            objectSchema({{"id", idParam()},
                          {"distance", {{"type", "number"}, {"description", "Offset in mm along the normal; not 0."}}},
                          {"name", {{"type", "string"}, {"description", "Name of the new part."}}}},

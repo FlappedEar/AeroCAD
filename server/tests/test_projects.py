@@ -13,6 +13,7 @@ import threading
 import time
 from dataclasses import replace
 from pathlib import Path
+from urllib.parse import unquote
 
 import pytest
 from conftest import REPO, SCAN
@@ -23,7 +24,7 @@ from aerocad_server.actions import Action, to_command
 from aerocad_server.errors import ApiError
 from aerocad_server.sessions import Sessions
 from aerocad_server.store import Store
-from aerocad_server.worker import PROTOCOL, WorkerFailed
+from aerocad_server.worker import PROTOCOL, WorkerFailed, WorkerLost
 
 
 def read_mesh(response):
@@ -1390,6 +1391,22 @@ def test_events_tell_other_tabs(api):
         assert tab.receive_json() == {"type": "session_lost"}
 
 
+def test_a_loss_noticed_by_a_request_is_told_to_every_tab(api, monkeypatch):
+    state = api.with_scan()
+    id, part = state["id"], state["parts"][0]["id"]
+    with api.events(id) as one, api.events(id) as two:
+        assert one.receive_json()["revision"] == two.receive_json()["revision"] == 1
+
+        async def request(*_, **__):
+            raise WorkerLost("The worker ended")
+
+        # The request notices it before the task that watches the process does.
+        monkeypatch.setattr(api.http.app.state.sessions.open[id].worker, "request", request)
+        lost = api.command(id, 1, action="rename", part=part, name="New")
+        assert error(lost) == (503, "session_lost")
+        assert one.receive_json() == two.receive_json() == {"type": "session_lost"}
+
+
 @pytest.mark.parametrize(
     "command",
     [
@@ -2268,3 +2285,624 @@ def test_trim_by_sketch_uses_only_chosen_outlines_and_reopens(start):
     api.ok(api.save(id, 7))
     start.stop(api)
     assert start().get(id)["timeline"] == edit["timeline"]
+
+
+def test_an_edge_added_to_an_earlier_fillet_is_the_one_that_was_clicked(api):
+    id = api.create()["id"]
+    box = api.ok(add(api, id, 0, "box", size=[40, 20, 20]))["project"]["parts"][0]["body"]
+    made = api.ok(add(api, id, 1, "fillet", body=box, edges=[{"point": [0.0, 0.0, 10.0]}], radius=2))["project"]
+    fillet = made["timeline"]["features"][-1]
+    api.ok(add(api, id, 2, "box", corner=[40, 5, 5], size=[60, 10, 10], operation="join"))
+    edges = [*fillet["params"]["edges"], {"point": [40.0, 0.0, 10.0]}]
+    feature = {"type": "fillet", "params": {"body": box, "edges": edges, "radius": 2}}
+    edited = api.ok(api.command(id, 3, action="edit_feature", id=fillet["id"], feature=feature))["project"]
+    kept = edited["timeline"]["features"][1]["params"]["edges"]
+    # Relative to the body that the fillet works on (40 long), not to the finished one (100 long).
+    assert kept[1]["relative"] == pytest.approx([1.0, 0.0, 0.5], abs=1e-6)
+
+
+# Fails on 901ee562 because the surface jumps to x -9..-3. After a fix by points it uses points by itself.
+def test_a_trim_keeps_its_outline_when_another_is_drawn(start):
+    from aerocad_server.features import FEATURES
+
+    by_point = "points" in FEATURES["trim_by_sketch"].model_fields
+    chosen = {"points": [[6.0, 0.0]]} if by_point else {"profiles": [0]}
+    api = start()
+    state = api.with_scan()
+    id, scan = state["id"], state["parts"][0]["id"]
+    api.ok(api.command(id, 1, action="select_brush", view=FROM_ABOVE, path=[[0.5, 0.5]], radius=25.0))
+    api.ok(begin(api, id, 2, kind="smooth", part=scan, tolerance=0.5, method="plane"))
+    surface = ended(api, id)["task"]["result"]["id"]
+    sketch = api.ok(api.command(id, 3, action="create_sketch", on="XY"))["result"]["id"]
+    right = {"type": "rectangle", "corner": [3, -4], "width": 6, "height": 8}
+    left = {"type": "rectangle", "corner": [-9, -5], "width": 6, "height": 10}
+    api.ok(api.command(id, 4, action="add_curves", sketch=sketch, curves=[right]))
+    # Not with add(): the part of a trim is a parameter that is called id as well.
+    feature = {"type": "trim_by_sketch", "params": {"id": surface, "sketch": sketch, **chosen}}
+    made = api.ok(api.command(id, 5, action="add_feature", feature=feature))["project"]
+    step = made["timeline"]["features"][-1]["id"]
+    [before] = [p for p in made["parts"] if p["body"] == step]
+    assert before["bounds"]["min"][0] == pytest.approx(3, abs=0.05)
+    changed = api.ok(api.command(id, 6, action="add_curves", sketch=sketch, curves=[left]))["project"]
+    assert changed["timeline"]["features"][-1]["status"] == "ok"
+    [after] = [p for p in changed["parts"] if p["body"] == step]
+    for end in ("min", "max"):
+        assert after["bounds"][end][:2] == pytest.approx(before["bounds"][end][:2], abs=0.05)
+
+
+def test_verify_names_a_feature_that_this_engine_cannot_rebuild(start, settings):
+    """The body of the step before stays, so the number of parts does not tell."""
+    import hashlib
+    import zipfile
+
+    api = start()
+    id = api.create()["id"]
+    box = api.ok(add(api, id, 0, "box", size=[20, 10, 6]))["project"]["timeline"]["features"][0]["id"]
+    edges = [{"point": [10.0, 0.0, 6.0]}]
+    made = api.ok(add(api, id, 1, "fillet", body=box, edges=edges, radius=1))["project"]
+    assert [f["status"] for f in made["timeline"]["features"]] == ["ok", "ok"]
+    api.ok(api.save(id, 2))
+    start.stop(api)
+    assert asyncio.run(verify.verify(settings, settings.data))["ok"]
+
+    # Stands for an engine in which this fillet no longer works.
+    [file] = (settings.data / "projects" / id).iterdir()
+    with zipfile.ZipFile(file) as z:
+        entries = {name: z.read(name) for name in z.namelist()}
+    manifest = json.loads(entries["manifest.json"])
+    fillet = next(f for f in manifest["design"]["features"] if f["type"] == "fillet")
+    fillet["params"]["radius"] = 50
+    entries["manifest.json"] = json.dumps(manifest).encode()
+    with zipfile.ZipFile(file, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in entries.items():
+            z.writestr(name, data)
+    digest = hashlib.sha256(file.read_bytes()).hexdigest()
+    with contextlib.closing(sqlite3.connect(settings.data / "catalogue.sqlite")) as db, db:
+        db.execute("UPDATE revisions SET sha256 = ? WHERE project = ?", (digest, id))
+
+    result = asyncio.run(verify.verify(settings, settings.data))
+    assert not any("missing" in p or "changed" in p or "does not open" in p for p in result["problems"])
+    assert "fillet" in json.dumps(result).lower(), "nobody is told that a step of this project fails"
+
+
+def test_verify_takes_a_project_whose_step_no_longer_makes_its_body(start, settings):
+    """An engine with a new limit must not stop the update of the whole server. A lost part still does."""
+    api = start()
+    id = api.create()["id"]
+    api.ok(add(api, id, 0, "box", size=[20, 10, 6]))
+    api.ok(api.command(id, 1, action="set_parameter", name="width", expression="30"))
+    api.ok(add(api, id, 2, "box", size=["width", 10, 6]))
+    failing = api.ok(api.command(id, 3, action="remove_parameter", name="width"))["project"]
+    assert [f["status"] for f in failing["timeline"]["features"]] == ["ok", "error"]
+    assert len(failing["parts"]) == 1
+    api.ok(api.save(id, 4))
+    other = api.create()["id"]
+    api.ok(add(api, other, 0, "box", size=[20, 10, 6]))
+    api.ok(api.save(other, 1))
+    start.stop(api)
+
+    def saved_with(project, parts):
+        with contextlib.closing(sqlite3.connect(settings.data / "catalogue.sqlite")) as db, db:
+            summary = json.dumps({"parts": parts, "triangles": 24})
+            db.execute("UPDATE revisions SET summary = ? WHERE project = ?", (summary, project))
+
+    saved_with(id, 2)  # as if the second box had worked in the version before
+    result = asyncio.run(verify.verify(settings, settings.data))
+    assert result["ok"], result
+    assert any("1 of 2 saved parts" in line for line in result["failing"])
+    saved_with(other, 2)
+    result = asyncio.run(verify.verify(settings, settings.data))
+    assert not result["ok"] and other in result["problems"][0]
+
+
+def test_a_lost_catalogue_does_not_delete_the_uploaded_scans(start, settings):
+    api = start()
+    id = api.with_scan()["id"]
+    api.ok(api.save(id, 1))
+    start.stop(api)
+    assert len(list(settings.data.glob("**/dome_scan.stl"))) == 1
+    for file in settings.data.glob("catalogue.sqlite*"):
+        file.unlink()
+    # Refusing to start is as good as starting without deleting anything.
+    with contextlib.suppress(RuntimeError):
+        start()
+    assert len(list(settings.data.glob("**/dome_scan.stl"))) == 1, "the original scan was deleted"
+    assert list(settings.data.glob("**/*.aerocad")), "the saved revision was deleted"
+
+
+def test_a_sketch_on_a_face_stays_on_it_when_the_body_grows(api):
+    id = api.create()["id"]
+    made = api.ok(add(api, id, 0, "box", size=[20, 20, 20]))["project"]
+    box = made["parts"][0]["body"]
+    face = {"body": box, "point": [18.0, 10.0, 20.0]}  # the top, near the side x = 20
+    number = api.ok(api.command(id, 1, action="create_sketch", on=face))["result"]["id"]
+    feature = {"type": "box", "params": {"size": [20, 20, 60]}}
+    api.ok(api.command(id, 2, action="edit_feature", id=box, feature=feature))
+    url = f"/api/v1/projects/{id}/sketches/{number}"
+    plane = read_mesh(api.http.get(url, params={"revision": 3}))[0]["plane"]
+    assert plane["normal"] == pytest.approx([0, 0, 1])
+    assert plane["origin"] == pytest.approx([10, 10, 60])
+
+
+def test_a_chosen_edge_is_recognised_after_an_earlier_dimension_changed(api):
+    id = api.create()["id"]
+    box = api.ok(add(api, id, 0, "box", size=[20, 20, 20]))["project"]["parts"][0]["body"]
+    made = api.ok(add(api, id, 1, "fillet", body=box, edges=[{"point": [20.0, 0.0, 10.0]}], radius=2))["project"]
+    fillet = made["timeline"]["features"][-1]
+    feature = {"type": "box", "params": {"size": [60, 20, 20]}}
+    api.ok(api.command(id, 2, action="edit_feature", id=box, feature=feature))
+
+    def pick(origin):
+        body = {
+            "expectedRevision": 3,
+            "kind": "edge",
+            "origin": origin,
+            "direction": [0.0, 1.0, 0.0],
+            "before": fillet["id"],
+            "among": fillet["params"]["edges"],
+        }
+        return api.ok(api.http.post(f"/api/v1/projects/{id}/pick", json=body))
+
+    hit = pick([59.9, -50.0, 10.0])
+    assert hit["point"] == pytest.approx([60.0, 0.0, 10.0])
+    assert hit["same"] == [0]
+    # The edges near the old point are other ones: a click must add them, not remove the chosen one.
+    assert pick([30.0, -50.0, 19.9])["same"] == []
+    assert pick([30.0, -50.0, 0.1])["same"] == []
+
+
+def test_parameters_can_be_repaired_one_by_one_after_a_removal(api):
+    id = api.create()["id"]
+    for revision, (name, expression) in enumerate([("a", "10"), ("b", "a * 2"), ("c", "a * 3")]):
+        api.ok(api.command(id, revision, action="set_parameter", name=name, expression=expression))
+    api.ok(api.command(id, 3, action="remove_parameter", name="a"))
+    api.ok(api.command(id, 4, action="set_parameter", name="b", expression="20"))
+    api.ok(api.command(id, 5, action="set_parameter", name="c", expression="30"))
+    # What is wrong by itself, or breaks one that worked, is still refused.
+    for name, expression in (("d", "missing + 1"), ("b", "b + 1")):
+        refused = api.command(id, 6, action="set_parameter", name=name, expression=expression)
+        assert error(refused) == (422, "command_failed")
+
+
+# Without the fix this ends after 20 s with (503, "session_lost") (or a failed command when memory runs out first).
+def test_a_pattern_with_far_too_many_copies_is_refused_at_once(start):
+    api = start(command_timeout=20)
+    id = api.create()["id"]
+    box = api.ok(add(api, id, 0, "box", size=[20, 20, 20]))["project"]["parts"][0]["body"]
+    before = api.get(id)
+    many = {"count": 1000, "spacing": 30, "count2": 1000, "spacing2": 30}
+    started = time.monotonic()
+    refused = add(api, id, 1, "rectangular_pattern", body=box, **many)
+    assert error(refused) == (422, "command_failed")
+    assert time.monotonic() - started < 10
+    assert api.get(id) == before
+    api.ok(add(api, id, 1, "rectangular_pattern", body=box, count=3, spacing=30, count2=2, spacing2=30))
+
+
+@pytest.mark.parametrize(
+    "type, params", [("rectangular_pattern", {"spacing": 30}), ("circular_pattern", {"axis": "Z"})]
+)
+def test_a_rounded_number_of_copies_is_said(api, type, params):
+    id = api.create()["id"]
+    made = api.ok(add(api, id, 0, "box", corner=[50, 0, 0], size=[10, 10, 10]))["project"]
+    box = made["parts"][0]["body"]
+    rounded = api.ok(add(api, id, 1, type, body=box, count="78 / 30", **params))["project"]
+    feature = rounded["timeline"]["features"][-1]
+    assert any("2.6" in w for w in feature["warnings"]), "2.6 copies were rounded without a word"
+    edit = {"action": "edit_feature", "id": feature["id"], "feature": {"type": type, "params": {
+        "body": box, "count": "90 / 30", **params}}}
+    whole = api.ok(api.command(id, 2, **edit))["project"]
+    assert not whole["timeline"]["features"][-1].get("warnings")
+
+
+# Without the fix this ends after 20 s with (503, "session_lost").
+def test_an_arc_slot_with_a_huge_angle_is_refused_at_once(start):
+    api = start(command_timeout=20)
+    id = api.create()["id"]
+    number = api.ok(api.command(id, 0, action="create_sketch", on="XY"))["result"]["id"]
+    slot = {
+        "type": "arc_slot",
+        "center": [0.0, 0.0],
+        "radius": 20,
+        "width": 4,
+        "start_angle": "1e30",
+        "end_angle": 90,
+    }
+    started = time.monotonic()
+    refused = api.command(id, 1, action="add_curves", sketch=number, curves=[slot])
+    assert error(refused) == (422, "command_failed")
+    assert time.monotonic() - started < 10
+    # Angles past a full turn still work.
+    api.ok(api.command(id, 1, action="add_curves", sketch=number, curves=[slot | {"start_angle": 350, "end_angle": 80}]))
+
+
+def test_a_kept_dimension_follows_a_moved_part(start):
+    api = start()
+    before = api.with_scan()
+    id, part = before["id"], before["parts"][0]["id"]
+    by = [7.0, -3.0, 100.0]
+
+    def pick(x, y):
+        return {"origin": [x, y, 500.0], "direction": [0.0, 0.0, -1.0], "tolerance": 0.5}
+
+    picks = [pick(0.0, 0.0), pick(20.0, 5.0)]
+    kept = api.ok(api.command(id, 1, action="keep_dimension", picks=picks, section=None, show="distance"))
+    [old] = kept["project"]["dimensions"]
+    moved = api.ok(api.command(id, 2, action="move", part=part, translate=by))["project"]
+    was, now = before["parts"][0]["bounds"], moved["parts"][0]["bounds"]
+    assert now["min"] == pytest.approx([a + b for a, b in zip(was["min"], by, strict=True)], abs=1e-3)
+    [new] = moved["dimensions"]
+    assert new["value"] == pytest.approx(old["value"], abs=1e-3)
+    for end in ("pointA", "pointB"):
+        expected = [a + b for a, b in zip(old[end], by, strict=True)]
+        assert new[end] == pytest.approx(expected, abs=1e-3), end
+    [undone] = api.ok(api.command(id, 3, action="undo"))["project"]["dimensions"]
+    [redone] = api.ok(api.command(id, 4, action="redo"))["project"]["dimensions"]
+    assert undone["pointA"] == pytest.approx(old["pointA"], abs=1e-3)
+    assert redone["pointA"] == pytest.approx(new["pointA"], abs=1e-3)
+
+
+def test_exports_keep_place_orientation_and_volume(start):
+    """An L that no turn or reflection in the plane maps onto itself, written as STL and through STEP."""
+    api = start()
+    id = api.create()["id"]
+    corners = [[0.0, 0.0], [30.0, 0.0], [30.0, 4.0], [6.0, 4.0], [6.0, 20.0], [0.0, 20.0]]
+    lines = [
+        {"type": "line", "start": a, "end": b}
+        for a, b in zip(corners, corners[1:] + corners[:1], strict=True)
+    ]
+    sketch = api.ok(api.command(id, 0, action="create_sketch", on="XY"))["result"]["id"]
+    api.ok(api.command(id, 1, action="add_curves", sketch=sketch, curves=lines))
+    made = api.ok(add(api, id, 2, "extrude", sketch=sketch, points=[[2.0, 2.0]], distance=5))["project"]
+    [body] = [p for p in made["parts"] if p["body"] is not None]
+
+    def exported(project, revision, number, kind):
+        url = f"/api/v1/projects/{project}/export"
+        wanted = {"expectedRevision": revision, "part": number, "format": kind}
+        report = api.ok(api.http.post(url + "-check", json=wanted))
+        assert report["check"], report
+        answer = api.http.post(url, json=wanted | {"check": report["check"], "acceptWarnings": True})
+        assert answer.is_success, answer.text
+        return answer.content
+
+    def solid(stl):
+        """Signed volume (positive: facing outwards) and centroid."""
+        volume, middle = 0.0, [0.0, 0.0, 0.0]
+        for i in range(struct.unpack_from("<I", stl, 80)[0]):
+            v = struct.unpack_from("<9f", stl, 84 + 50 * i + 12)
+            a, b, c = v[:3], v[3:6], v[6:]
+            piece = (
+                a[0] * (b[1] * c[2] - b[2] * c[1])
+                - a[1] * (b[0] * c[2] - b[2] * c[0])
+                + a[2] * (b[0] * c[1] - b[1] * c[0])
+            ) / 6
+            volume += piece
+            middle = [m + piece * (p + q + r) / 4 for m, p, q, r in zip(middle, a, b, c, strict=True)]
+        return volume, [m / volume for m in middle]
+
+    direct = exported(id, 3, body["id"], "stl")
+    step = exported(id, 3, body["id"], "step")
+    other = api.create("Again")["id"]
+    asset = api.ok(api.upload(other, "l.step", step))
+    [again] = api.ok(api.command(other, 0, action="import", asset=asset["id"]))["project"]["parts"]
+    assert again["exact"]
+    for end in ("min", "max"):
+        assert again["bounds"][end] == pytest.approx(body["bounds"][end], abs=0.01)
+    for stl in (direct, exported(other, 1, again["id"], "stl")):
+        volume, middle = solid(stl)
+        assert volume == pytest.approx(1080, rel=1e-3)
+        assert middle == pytest.approx([9.6667, 6.4444, 2.5], abs=0.01)
+
+
+def test_removing_a_parameter_in_use_can_be_undone(start):
+    api = start()
+    id = api.create()["id"]
+    api.ok(api.command(id, 0, action="set_parameter", name="width", expression="12"))
+    api.ok(add(api, id, 1, "box", size=["width", 10, 5]))
+    made = api.ok(api.command(id, 2, action="remove_parameter", name="width"))["project"]
+    assert made["timeline"]["parameters"] == []
+    [box] = made["timeline"]["features"]
+    assert box["status"] == "error" and "width" in box["error"]
+    undone = api.ok(api.command(id, 3, action="undo"))["project"]
+    assert undone["timeline"]["features"][0]["status"] == "ok"
+    assert undone["parts"][0]["bounds"]["size"] == pytest.approx([12, 10, 5])
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_a_copy_of_a_body_is_saved_and_its_edges_go_with_it(start, moved):
+    api = start()
+    id = api.create()["id"]
+    body = api.ok(add(api, id, 0, "box", corner=[0, 0, 0], size=[20, 10, 5]))["project"]["parts"][0]
+    copy = api.ok(api.command(id, 1, action="duplicate", part=body["id"]))["project"]["parts"][1]
+    assert copy["kind"] == "imported" and copy["exact"]
+    revision = 2
+    if moved:
+        api.ok(api.command(id, 2, action="move", part=copy["id"], translate=[100.0, 0.0, 0.0]))
+        revision = 3
+
+    def edges_inside(state):
+        """Drawn edges, if there are any, must lie on the part: segments are relative to its centre."""
+        url = f"/api/v1/projects/{id}/parts/{copy['id']}/mesh"
+        return read_mesh(api.http.get(url, params={"revision": state["revision"]}))[0]["segmentCount"]
+
+    before = api.get(id)
+    drawn = edges_inside(before)
+    saved = api.save(id, revision)
+    assert saved.is_success, saved.text
+    start.stop(api)
+    api = start()
+    after = api.get(id)
+    assert names(after) == names(before)
+    # What is drawn (surface and edges) is the same before and after the restart.
+    assert after["parts"][1]["geometry"] == before["parts"][1]["geometry"]
+    assert after["parts"][1]["bounds"] == before["parts"][1]["bounds"]
+    assert edges_inside(after) == drawn
+
+
+def test_the_state_does_not_carry_the_triangles_of_a_fitted_area(api):
+    """They would be sent after every command, and an answer above 8 MiB ends the worker."""
+    state = api.with_scan()
+    id, part = state["id"], state["parts"][0]["id"]
+    api.ok(api.command(id, 1, action="select_brush", view=FROM_ABOVE, path=[[0.5, 0.5]], radius=15.0))
+    api.ok(begin(api, id, 2, kind="smooth", part=part, tolerance=0.5))
+    assert ended(api, id)["task"]["state"] == "finished"
+    [feature] = api.http.app.state.sessions.open[id].state["timeline"]["features"]
+    assert feature["type"] == "fit_selection" and feature["params"]["tolerance"] == 0.5
+    assert "triangles" not in feature["params"], "the selection of the fit is internal to the engine"
+    # It is still in the file: the surface is there after a save and a crash.
+    api.ok(api.save(id, 3))
+    api.kill_worker(id)
+    after = api.get(id)
+    assert after["parts"][1]["exact"] and after["timeline"]["features"][0]["status"] == "ok"
+
+
+def test_a_new_feature_does_not_inherit_the_name_of_an_undone_one(api):
+    id = api.create()["id"]
+    made = api.ok(api.command(id, 0, action="create_sketch", on="XY"))["project"]
+    sketch = made["parts"][0]
+    assert sketch["kind"] == "sketch"
+    assert api.ok(api.command(id, 1, action="undo"))["project"]["parts"] == []
+    [body] = api.ok(add(api, id, 2, "box", corner=[0, 0, 0], size=[20, 10, 5]))["project"]["parts"]
+    assert body["kind"] == "body"
+    assert body["name"] == "Body1", "not the name of the sketch that was undone"
+
+
+def test_a_new_feature_does_not_inherit_the_name_of_a_cancelled_preview(api):
+    id = api.create()["id"]
+    box = {"action": "add_feature", "feature": {"type": "box", "params": {"size": [20, 10, 5]}}}
+    shown = api.http.post(f"/api/v1/projects/{id}/preview", json={"expectedRevision": 0, "command": box})
+    assert shown.is_success, shown.text
+    made = api.ok(api.command(id, 0, action="create_sketch", on="XY"))["project"]
+    [part] = made["parts"]
+    assert part["kind"] == "sketch"
+    assert part["name"] == made["timeline"]["features"][0]["name"] == "Sketch1"
+
+
+def test_an_interrupted_first_opening_does_not_cost_the_copy(start, monkeypatch):
+    api = start(autosave=0)
+    id = api.with_scan()["id"]
+    start.stop(api)  # copies the unsaved scan
+    api = start(autosave=0)
+    rename, failed = Path.rename, []
+
+    def once(path, target):
+        if path.name.endswith(".copy.aerocad") and not failed:
+            failed.append(path)
+            raise OSError(errno.EIO, "Input/output error")
+        return rename(path, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rename", once)
+        with contextlib.suppress(OSError):  # the test client raises what the server did not handle
+            api.http.get(f"/api/v1/projects/{id}")
+    assert failed
+    after = api.get(id)
+    assert after["lostChanges"]
+    copy = after["recovery"]
+    assert copy, "the unsaved work is still offered"
+    assert names(api.ok(recover(api, id, "restore", copy["revision"]))) == ["dome_scan"]
+
+
+def test_a_refused_new_project_leaves_nothing_behind(start, settings):
+    api = start(max_workers=1)
+    kept = api.with_scan("Unsaved")["id"]
+    for _ in range(2):
+        refused = api.http.post("/api/v1/projects", json={"name": "Second"})
+        assert error(refused) == (503, "too_many_projects")
+    listed = api.ok(api.http.get("/api/v1/projects"))["projects"]
+    assert [p["name"] for p in listed] == ["Unsaved"]
+    assert [p.name for p in (settings.data / "projects").iterdir()] == [kept]
+    # The place is usable again after a save.
+    api.ok(api.save(kept, 1))
+    assert api.create("Third")["parts"] == []
+
+
+def test_a_name_that_is_not_utf8_does_not_prevent_saving(start):
+    import io
+    import zipfile
+
+    def solid(number, name, x):
+        points = [(x, 0, 0), (x + 10, 0, 0), (x, 10, 0), (x, 0, 10)]
+        vertices = "".join(f'<vertex x="{a}" y="{b}" z="{c}"/>' for a, b, c in points).encode()
+        faces = [(0, 2, 1), (0, 1, 3), (1, 2, 3), (0, 3, 2)]
+        triangles = "".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in faces).encode()
+        return (
+            b'<object id="%d" type="model" name="%s"><mesh><vertices>' % (number, name)
+            + vertices + b"</vertices><triangles>" + triangles + b"</triangles></mesh></object>"
+        )
+
+    model = (
+        b'<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources>'
+        + solid(1, b"L\xfcfter", 0)
+        + solid(2, b"Base", 50)
+        + b'</resources><build><item objectid="1"/><item objectid="2"/></build></model>'
+    )
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as archive:
+        archive.writestr("3D/3dmodel.model", model)
+
+    api = start()
+    id = api.create()["id"]
+    asset = api.ok(api.upload(id, "fan.3mf", data.getvalue()))
+    made = api.ok(api.command(id, 0, action="import", asset=asset["id"]))["project"]
+    assert names(made) == ["L\ufffdfter", "Base"]
+    saved = api.save(id, 1)
+    assert saved.is_success, saved.text
+    start.stop(api)
+    assert names(start().get(id)) == names(made)
+
+
+@pytest.mark.parametrize("case", ["failed", "rolled_back"])
+def test_export_warns_when_a_later_step_is_not_in_the_body(api, case):
+    id = api.create()["id"]
+    api.ok(api.command(id, 0, action="set_parameter", name="r", expression="1"))
+    api.ok(add(api, id, 1, "box", size=[20, 10, 6]))
+    box = api.get(id)["timeline"]["features"][0]["id"]
+    api.ok(add(api, id, 2, "fillet", body=box, edges=[{"point": [10.0, 0.0, 6.0]}], radius="r"))
+    url = f"/api/v1/projects/{id}/export"
+    part = api.get(id)["parts"][0]["id"]
+    whole = api.ok(api.http.post(url + "-check", json={"expectedRevision": 3, "part": part, "format": "stl"}))
+    assert whole["part"]["volume"] < 1199 and not whole["part"]["warnings"], whole
+
+    if case == "failed":
+        now = api.ok(api.command(id, 3, action="remove_parameter", name="r"))["project"]
+        assert now["timeline"]["features"][1]["status"] == "error"
+    else:
+        now = api.ok(api.command(id, 3, action="set_marker", position=1))["project"]
+        assert now["timeline"]["features"][1]["status"] == "rolled_back"
+    for kind in ("stl", "step"):
+        body = {"expectedRevision": 4, "part": now["parts"][0]["id"], "format": kind}
+        report = api.ok(api.http.post(url + "-check", json=body))
+        assert report["part"]["volume"] == pytest.approx(1200)  # the plain box: the fillet is missing
+        assert report["part"]["warnings"], report["summary"]
+        refused = api.http.post(url, json=body | {"check": report["check"]})
+        assert error(refused) == (422, "export_warnings")
+
+
+def test_an_exported_file_is_named_after_the_part_and_the_variant(api):
+    id = api.create()["id"]
+    made = api.ok(add(api, id, 0, "box", size=[20, 10, 6]))["project"]
+    part = made["parts"][0]["id"]
+    api.ok(api.command(id, 1, action="rename", part=part, name='Próg "v2"/lewy'))
+    url = f"/api/v1/projects/{id}/export"
+
+    def download(revision):
+        body = {"expectedRevision": revision, "part": part, "format": "stl"}
+        report = api.ok(api.http.post(url + "-check", json=body))
+        answer = api.http.post(url, json=body | {"check": report["check"], "acceptWarnings": True})
+        assert answer.status_code == 200, answer.text
+        return unquote(answer.headers["content-disposition"])
+
+    first = download(2)
+    copy = api.ok(api.command(id, 2, action="duplicate_variant", name="Track"))["project"]
+    assert [p["id"] for p in copy["parts"]] == [part], "both variants use the same part number"
+    second = download(3)
+    assert first != second and "Track" in second
+    for name in (first, second):
+        assert "Próg" in name and name.rstrip('"').endswith(".stl")
+        assert "/" not in name.split("filename", 1)[1]
+
+
+def test_export_checks_that_nobody_waits_for_are_not_run(api, monkeypatch):
+    id = api.create()["id"]
+    part = api.ok(add(api, id, 0, "box", size=[20, 10, 6]))["project"]["parts"][0]["id"]
+    app = api.http.app
+    worker = app.state.sessions.open[id].worker
+    execute, ran = worker.execute, []
+
+    async def slow(name, params):
+        if name == "document.export_check":
+            ran.append(params["format"])
+            await asyncio.sleep(0.2)
+        return await execute(name, params)
+
+    monkeypatch.setattr(worker, "execute", slow)
+    cookie = "; ".join(f"{k}={v}" for k, v in api.http.cookies.items())
+    path = f"/api/v1/projects/{id}/export-check"
+
+    async def abandoned(kind):
+        """A browser that sends the request and goes away."""
+        body = json.dumps({"expectedRevision": 1, "part": part, "format": kind}).encode()
+        messages = [{"type": "http.request", "body": body, "more_body": False}]
+
+        async def receive():
+            return messages.pop(0) if messages else {"type": "http.disconnect"}
+
+        async def send(_):
+            pass
+
+        headers = {
+            "host": "localhost:8796",
+            "origin": "http://localhost:8796",
+            "cookie": cookie,
+            "content-type": "application/json",
+            "content-length": str(len(body)),
+        }
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": path,
+            "raw_path": path.encode(),
+            "root_path": "",
+            "query_string": b"",
+            "headers": [(k.encode(), v.encode()) for k, v in headers.items()],
+            "client": ("127.0.0.1", 1),
+            "server": ("localhost", 8796),
+        }
+        await app(scope, receive, send)
+
+    async def all_of_them():
+        await asyncio.gather(*(abandoned(f) for f in ("stl", "step", "stl", "step", "stl")))
+
+    api.http.portal.call(all_of_them)
+    assert len(ran) <= 1, f"{len(ran)} checks ran for a browser that had left"
+    # Somebody who waits is still served.
+    body = {"expectedRevision": 1, "part": part, "format": "stl"}
+    assert api.ok(api.http.post(path, json=body))["check"]
+
+
+def test_a_preview_in_another_tab_keeps_an_export_approval(api):
+    id = api.create()["id"]
+    made = api.ok(add(api, id, 0, "box", size=[20, 10, 6]))["project"]
+    url = f"/api/v1/projects/{id}/export"
+    body = {"expectedRevision": 1, "part": made["parts"][0]["id"], "format": "stl"}
+    report = api.ok(api.http.post(url + "-check", json=body))
+    feature = {"type": "box", "params": {"corner": [50, 0, 0], "size": [5, 5, 5]}}
+    preview = {"expectedRevision": 1, "command": {"action": "add_feature", "feature": feature}}
+    shown = api.http.post(f"/api/v1/projects/{id}/preview", json=preview)
+    assert shown.is_success, shown.text
+    assert api.get(id)["revision"] == 1 and api.get(id)["parts"] == made["parts"]
+    answer = api.http.post(url, json=body | {"check": report["check"], "acceptWarnings": True})
+    assert answer.status_code == 200, answer.text
+    # A real change still needs a new check.
+    api.ok(add(api, id, 1, "box", corner=[50, 0, 0], size=[5, 5, 5]))
+    changed = body | {"expectedRevision": 2, "check": report["check"]}
+    assert error(api.http.post(url, json=changed)) == (409, "export_changed")
+
+
+def test_a_huge_thickness_does_not_block_or_kill_the_project(start):
+    """The field holds '2 m' on the way to '2 mm', and the preview runs while it is typed."""
+    api = start(command_timeout=20)
+    state = api.with_scan()
+    id, (scan,) = state["id"], state["parts"]
+    x, y, _ = [(a + b) / 2 for a, b in zip(scan["bounds"]["min"], scan["bounds"]["max"], strict=True)]
+    ray = {"origin": [x, y, 1000.0], "direction": [0.0, 0.0, -1.0], "tolerance": 0.5}
+    body = {"expectedRevision": state["revision"], "kind": "sketch", **ray}
+    hit = api.ok(api.http.post(f"/api/v1/projects/{id}/pick", json=body))
+    on = {"part": scan["id"], "point": hit["point"], "across": False}
+    made = api.ok(api.command(id, state["revision"], action="create_sketch", on=on))["project"]
+    sketch = made["timeline"]["features"][-1]["id"]
+    curves = [{"type": "rectangle", "corner": [-15, -10], "width": 30, "height": 20}]
+    made = api.ok(api.command(id, made["revision"], action="add_curves", sketch=sketch, curves=curves))["project"]
+    params = {"sketch": sketch, "side": "outside", "thickness": "2 m"}
+    command = {"action": "add_feature", "feature": {"type": "part_on_surface", "params": params}}
+    body = {"expectedRevision": made["revision"], "command": command}
+    answer = api.http.post(f"/api/v1/projects/{id}/preview", json=body)
+    # A part or a plain refusal, but not a lost worker (503 session_lost).
+    assert answer.is_success or answer.status_code == 422, answer.text
+    after = api.get(id)
+    assert after["revision"] == made["revision"] and not after["lostChanges"]
+    assert after["timeline"] == made["timeline"]

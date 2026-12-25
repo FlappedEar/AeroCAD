@@ -11,7 +11,7 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
   If the list fails to load, use *Retry* to request it again.
 - Import by button or by dropping a file on the window. STL, OBJ, PLY and BREP files carry no unit, so the import
   asks.
-  Several files are uploaded and read one after another; a bar shows the progress and *Cancel* drops the rest. A damaged file
+  Several files are uploaded and read one after another; a bar shows the progress and *Cancel* drops the rest. The project cannot be left before. A damaged file
   is named and the others are still imported.
 - Parts with visibility and names, triangle count, size in mm, source file.
 - Undo, redo, save with a visible state. Leaving with unsaved changes asks first.
@@ -34,7 +34,7 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
   second one gives the distance, ΔX, ΔY, ΔZ and the angle. *Whole part* picks parts and tells whether two solids
   overlap. Points are measured on the original scan, also while a preview is shown. A measurement
   disappears with any change of the project. *Keep in view* makes it a dimension: it is drawn in the view, follows its
-  parts and is saved with the project. It is no undo step; the panel lists the dimensions and removes them.
+  parts, also when they are moved, turned or scaled, and is saved with the project. It is no undo step; the panel lists the dimensions and removes them.
 - *Create* starts a [sketch](#sketches), makes solids from sketches or by numbers, holes and threads, and copies bodies; *Modify*
   changes bodies, their edges and their faces; *Construct* makes planes and axes. See [Features](#features). The view shows the
   result while numbers are typed, and a size that does not fit is said at once. *OK* (Enter) is one undo step; *Cancel*
@@ -96,8 +96,10 @@ in another tab also clears the current tool and selection.
 Try duplicating a dome scan and making a lip on the copy. **Compare** shows differences
 from the chosen reference to the current design, including new or removed features, changes
 to feature settings and named parameter expressions. Imports are shared. Changes to a shared
-scan affect every variant. This comparison does not compute geometric deviation, changes to
-individual sketch curves or aerodynamic forces. Save the project to keep all its variants.
+scan affect every variant, and so does deleting it: parts that were built on it fail in all of them
+until that is undone (CAD-440). Names and visibility of parts are shared as well (CAD-441). The
+comparison does not compute geometric deviation, changes to individual sketch curves or
+aerodynamic forces, and does not report another order, a rolled back timeline or a new name (CAD-442). Save the project to keep all its variants.
 
 ## Features
 
@@ -132,8 +134,9 @@ opens it again: what was made from it is rolled back until you finish, and comes
   control points, text, airfoil (a NACA code or a .dat file) and point. The panel says what the next click is for.
 - Clicks snap to ends, centres and the origin within 10 pixels, or else to a grid that follows the zoom. Lines go on from each
   other until one meets an existing point. A drag with the left button draws rectangles, circles and polygons too.
-- Type a number while drawing and it goes to the size (width, length, diameter); Tab goes to the next one and Enter draws it
-  towards the pointer. Expressions count, such as `2 * 5` or `0.5 in`.
+- Type a number while drawing and it goes to the size (width, length, diameter); Tab goes to the next one and Enter or a
+  click draws it towards the pointer. Expressions count, such as `2 * 5` or `0.5 in`; `12,5` is 12.5. What cannot be read is
+  refused, and nothing is drawn.
 - Turning, moving and zooming the view never draw anything, also with one finger, two fingers or a tool of the navigation bar.
 - Every curve is one step of undo. With *Select* (Esc ends a tool) clicks choose curves and Delete removes them.
 - With *Select* a point can be dragged: the constraints hold and the sketch follows while you drag. Esc puts it back. One drag is one
@@ -168,7 +171,7 @@ Like the desktop application, the client snaps to points and to the grid and add
 
 Select *Create* → *Sketch* and click the scan where the part should sit. For a lip, draw a closed
 outline over the scan. Finish the sketch, then select *Create* → *Part on surface*. Set the thickness
-and the side that receives it. An end thickness above zero tapers the part. Set a ridge height to
+and the side that receives it: *Outside*, the side you drew from, unless you choose another one. An end thickness above zero tapers the part. Set a ridge height to
 reveal the crest position, width and fade distances. Use the longer side or choose a sketch axis.
 Ridges and tapers require scan data.
 
@@ -177,9 +180,11 @@ whose root crosses the surface line. Finish and select *Create* → *Fin on surf
 and root fillet. Increase the count to set the spacing, or mirror across a symmetry plane.
 Check the preview and warnings, especially where a fillet has to shrink.
 
-Both tools start from the selected or most recent sketch. Use *On the scan* for shortcuts.
-All closed outlines start selected. Click in the view or use the outline list to change the selection.
-Each outline shows its area in mm². The result follows the surface recorded by the sketch. *Cancel* discards the preview. *OK* adds one
+Both tools start from the selected or most recent sketch. *On the scan* offers the one that the sketch is for,
+or to draw one that lies on the scan. All closed outlines start selected, and while all are, outlines that
+you draw later belong to the part too. Click in the view or use the outline list to choose some: these
+stay chosen by their place when others are added. When one is moved away from its place, the step turns red;
+choose again. Each outline shows its area in mm². The result follows the surface recorded by the sketch. *Cancel* discards the preview. *OK* adds one
 timeline step, including any repeated fins. Double-click the step to change its dimensions.
 
 
@@ -197,8 +202,10 @@ trim step to change the selection. Use *Offset or thicken* on the result to add 
 2. Choose binary STL for triangles or STEP for exact geometry. Click *Check export*. Mesh-only
    scans cannot be written as STEP. Inspect the warnings, including any checks the engine could
    not finish. An open scan may be useful for reference but does not enclose a printable volume.
-3. Correct the design or acknowledge the displayed warnings before downloading. A change to the
-   selection, format or project requires a fresh check. Save the project independently.
+3. Correct the design or acknowledge the displayed warnings before downloading. Steps of the timeline that
+   failed or are rolled back are among them, because the file lacks what they make. A change to the
+   selection, format or project requires a fresh check. The file is named after the part and, when
+   there are several variants, after the variant. Save the project independently.
 4. Create an empty project for each file. Import STL in millimetres. STEP includes its units.
    Compare the three dimensions against the source. The Web trial allows at most 0.1 mm per axis.
    Check the imported part for a watertight mesh and, for STEP, a valid B-rep.
@@ -248,6 +255,13 @@ The current level stays on screen while the camera moves. Earlier measurements o
 gave 4.8 ms per frame on 3.6 million triangles. The [GMK headless run](gmk-2026-12-25.md)
 showed much slower full-detail navigation with software rendering. Keep the reduced level while
 positioning the camera on a slow client.
+
+Without a graphics card, for example in a virtual machine or with a blocked driver, the processor draws the view. The
+client notices that and draws edges without smoothing. In the software renderer of the lab (SwiftShader, 2026-12-25) a frame
+of a scan with 320 000 triangles took 117 ms while orbiting with smooth edges and 17 ms without (median; 95 % within
+183 and 83 ms). A smaller canvas helped little (100 ms), so the time goes into the smoothing of many small triangles.
+Bigger scans stay slow there.
+
 The reduction affects only the picture. A click for a tool is sent as a ray and the engine finds what it hits on the
 original geometry, so the same click gives the same point at every level of detail. On 3.2 million triangles the first
 click takes 2.1 s, because the engine builds a search index, and the next ones about 20 ms. The section moves with 60

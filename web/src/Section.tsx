@@ -86,7 +86,7 @@ export function Section({ project, at, result, onChange, onClose }: {
 }) {
   const [low, high] = range(project, at.plane);
   const axis = "XYZ"[PLANES[at.plane].axis]!;
-  const move = (offset: number) => Number.isFinite(offset) && onChange({ ...at, offset });
+  const [draft, setDraft] = useState<string | null>(null);
   return (
     <aside className="panel" aria-label="Section">
       <header>
@@ -102,10 +102,14 @@ export function Section({ project, at, result, onChange, onClose }: {
         </label>
         <label>
           {axis} (mm)
-          <input type="number" step="any" value={at.offset} onChange={(e) => move(e.target.valueAsNumber)} />
+          <input type="number" step="any" value={draft ?? at.offset} onBlur={() => setDraft(null)}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              if (Number.isFinite(e.target.valueAsNumber)) onChange({ ...at, offset: e.target.valueAsNumber });
+            }} />
         </label>
         <input className="wide" type="range" aria-label="Position" min={low} max={high} step={(high - low) / 1000}
-          value={at.offset} onChange={(e) => move(Number(e.target.valueAsNumber.toFixed(2)))} />
+          value={at.offset} onChange={(e) => onChange({ ...at, offset: Number(e.target.valueAsNumber.toFixed(2)) })} />
         <label className="wide check">
           <input type="checkbox" checked={at.flip} onChange={(e) => onChange({ ...at, flip: e.target.checked })} />
           Show the other half

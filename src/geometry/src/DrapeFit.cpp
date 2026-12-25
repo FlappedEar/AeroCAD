@@ -433,7 +433,9 @@ std::vector<double> rollBall(const std::vector<double>& h, const Raster& r, doub
     const int subU = std::max(1, static_cast<int>(std::ceil(4.0 * r.du / t)));
     const int subV = std::max(1, static_cast<int>(std::ceil(4.0 * r.dv / t)));
     const double stepU = r.du / subU, stepV = r.dv / subV;
-    const int ri = static_cast<int>(t / stepU), rj = static_cast<int>(t / stepV);
+    // What lies farther away than the raster is wide never counts, however large the distance is.
+    const int ri = static_cast<int>(std::min(t / stepU, static_cast<double>(r.nu - 1) * subU));
+    const int rj = static_cast<int>(std::min(t / stepV, static_cast<double>(r.nv - 1) * subV));
     for (int j = -rj; j <= rj; ++j)
         for (int i = -ri; i <= ri; ++i) {
             const double x = i * stepU, y = j * stepV;

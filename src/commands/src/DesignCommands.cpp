@@ -786,6 +786,22 @@ void addTopologyHints(const cad::Design& d, const Json& bodyRef, Json& items, bo
 /// extrude or rib up to faces of a body (to.faces), and a construction axis through an edge or face.
 Json describeTopologyRefs(const cad::Design& d, const std::string& type, Json params)
 {
+    // A flat face that gives a plane: of a sketch, a mirror, a split, a construction plane, ...
+    const auto describeFace = [&d](Json& of, const char* key, const Json& body) {
+        if (!of.is_object() || !of.contains(key) || !of[key].is_object() || of[key].contains("index"))
+            return;
+        Json one = Json::array({of[key]});
+        addTopologyHints(d, one[0].value("body", body), one, false);
+        of[key] = std::move(one[0]);
+    };
+    if (type != "axis") // its face is a round one, see below
+        describeFace(params, "face", type == "align" ? params.value("body", Json()) : Json());
+    for (const char* key : {"plane", "plane2", "base", "base2"})
+        describeFace(params, key, Json());
+    if (type == "align")
+        describeFace(params, "to", Json());
+    else if (params.contains("to"))
+        describeFace(params["to"], "plane", Json());
     // Replace Face has both: the faces that move and, as the tool, faces of another body.
     if (type == "replace_face" && params.contains("to") && params["to"].is_object() && params["to"].contains("faces") &&
         params["to"].contains("body"))
@@ -816,6 +832,20 @@ Json describeTopologyRefs(const cad::Design& d, const std::string& type, Json pa
     }
     return params;
 }
+
+/// Whether the values hold a picked edge or face that has no hints yet.
+bool hasNewReference(const Json& values)
+{
+    if (values.is_object() && values.contains("point") && values["point"].is_array() && !values.contains("relative"))
+        return true;
+    return values.is_structured() && std::any_of(values.begin(), values.end(), hasNewReference);
+}
+
+/// The parameters that pick edges or faces, see describeTopologyRefs.
+constexpr std::array kReferences{"edges", "faces", "to",     "edge", "face",
+                                 "tangent", "plane", "plane2", "base", "base2"};
+
+std::optional<cad::Design> rolledBack(const cad::Design& d, const Json& params);
 
 void addFeatureCommand(CommandRegistry& r, const std::string& type, const std::string& title,
                        const std::string& description, Json properties, Json required)
@@ -1696,7 +1726,8 @@ void registerSketchCommands(CommandRegistry& r)
               }
               cad::FeatureId id = 0;
               designChange(ctx, "Create Sketch", [&](cad::Design& d) {
-                  id = d.addFeature("sketch", feature, params.value("name", std::string()));
+                  id = d.addFeature("sketch", describeTopologyRefs(d, "sketch", feature),
+                                    params.value("name", std::string()));
                   return Json{};
               });
               Json result = addedFeature(design(ctx), ctx.document, id);
@@ -3055,8 +3086,16 @@ void registerFeatureCommands(CommandRegistry& r)
                   if (const auto* f = d.feature(id); f != nullptr && patch.is_object()) {
                       Json merged = f->params;
                       cad::Design::mergeParams(merged, patch);
-                      const Json described = describeTopologyRefs(d, f->type, merged);
-                      for (const char* key : {"edges", "faces", "to", "edge", "face", "tangent"})
+                      // They were picked on the body as it is before this feature.
+                      const auto earlier =
+                          std::ranges::any_of(kReferences,
+                                              [&](const char* key) {
+                                                  return patch.contains(key) && hasNewReference(patch[key]);
+                                              })
+                              ? rolledBack(d, Json{{"before", id}})
+                              : std::nullopt;
+                      const Json described = describeTopologyRefs(earlier ? *earlier : d, f->type, merged);
+                      for (const char* key : kReferences)
                           if (patch.contains(key) && !patch[key].is_null() && described.contains(key))
                               patch[key] = described[key];
                   }

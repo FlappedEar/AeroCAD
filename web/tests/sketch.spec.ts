@@ -35,6 +35,17 @@ async function still(page: Page) {
   }).toPass({ intervals: [150] });
 }
 
+/** An opened sketch fills the view; this leaves room beside it, at least 0.12 mm for each pixel. */
+async function room(page: Page) {
+  const box = (await view(page).boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(async () => {
+    await page.mouse.wheel(0, 200);
+    await still(page);
+    expect(Number((await view(page).getAttribute("data-board"))!.split(" ")[2])).toBeGreaterThan(0.12);
+  }).toPass({ intervals: [50], timeout: 15_000 });
+}
+
 async function sketchOn(page: Page, plane: string) {
   await open(page, "Create", "Sketch");
   await panel(page, "Sketch").getByRole("button", { name: plane }).click();
@@ -935,7 +946,8 @@ test("check and download a modified lip, then reimport STL and STEP in millimetr
 
   const state = async () => (await app.request.get(`/api/v1/projects/${app.url().split("/").pop()}`)).json();
   const original = await state();
-  expect(original.timeline.features.at(-1).params.profiles).toEqual([0]);
+  expect(original.timeline.features.at(-1).params.points, "by a place, which stays when outlines are added").toHaveLength(1);
+  expect(original.timeline.features.at(-1).params.profiles).toBeUndefined();
   const solid = original.parts.find((p: { kind: string }) => p.kind === "body");
   const dialog = panel(app, "Export");
   const choose = dialog.getByLabel("Part to export");
@@ -971,7 +983,7 @@ test("check and download a modified lip, then reimport STL and STEP in millimetr
     const waiting = app.waitForEvent("download");
     await download.click();
     const file = await waiting;
-    expect(file.suggestedFilename()).toBe(`part-${solid.id}.${ext}`);
+    expect(file.suggestedFilename()).toBe(`${solid.name} - ${original.variants.items[1].name}.${ext}`);
     const path = test.info().outputPath(file.suggestedFilename());
     await file.saveAs(path);
     files.push({ ext, path });
@@ -1036,3 +1048,439 @@ test("trim a fitted surface with one outline and edit the choice", async ({ app 
   await expect(trim).toBeHidden();
   await expect(part(app)).toHaveCount(4);
 });
+
+test("a trimmed surface keeps its outline when another one is drawn later", async ({ app }) => {
+  await createWithScan(app, "Outline stays");
+  await app.getByRole("button", { name: "Top", exact: true }).first().click();
+  await still(app);
+  await app.getByRole("button", { name: "Select area" }).click();
+  await app.keyboard.press("3");
+  await app.getByLabel("Radius (mm)").fill("25");
+  const box = (await view(app).boundingBox())!;
+  await app.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(view(app)).not.toHaveAttribute("data-area", "0");
+  await app.getByLabel("Method").selectOption("plane");
+  await app.getByRole("button", { name: "Smooth surface" }).click();
+  await expect(part(app)).toHaveCount(2);
+  await sketchOn(app, "XY");
+  await tool(app, "Rectangle").click();
+  await click(app, [4, -4], [12, 4]);
+  await click(app, [4, 8], [12, 14]);
+  await expect(profiles(app)).toHaveText("2");
+  await panel(app, "Sketch").getByRole("button", { name: "Finish sketch" }).click();
+  await open(app, "Modify", "Trim surface");
+  const trim = panel(app, "Trim surface");
+  await expect(trim).toContainText("2 of 2 chosen");
+  await trim.getByRole("checkbox", { name: "Outline 2" }).uncheck(); // while all are chosen, later ones belong to it too
+  await expect(trim).toContainText("1 of 2 chosen");
+  await trim.getByRole("button", { name: "OK" }).click();
+  await expect(trim).toBeHidden();
+  await expect(part(app)).toHaveCount(4);
+
+  const state = async () => (await app.request.get(`/api/v1/projects/${app.url().split("/").pop()}`)).json();
+  const made = await state();
+  const step = made.timeline.features.at(-1).id;
+  const before = made.parts.find((p: { body: number | null }) => p.body === step);
+  expect(before.bounds.min[0]).toBeGreaterThan(3);
+
+  await chip(app, "Sketch1").dblclick();
+  await expect(curves(app)).toHaveText("8");
+  await still(app);
+  await room(app);
+  await tool(app, "Rectangle").click();
+  await click(app, [-12, -6], [-4, 6]);
+  await expect(profiles(app)).toHaveText("3");
+  await panel(app, "Sketch").getByRole("button", { name: "Finish sketch" }).click();
+  // The panel closes first; what was made from the sketch comes back with a command of its own.
+  await expect.poll(async () => (await state()).timeline.editing ?? null, { timeout: 20_000 }).toBeNull();
+
+  const now = await state();
+  expect(now.timeline.features.at(-1).status).toBe("ok");
+  const after = now.parts.find((p: { body: number | null }) => p.body === step);
+  for (const axis of [0, 1]) {
+    expect(after.bounds.min[axis]).toBeCloseTo(before.bounds.min[axis], 1);
+    expect(after.bounds.max[axis]).toBeCloseTo(before.bounds.max[axis], 1);
+  }
+});
+
+test("a save asked for while the variant is being switched is carried out", async ({ app }) => {
+  await createWithScan(app, "Save behind a switch");
+  const variants = app.getByRole("region", { name: "Design variants" });
+  const active = variants.getByLabel("Active variant");
+  await variants.getByRole("button", { name: "Duplicate variant" }).click();
+  await expect(active).toHaveValue("2");
+  await expect(saveState(app)).not.toHaveText(/^Saved /);
+  await app.route("**/commands", async (route) => {
+    await new Promise((r) => setTimeout(r, 1500));
+    await route.continue();
+  }, { times: 1 });
+  const switching = app.waitForRequest("**/commands");
+  await variants.getByRole("button", { name: "Toggle A/B" }).click();
+  await switching;
+  await app.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await app.keyboard.press("ControlOrMeta+s");
+  await expect(active).toHaveValue("1");
+  await expect(saveState(app)).toHaveText(/^Saved /);
+});
+
+test("files exported from two variants can be told apart", async ({ app }) => {
+  await create(app, "Export names");
+  await open(app, "Create", "Box");
+  await panel(app, "Box").getByRole("button", { name: "OK" }).click();
+  await expect(chip(app, "Box1")).toBeVisible();
+  const variants = app.getByRole("region", { name: "Design variants" });
+  const active = variants.getByLabel("Active variant");
+  await variants.getByRole("button", { name: "Duplicate variant" }).click();
+  await expect(active).toHaveValue("2");
+  const dialog = panel(app, "Export");
+  const names: string[] = [];
+  for (const id of ["2", "1"]) {
+    if ((await active.inputValue()) !== id) await active.selectOption(id);
+    await expect(active).toHaveValue(id);
+    await app.getByRole("button", { name: "Export", exact: true }).click();
+    await dialog.getByRole("button", { name: "Check export" }).click();
+    const download = dialog.getByRole("button", { name: /Download/ });
+    await expect(download).toBeVisible({ timeout: 20_000 });
+    const accept = dialog.getByRole("checkbox");
+    if (await accept.count()) await accept.check();
+    const waiting = app.waitForEvent("download");
+    await download.click();
+    names.push((await waiting).suggestedFilename());
+    await dialog.getByRole("button", { name: "Close export" }).click();
+  }
+  expect(names[0]).not.toBe(names[1]);
+  expect(names[0]).toMatch(/ - B\.stl$/);
+  expect(names[1]).toMatch(/ - A\.stl$/);
+});
+
+test("a lip stays on its outline when the sketch gets another one before it", async ({ app }) => {
+  await createWithScan(app, "Stable outline");
+  const guide = app.getByRole("region", { name: "On the scan" });
+  await guide.getByRole("button", { name: "Draw on scan" }).click();
+  const box = (await view(app).boundingBox())!;
+  await app.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(curves(app)).toHaveText("0");
+  await still(app);
+  await tool(app, "Rectangle").click();
+  await click(app, [-15, -10], [15, 10]);
+  await expect(profiles(app)).toHaveText("1");
+  await panel(app, "Sketch").getByRole("button", { name: "Finish sketch" }).click();
+  await guide.getByRole("button", { name: "Make a lip" }).click();
+  const lip = panel(app, "Part on surface");
+  await lip.getByLabel("Thickness", { exact: true }).fill("2");
+  await lip.getByRole("button", { name: "OK" }).click();
+  await expect(lip).toBeHidden({ timeout: 20_000 });
+
+  type Box = { min: number[]; max: number[] };
+  const state = async () => (await app.request.get(`/api/v1/projects/${app.url().split("/").pop()}`)).json();
+  const solid = (s: { parts: { kind: string; bounds: Box }[] }) => s.parts.find((p) => p.kind === "body")!.bounds;
+  const before = solid(await state());
+
+  await chip(app, "Sketch1").dblclick();
+  await expect(curves(app)).toHaveText("4");
+  await still(app);
+  await room(app);
+  await tool(app, "Rectangle").click();
+  await click(app, [-30, -5], [-22, 5]);
+  await expect(curves(app)).toHaveText("8");
+  await expect(profiles(app)).toHaveText("2");
+  await panel(app, "Sketch").getByRole("button", { name: "Finish sketch" }).click();
+  await expect.poll(async () => (await state()).timeline.editing ?? null, { timeout: 20_000 }).toBeNull();
+  // The first outline is still part of the lip, whether or not the new one joined it.
+  // All axes, so that the direction of the sketch in the world does not matter.
+  const after = solid(await state());
+  for (const axis of [0, 1, 2]) {
+    expect(after.min[axis]!).toBeLessThan(before.min[axis]! + 0.5);
+    expect(after.max[axis]!).toBeGreaterThan(before.max[axis]! - 0.5);
+  }
+});
+
+test("a lip that has lost its outline gets another one", async ({ app }) => {
+  await createWithScan(app, "Lost outline");
+  const guide = app.getByRole("region", { name: "On the scan" });
+  await guide.getByRole("button", { name: "Draw on scan" }).click();
+  const box = (await view(app).boundingBox())!;
+  await app.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(curves(app)).toHaveText("0");
+  await still(app);
+  await tool(app, "Rectangle").click();
+  await click(app, [-15, -6], [-5, 6]);
+  await expect(profiles(app)).toHaveText("1");
+  await click(app, [3, -8], [15, -2]);
+  await expect(profiles(app)).toHaveText("2");
+  await click(app, [3, 2], [15, 8]);
+  await expect(profiles(app)).toHaveText("3");
+  await panel(app, "Sketch").getByRole("button", { name: "Finish sketch" }).click();
+  await guide.getByRole("button", { name: "Make a lip" }).click();
+  const lip = panel(app, "Part on surface");
+  await lip.getByLabel("Thickness", { exact: true }).fill("2");
+  await lip.getByRole("checkbox", { name: "Outline 2" }).uncheck();
+  await lip.getByRole("checkbox", { name: "Outline 3" }).uncheck();
+  await lip.getByRole("button", { name: "OK" }).click();
+  await expect(lip).toBeHidden({ timeout: 20_000 });
+
+  const at = `/api/v1/projects/${app.url().split("/").pop()}`;
+  const state = async () => (await app.request.get(at)).json();
+  const run = async (command: object) => {
+    const answer = await app.request.post(`${at}/commands`, {
+      headers: { Origin: new URL(app.url()).origin },
+      data: { expectedRevision: (await state()).revision, requestId: crypto.randomUUID(), command },
+    });
+    expect(answer.ok()).toBe(true);
+    return (await answer.json()).project.timeline.features;
+  };
+  // The outlines are listed by place and the curves in the order they were drawn: find the one of the lip.
+  let lost = false;
+  for (const first of [0, 4, 8]) {
+    const features = await run({ action: "delete_curves", sketch: (await state()).timeline.features[0].id, curves: [0, 1, 2, 3].map((i) => first + i) });
+    lost = features.at(-1).status === "error";
+    if (lost) break;
+    await run({ action: "undo" });
+  }
+  expect(lost).toBe(true);
+  await app.reload();
+
+  await chip(app, "PartOnSurface1").dblclick();
+  await expect(lip).toContainText("0 of 2 chosen");
+  await lip.getByRole("checkbox", { name: "Outline 1" }).check();
+  await expect(lip).toContainText("1 of 2 chosen");
+  await lip.getByRole("button", { name: "OK" }).click();
+  await expect(lip).toBeHidden({ timeout: 20_000 });
+  const step = (await state()).timeline.features.at(-1);
+  expect(step.status).toBe("ok");
+  expect(step.params.points).toHaveLength(1);
+});
+
+test("a lip stands out of the scan unless told otherwise", async ({ app }) => {
+  await createWithScan(app, "Outside by default");
+  const guide = app.getByRole("region", { name: "On the scan" });
+  await guide.getByRole("button", { name: "Draw on scan" }).click();
+  const box = (await view(app).boundingBox())!;
+  await app.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(curves(app)).toHaveText("0");
+  await still(app);
+  await tool(app, "Rectangle").click();
+  await click(app, [-15, -10], [15, 10]);
+  await expect(profiles(app)).toHaveText("1");
+  await panel(app, "Sketch").getByRole("button", { name: "Finish sketch" }).click();
+  await guide.getByRole("button", { name: "Make a lip" }).click();
+  const lip = panel(app, "Part on surface");
+  // By role: the text of a label around a select contains its options, so getByLabel(exact) never matches.
+  await expect(lip.getByRole("combobox", { name: "Side", exact: true })).toHaveValue("outside");
+  await lip.getByLabel("Thickness", { exact: true }).fill("3");
+  await lip.getByRole("button", { name: "OK" }).click();
+  await expect(lip).toBeHidden({ timeout: 20_000 });
+  const { parts } = await (await app.request.get(`/api/v1/projects/${app.url().split("/").pop()}`)).json();
+  const top = (kind: string) => parts.find((p: { kind: string }) => p.kind === kind).bounds.max[2];
+  expect(top("body")).toBeGreaterThan(top("imported") + 1);
+});
+
+test("a sketch on a scan faces the viewer also when the scan's normals point inwards", async ({ app }) => {
+  await createWithScan(app, "Inside out");
+  const id = app.url().split("/").pop();
+  const state = async () => (await app.request.get(`/api/v1/projects/${id}`)).json();
+  const before = await state();
+  const flipped = await app.request.post(`/api/v1/projects/${id}/commands`, {
+    headers: { Origin: new URL(app.url()).origin },
+    data: { expectedRevision: before.revision, requestId: crypto.randomUUID(), command: { action: "flip_normals", part: before.parts[0].id } },
+  });
+  expect(flipped.ok()).toBe(true);
+  await app.reload();
+  await shown(app, 9375);
+  await app.getByRole("button", { name: "Top", exact: true }).first().dispatchEvent("click");
+  await still(app);
+  const guide = app.getByRole("region", { name: "On the scan" });
+  await guide.getByRole("button", { name: "Draw on scan" }).click();
+  const box = (await view(app).boundingBox())!;
+  await app.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(curves(app)).toHaveText("0");
+  await still(app);
+  await tool(app, "Rectangle").click();
+  await click(app, [-15, -10], [15, 10]);
+  await expect(profiles(app)).toHaveText("1");
+  await panel(app, "Sketch").getByRole("button", { name: "Finish sketch" }).click();
+  await guide.getByRole("button", { name: "Make a lip" }).click();
+  const lip = panel(app, "Part on surface");
+  await lip.getByRole("combobox", { name: "Side", exact: true }).selectOption("outside");
+  await lip.getByLabel("Thickness", { exact: true }).fill("3");
+  await lip.getByRole("button", { name: "OK" }).click();
+  await expect(lip).toBeHidden({ timeout: 20_000 });
+  const { parts } = await state();
+  const body = parts.find((p: { kind: string }) => p.kind === "body");
+  expect(body.bounds.max[2]).toBeGreaterThan(before.parts[0].bounds.max[2] + 1);
+});
+
+test("the scan guide offers a lip or fins only for a sketch that is on the scan", async ({ app }) => {
+  await createWithScan(app, "Plain plane");
+  await sketchOn(app, "XY");
+  await tool(app, "Rectangle").click();
+  await click(app, [-10, -10], [10, 10]);
+  await expect(profiles(app)).toHaveText("1");
+  await panel(app, "Sketch").getByRole("button", { name: "Finish sketch" }).click();
+  const guide = app.getByRole("region", { name: "On the scan" });
+  await expect(guide).toBeVisible();
+  await expect(guide.getByRole("button", { name: "Make a lip" })).toHaveCount(0);
+  await expect(guide.getByRole("button", { name: "Make fins" })).toHaveCount(0);
+  await expect(guide.getByRole("button", { name: "Draw on scan" })).toBeVisible();
+});
+
+test("undo while a circle looks for its third curve keeps the editor", async ({ app }) => {
+  await create(app, "Tangent undo");
+  await sketchOn(app, "XY");
+  await tool(app, "Line").click();
+  await click(app, [0, 0], [60, 0]);
+  await app.keyboard.press("Escape");
+  await click(app, [0, 60], [0, 0]);
+  await click(app, [60, 0], [0, 60]);
+  await expect(curves(app)).toHaveText("3");
+  await tool(app, "3-tangent circle").click();
+  await click(app, [40, 0], [0, 40]);
+  await app.mouse.move(...(await pixel(app, 30, 30)));
+  await expect(view(app).locator(".marks .curve.new")).toHaveCount(1);
+  await app.keyboard.press("ControlOrMeta+z");
+  await expect(curves(app)).toHaveText("2");
+  await expect(panel(app, "Sketch")).toBeVisible();
+  // The app fixture also fails on any uncaught page error.
+});
+
+/** The next command waits until the returned function is called. */
+async function holdCommand(page: Page) {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/commands", async (route) => {
+    await held;
+    await route.continue();
+  }, { times: 1 });
+  return () => release();
+}
+/** The heights of the first points of all curves of the first sketch, as the engine has them. */
+const heights = (page: Page) => page.evaluate(async () => {
+  const at = `/api/v1/projects/${location.hash.split("/").at(-1)}`;
+  const project = await (await fetch(at)).json();
+  const bytes = await (await fetch(`${at}/sketches/${project.timeline.features[0].id}?revision=${project.revision}`)).arrayBuffer();
+  const size = new DataView(bytes).getUint32(0, true);
+  const { curves } = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 4, size)));
+  return curves.map((c: { points: number[][] }) => Math.round(c.points[0]![1]!)) as number[];
+});
+
+test("a second trim never cuts a curve that was not clicked", async ({ app }) => {
+  await create(app, "Quick trims");
+  await sketchOn(app, "XY");
+  for (const [i, y] of [0, 20, 40].entries()) {
+    await click(app, [0, y], [60, y]);
+    await app.keyboard.press("Escape");
+    await expect(curves(app)).toHaveText(String(i + 1));
+  }
+  await bar(app, "Modify", "Trim").click();
+  const release = await holdCommand(app);
+  const asked = app.waitForRequest("**/commands");
+  await click(app, [30, 0]);
+  await asked;
+  await click(app, [30, 20]); // the sketch on the screen is still the old one
+  release();
+  await expect(curves(app)).not.toHaveText("3");
+  await app.waitForTimeout(1500); // a second command, if there is one, has been answered
+  const left = await heights(app);
+  expect(left).not.toContain(0);
+  expect(left, "nobody clicked this one").toContain(40);
+});
+
+test("a double click on the bin of a constraint removes that one only", async ({ app }) => {
+  await create(app, "Double remove");
+  await sketchOn(app, "XY");
+  const sketch = panel(app, "Sketch");
+  await click(app, [0, 0], [40, 10], [50, 40]);
+  await app.keyboard.press("Escape");
+  await expect(curves(app)).toHaveText("2");
+  await bar(app, "Constraints", "Coincident").click();
+  await click(app, [0, 0], [0, 0]);
+  await expect(rows(app)).toHaveCount(1);
+  await bar(app, "Constraints", "Horizontal").click();
+  await click(app, [20, 5]);
+  await expect(rows(app)).toHaveCount(2);
+  await bar(app, "Constraints", "Perpendicular").click();
+  await click(app, [20, 0]);
+  await click(app, [45, 20]);
+  await expect(rows(app)).toHaveCount(3);
+  const release = await holdCommand(app);
+  await rows(app).nth(0).getByRole("button", { name: /^Remove/ }).dblclick();
+  release();
+  await expect(rows(app)).not.toHaveCount(3);
+  await app.waitForTimeout(1500);
+  await expect(rows(app)).toHaveCount(2);
+  await expect(sketch.getByRole("button", { name: "Remove horizontal" })).toBeVisible();
+  await expect(sketch.getByRole("button", { name: "Remove perpendicular" })).toBeVisible();
+});
+
+test("a typed size is used or refused when the second point is clicked, never dropped", async ({ app }) => {
+  await create(app, "Typed and clicked");
+  await sketchOn(app, "XY");
+  const sketch = panel(app, "Sketch");
+  await app.keyboard.press("c");
+  await click(app, [0, 0]);
+  await app.keyboard.type("12x");
+  await expect(sketch.getByLabel("Diameter")).toHaveValue("12x");
+  await click(app, [30, 0]);
+  await app.waitForTimeout(800);
+  await expect(curves(app), "not a circle of 60 mm").toHaveText("0");
+  await expect(sketch.getByRole("status")).toHaveClass(/error/);
+
+  // Only with the decimal comma accepted; drop this part when it is refused instead.
+  await app.keyboard.press("Escape");
+  await click(app, [0, 0]);
+  await app.keyboard.type("12,5");
+  await click(app, [30, 0]);
+  await expect(curves(app)).toHaveText("1");
+  const radius = await app.evaluate(async () => {
+    const at = `/api/v1/projects/${location.hash.split("/").at(-1)}`;
+    const project = await (await fetch(at)).json();
+    const id = project.timeline.features[0].id;
+    const bytes = await (await fetch(`${at}/sketches/${id}?revision=${project.revision}`)).arrayBuffer();
+    const size = new DataView(bytes).getUint32(0, true);
+    return JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 4, size))).curves[0].radius;
+  });
+  expect(radius).toBeCloseTo(6.25, 6);
+});
+
+test("the sides of a polygon can be typed key by key", async ({ app }) => {
+  await create(app, "Twelve sides");
+  await sketchOn(app, "XY");
+  await tool(app, "Polygon").click();
+  const sides = panel(app, "Sketch").getByLabel("Sides", { exact: true });
+  await sides.click();
+  await sides.press("ControlOrMeta+a");
+  await sides.pressSequentially("12");
+  await expect(sides).toHaveValue("12");
+  await click(app, [0, 0], [30, 0]);
+  await expect(curves(app)).toHaveText("12");
+});
+
+for (const colorScheme of ["light", "dark"] as const)
+  test(`a sketch over a scan can be told from the scan in the ${colorScheme} theme`, async ({ app }) => {
+    await app.emulateMedia({ colorScheme });
+    await createWithScan(app, `Contrast ${colorScheme}`);
+    await sketchOn(app, "XY");
+    await click(app, [-40, 0], [40, 0]);
+    await expect(curves(app)).toHaveText("1");
+    await app.keyboard.press("Escape");
+    await app.keyboard.press("Escape");
+    const contrast = await app.evaluate(() => {
+      const host = document.querySelector<HTMLElement>(".viewport")!;
+      const luminance = (color: string) => {
+        const [r, g, b] = color.match(/[\d.]+/g)!.map((v) => Number(v) / 255)
+          .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+        return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+      };
+      const probe = host.appendChild(document.createElement("i"));
+      probe.style.color = "var(--mesh)";
+      const mesh = luminance(getComputedStyle(probe).color);
+      probe.remove();
+      // The line itself, or a casing that is drawn below it.
+      const lines = [...host.querySelectorAll(".marks .casing, .marks .curve:not(.axis-x):not(.axis-y):not(.surface)")];
+      return Math.max(...lines.map((line) => {
+        const own = luminance(getComputedStyle(line).stroke);
+        return (Math.max(own, mesh) + 0.05) / (Math.min(own, mesh) + 0.05);
+      }));
+    });
+    expect(contrast).toBeGreaterThan(3);
+  });

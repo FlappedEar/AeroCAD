@@ -365,9 +365,11 @@ std::size_t workWeight(const std::vector<model::Part>& parts,
 /// `fitReports` holds, per part, the report of the timeline step that made it (null when it has none), read
 /// from the design by the caller so that this can run away from it.
 ///
+/// `missing` says what of the timeline is not in its bodies now.
 /// `skins` holds, per part, the mesh of the scan its outline was drawn on when the part is to be checked
 /// against it (CAD-304, see scanToCheck), else null.
 Json exportCheck(const std::vector<model::Part>& parts, const std::vector<Json>& fitReports,
+                 const std::vector<std::string>& missing,
                  const std::vector<std::shared_ptr<const core::TriangleMesh>>& skins, io::FileFormat format,
                  double minWall, bool print, const JobControl& job)
 {
@@ -387,6 +389,9 @@ Json exportCheck(const std::vector<model::Part>& parts, const std::vector<Json>&
         const bool exact = p->shape && !p->shape->isNull();
         Json r{{"id", p->id}, {"name", p->name}, {"exact", exact}};
 
+        if (p->kind == model::PartKind::Body)
+            for (const std::string& what : missing)
+                warningList.push_back(what);
         if (print && !exact)
             warningList.push_back("Mesh only, so only the STL file is written (no STEP).");
         if (step && !exact)
@@ -454,7 +459,7 @@ Json exportCheck(const std::vector<model::Part>& parts, const std::vector<Json>&
                 warningList.push_back("Self-intersections were not checked: the mesh has " +
                                       std::to_string(mesh->triangleCount()) + " triangles.");
             }
-            if (skins[index] && !step) {
+            if (skins[index]) {
                 if (skins[index]->triangleCount() > kMaxSkinTriangles) {
                     warningList.push_back("Not compared with the scan it was made on: the scan has " +
                                           std::to_string(skins[index]->triangleCount()) + " triangles.");
@@ -595,13 +600,24 @@ void registerCheck(CommandRegistry& r)
                 reports.push_back(ctx.design != nullptr && p->kind == model::PartKind::Body && p->featureId != 0
                                       ? ctx.design->status(cad::featureOfBody(p->featureId)).report
                                       : Json());
+            std::vector<std::string> missing;
+            if (ctx.design != nullptr) {
+                const auto& features = ctx.design->features();
+                for (const auto& f : features)
+                    if (const auto status = ctx.design->status(f.id); status.state == cad::FeatureStatus::State::Error)
+                        missing.push_back("Step '" + f.name + "' of the timeline failed, so the file does not have its result: " +
+                                          status.message);
+                if (const std::size_t later = features.size() - std::min(ctx.design->marker(), features.size()); later > 0)
+                    missing.push_back("The timeline is rolled back: the file does not have the last " +
+                                      (later == 1 ? std::string("step") : std::to_string(later) + " steps"));
+            }
             std::vector<std::shared_ptr<const core::TriangleMesh>> skins;
             for (const model::Part* p : parts)
                 skins.push_back(scanToCheck(*p, ctx.document, ctx.design));
             const std::string state = exportState(ctx, parts, format, print);
             const auto owned = ownParts(parts);
             return BackgroundWork{workWeight(*owned, skins), [=](const JobControl& job) {
-                                      Json result = exportCheck(*owned, reports, skins, format, minWall, print, job);
+                                      Json result = exportCheck(*owned, reports, missing, skins, format, minWall, print, job);
                                       result["state"] = state;
                                       return result;
                                   }};

@@ -84,12 +84,17 @@ function Projects({ onLoggedOut }: { onLoggedOut: () => void }) {
   }, [fail]);
   useEffect(refresh, [refresh]);
 
+  /** The answer takes as long as a worker needs to start; a second click must not make a second project. */
+  const creating = useRef(false);
   const create = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (creating.current) return;
+    creating.current = true;
     try {
       const project = await createProject(String(new FormData(e.currentTarget).get("name")));
       location.hash = `#/project/${project.id}`;
     } catch (e) {
+      creating.current = false;
       fail(e);
     }
   };

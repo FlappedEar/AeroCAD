@@ -148,8 +148,9 @@ export function Editor({ id, leave, onLoggedOut }: {
   const context = useRef(0);
   const generation = context.current;
   const show = useCallback((next: Project) => {
-    // Answers can overtake each other; an older state never replaces a newer one.
-    if (latest.current && next.revision < latest.current.revision) return;
+    if (!next.variants) throw new Error("The server runs another version of AeroCAD now. Reload the page.");
+    // Answers can overtake each other; an older state never replaces a newer one. Another session counts anew.
+    if (latest.current && next.session === latest.current.session && next.revision < latest.current.revision) return;
     if (latest.current && next.variants.active !== latest.current.variants.active) {
       context.current++;
       unapplied.current?.cancel();
@@ -184,14 +185,19 @@ export function Editor({ id, leave, onLoggedOut }: {
 
   const reload = useCallback(() => getProject(id).then(show).catch(fail), [id, show, fail]);
 
-  /** One change after another, each made against the state the previous one left. */
+  /** One change after another, each made against the state the previous one left. One that was meant for
+   *  the design before a switch is dropped; `whole` ones are about the project. */
   const change = useCallback(
-    (action: (current: Project) => Promise<Project>) => {
+    (action: (current: Project) => Promise<Project>, whole = false) => {
       const next = queue.current.then(async () => {
-        if (!latest.current || generation !== context.current) return false;
+        if (!latest.current) return false;
+        if (!whole && generation !== context.current) {
+          setNotice({ text: "Not done: another design was made active meanwhile.", kind: "warning" });
+          return false;
+        }
         try {
           const answer = await action(latest.current);
-          if (generation !== context.current) return false;
+          if (!whole && generation !== context.current) return false;
           show(answer);
           return true;
         } catch (e) {
@@ -210,12 +216,17 @@ export function Editor({ id, leave, onLoggedOut }: {
 
   const clearNotice = useCallback(() => setNotice(undecided.current), []);
 
-  /** Null when the command failed; the user has been told why. */
+  /** Null when the command failed; the user has been told why. A command that means something by its place
+   *  in a list says in which `revision` it saw the list. */
   const run = useCallback(
-    async (command: Command) => {
+    async (command: Command, revision?: number) => {
       clearNotice();
       let report: CommandResult | null = null;
       await change(async (current) => {
+        if (revision !== undefined && revision !== current.revision) {
+          setNotice({ text: "The sketch has just changed. Choose again.", kind: "warning" });
+          return current;
+        }
         const { project, result } = await runCommand(id, current.revision, command);
         report = result;
         return project;
@@ -340,17 +351,22 @@ export function Editor({ id, leave, onLoggedOut }: {
       // Leaving the page keeps the project open on the server, so a typed name goes there.
       draft()?.blur();
       await naming.current;
-      return !insist("Not left yet") && await commitEdits();
+      if (insist("Not left yet")) return false;
+      if (queued) {
+        setNotice({ text: "Not left yet: files are still being imported. Wait, or cancel the import.", kind: "warning" });
+        return false;
+      }
+      return commitEdits();
     };
     return () => void (leave.current = null);
-  }, [leave, insist, commitEdits]);
+  }, [leave, insist, commitEdits, queued]);
 
   const save = useCallback(async () => {
     // A name that is still being typed belongs to what the user wants to save.
     draft()?.blur();
     clearNotice();
     if (!(await commitEdits())) return false;
-    return change(async (current) => (insist("Not saved yet") ? current : saveProject(id, current.revision)));
+    return change(async (current) => (insist("Not saved yet") ? current : saveProject(id, current.revision)), true);
   }, [id, change, clearNotice, insist, commitEdits]);
 
   const isolate = useCallback(
@@ -363,6 +379,9 @@ export function Editor({ id, leave, onLoggedOut }: {
     [run],
   );
 
+  /** What the panel shows. A panel that was opened while a command ran is not replaced when it ends. */
+  const opened = useRef("");
+  opened.current = `${panel} ${tool.opened} ${drawing}`;
   const model = useCallback((next: Tool) => {
     setTool((t) => ({ ...next, opened: t.opened + 1 }));
     setPanel("feature");
@@ -383,9 +402,10 @@ export function Editor({ id, leave, onLoggedOut }: {
   const draw = useCallback(
     async (sketch: number | null) => {
       const { features, marker, editing } = latest.current!.timeline;
+      const from = opened.current;
       // Without anything after it there is nothing to roll back.
       if (sketch !== null && editing !== sketch && features.findIndex((f) => f.id === sketch) + 1 < marker)
-        if (!(await run({ action: "edit_sketch", sketch }))) return;
+        if (!(await run({ action: "edit_sketch", sketch })) || opened.current !== from) return;
       setDrawing(sketch);
       setPanel("sketch");
     },
@@ -423,7 +443,7 @@ export function Editor({ id, leave, onLoggedOut }: {
       id,
       (event) => {
         const now = latest.current;
-        if (event.type === "session_lost") void reload();
+        if (event.type === "session_lost" || (now && event.session !== now.session)) void reload();
         else if (now && event.revision === now.revision) show({ ...now, ...event });
         // Behind a running command of this tab, its own answer brings the state first.
         else void queue.current.then(() => (event.revision === latest.current?.revision ? undefined : reload()));
@@ -525,7 +545,9 @@ export function Editor({ id, leave, onLoggedOut }: {
   const abandoned = editing !== null && editing !== leaving && !(panel === "sketch" && drawing === editing);
   const menuPart = project.parts.find((p) => p.id === menu?.part);
   const { history } = project;
-  const outline = chosenSketch ?? project.parts.findLast((p) => p.sketch !== null)?.sketch;
+  /** A sketch that a lip or fins can be made from: the selected one, or the newest. */
+  const outline = project.timeline.features.findLast((f) =>
+    f.type === "sketch" && f.status === "ok" && f.over && (chosenSketch === undefined || f.id === chosenSketch));
   const hasScan = project.parts.some((p) => p.kind === "imported" && !p.exact);
   return (
     <div className={panel ? "editor with-panel" : "editor"} onDragOver={(e) => e.preventDefault()} onDrop={drop}>
@@ -671,9 +693,11 @@ export function Editor({ id, leave, onLoggedOut }: {
               </>
             ) : outline ? (
               <>
-                <p>Use a closed sketch over the scan for a lip, or across it for a fin.</p>
-                <button onClick={() => model({ type: "part_on_surface", sketch: outline })}>Make a lip</button>
-                <button onClick={() => model({ type: "fin_on_surface", sketch: outline })}>Make fins</button>
+                <p>{outline.name} lies {outline.over?.across ? "across the surface, for a fin" : "over the surface, for a lip"}. Its outline must be closed.</p>
+                {outline.over?.across
+                  ? <button onClick={() => model({ type: "fin_on_surface", sketch: outline.id })}>Make fins</button>
+                  : <button onClick={() => model({ type: "part_on_surface", sketch: outline.id })}>Make a lip</button>}
+                <button onClick={() => void draw(null)}>Draw on scan</button>
               </>
             ) : (
               <>
@@ -728,8 +752,9 @@ export function Editor({ id, leave, onLoggedOut }: {
       {panel === "sketch" && drawing !== null && (
         <DrawSketch key={`sketch-${drawing}`} project={project} id={drawing} section={section.plane} view={view} onRun={run} onClose={close}
           onExtrude={async () => {
+            const from = opened.current;
             await finishSketch(drawing);
-            model({ type: "extrude", sketch: drawing });
+            if (opened.current === from) model({ type: "extrude", sketch: drawing });
           }} />
       )}
 
