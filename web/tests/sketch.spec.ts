@@ -1195,6 +1195,53 @@ test("a lip stays on its outline when the sketch gets another one before it", as
   }
 });
 
+test("editing thickness preserves an explicit outline even when it is the only one left", async ({ app }) => {
+  await createWithScan(app, "Keep the chosen rectangle");
+  const path = "/api/v1/projects/" + app.url().split("/").pop();
+  const state = async () => (await app.request.get(path)).json();
+  const run = async (command: object) => {
+    const reply = await app.request.post(path + "/commands", {
+      headers: { Origin: new URL(app.url()).origin },
+      data: { expectedRevision: (await state()).revision, requestId: crypto.randomUUID(), command },
+    });
+    expect(reply.ok()).toBe(true);
+    return (await reply.json()).project;
+  };
+  const scan = (await state()).parts[0];
+  const { min, max } = scan.bounds;
+  const on = { part: scan.id, point: [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, max[2]], across: false };
+  const sketch = (await run({ action: "create_sketch", on })).timeline.features.at(-1).id;
+  const rectangle = (corner: number[]) =>
+    run({ action: "add_curves", sketch, curves: [{ type: "rectangle", corner, width: 12, height: 8 }] });
+  await rectangle([-15, -10]);
+  await rectangle([10, 10]);
+  const params = { sketch, side: "outside", points: [[-9, -6]], thickness: 2 };
+  await run({ action: "add_feature", feature: { type: "part_on_surface", params } });
+  const single = await run({ action: "delete_curves", sketch, curves: [4, 5, 6, 7] });
+  expect(single.timeline.features.at(-1).status).toBe("ok");
+  await app.reload();
+  await chip(app, "PartOnSurface1").dblclick();
+  const lip = panel(app, "Part on surface");
+  await expect(lip).toContainText("1 of 1 chosen");
+  await lip.getByLabel("Thickness", { exact: true }).fill("3");
+  await lip.getByRole("button", { name: "OK" }).click();
+  await expect(lip).toBeHidden({ timeout: 20_000 });
+  const edited = await state();
+  const extended = await rectangle([10, 10]);
+  await app.reload();
+  await chip(app, "PartOnSurface1").dblclick();
+  await expect(lip.getByRole("checkbox", { name: "Outline 2" })).toBeVisible();
+  await still(app);
+  await app.screenshot({ path: test.info().outputPath("outline.png") });
+  expect.soft(edited.timeline.features.at(-1).params).toMatchObject({ thickness: 3, points: params.points });
+  await expect.soft(lip).toContainText("1 of 2 chosen");
+  expect(extended.timeline.features.at(-1).status).toBe("ok");
+  const bodies = (project: { parts: { kind: string; bounds: unknown }[] }) =>
+    project.parts.filter(p => p.kind === "body").map(p => p.bounds);
+  expect(bodies(edited)).toHaveLength(1);
+  expect(bodies(extended)).toEqual(bodies(edited));
+});
+
 test("a lip that has lost its outline gets another one", async ({ app }) => {
   await createWithScan(app, "Lost outline");
   const guide = app.getByRole("region", { name: "On the scan" });
