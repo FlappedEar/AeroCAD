@@ -225,11 +225,24 @@ def solve(path, angle, steps):
         raise ValueError("Incomplete final solver log")
     table = Path("postProcessing/forceCoeffs/0/coefficient.dat").read_text().splitlines()
     header = next(row[1:].split() for row in table if re.match(r"#\s*Time\s", row))
-    data = [list(map(float, row.split())) for row in table if row.strip() and not row.startswith("#")]
-    if len(data) < 50 or not all(math.isfinite(x) for row in data for x in row):
-        raise ValueError("Insufficient or invalid force history")
+    # The final write on a SIMPLE stop can repeat the last iteration.
+    # Give each physical sample the same weight as in the native Web result reader.
+    data = []
+    records = 0
+    for line in table:
+        if not line.strip() or line.startswith("#"):
+            continue
+        row = list(map(float, line.split()))
+        if len(row) != len(header) or not all(math.isfinite(x) for x in row):
+            raise ValueError("Invalid force record")
+        while data and data[-1][0] >= row[0]:
+            data.pop()
+        data.append(row)
+        records += 1
+    if len(data) < 50:
+        raise ValueError("Insufficient force history")
     result = {"meshWarnings": defects, "grid": path.name, "cells": cells, "angle": angle, "steps": len(data),
-              "residuals": residuals, "converged": "solution converged" in log,
+              "records": records, "residuals": residuals, "converged": "solution converged" in log,
               "continuity": re.findall("sum local = ([^,]+)", log)[-1]}
     for field, ref in zip(("Cl", "Cd"), REFERENCE[angle]):
         tail = [row[header.index(field)] for row in data[-(len(data)//5):]]
