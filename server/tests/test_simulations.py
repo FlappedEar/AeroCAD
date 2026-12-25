@@ -541,3 +541,82 @@ def test_no_run_is_taken_while_the_solver_is_replaced(server, jobs, solver):
     with (jobs / "claim.lock").open() as f, pytest.raises(BlockingIOError):
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
     wait(lambda: state_of(api, state, run)["state"] == "finished")
+
+
+def finished_box(server, jobs, last):
+    api = server()
+    project = api.create()
+    state = api.ok(api.command(project["id"], project["revision"], action="add_feature",
+                               feature={"type": "box", "params": {"size": [1000, 1000, 1000]}}))["project"]
+    solver_answers(jobs)
+    run = api.ok(simulate(api, state, iterations=500, referenceArea=1.0, speed=10.0, density=1.2))
+    case = jobs / state["id"] / run["id"]
+    (case / "solver.json").write_text('{"state":"finished","openfoam":"v2506"}')
+    (case / "aerocad.status").write_text("finished\n")
+    (case / "log.checkMesh").write_text("Mesh stats\n    cells: 10000\nMesh OK.\nEnd\n")
+    (case / "log.simpleFoam").write_text(
+        f"Time = {last}\ntime step continuity errors : sum local = 1e-6, global = 1e-8\n"
+        f"SIMPLE solution converged in {last} iterations\nEnd\n"
+    )
+    for name, file, header, row in (
+        ("forceCoeffs", "coefficient", "Cd Cs Cl", "0.5 0 0.1"),
+        ("forces", "force", "total_x total_y total_z pressure_x viscous_x", "30 0 6 29 1"),
+        ("solverInfo", "solverInfo", "Ux_initial Uy_initial Uz_initial k_initial omega_initial p_initial",
+         "1e-6 1e-6 1e-6 1e-6 1e-6 1e-6"),
+    ):
+        directory = case / "postProcessing" / name / "0"
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / (file + ".dat")).write_text(
+            "# Time " + header + "\n" + "".join(f"{i} {row}\n" for i in range(1, last + 1))
+        )
+    return api, state, case, f"/api/v1/projects/{state['id']}/simulations"
+
+
+def test_final_loads_require_actual_solver_tail(server, jobs):
+    api, state, case, url = finished_box(server, jobs, 300)
+    read = lambda: api.ok(api.http.get(url + "/" + case.name))["results"]
+    assert read()["finalResults"]["available"] and runs(api, state)[0]["final"]
+    for file in ("forces/0/force.dat", "forceCoeffs/0/coefficient.dat"):
+        path = case / "postProcessing" / file
+        path.write_text("".join(path.read_text().splitlines(True)[:251]))
+    result = read()
+    assert runs(api, state)[0]["final"] is None
+    assert result["summary"] is None and not result["finalResults"]["available"]
+    assert "300" in " ".join(result["finalResults"]["reasons"])
+    assert result["provisional"] and result["history"]["iteration"][-1] == 250
+
+
+@pytest.mark.parametrize("spike", [None, 397, 398])
+def test_full_trace_residual_alert(server, jobs, spike):
+    api, _, case, url = finished_box(server, jobs, 400)
+    if spike:
+        path = case / "postProcessing/solverInfo/0/solverInfo.dat"
+        lines = path.read_text().splitlines(True)
+        lines[spike] = lines[spike].rsplit(" ", 1)[0] + " 1500\n"
+        path.write_text("".join(lines))
+    result = api.ok(api.http.get(url + "/" + case.name))["results"]
+    assert len(result["residuals"]["p"]) <= 200
+    alerts = result["quality"]["alerts"]
+    assert any("p residual" in alert and "extreme" in alert for alert in alerts) == bool(spike)
+    assert result["finalResults"]["available"]
+
+
+def test_matched_size_warning_uses_current_body(server, jobs):
+    api, state, case, url = finished_box(server, jobs, 300)
+    state = api.ok(api.command(state["id"], state["revision"], action="add_feature",
+                               feature={"type": "box", "params": {"size": [1, 1, 1]}}))["project"]
+
+    def plan(part, **settings):
+        data = {"part": part["id"], "expectedRevision": state["revision"], "settings": settings}
+        return data, api.ok(api.http.post(url + "/plan", json=data))
+
+    a, b = state["parts"]
+    _, control = plan(a, match=case.name)
+    _, single = plan(b)
+    data, matched = plan(b, match=case.name)
+    assert not control["warnings"] and "only 1 mm" in " ".join(single["warnings"])
+    for key in ("referenceArea", "referenceLength", "domainCorners", "baseCellSize"):
+        assert matched[key] == control[key]
+    run = api.ok(api.http.post(url, json={**data, "requestId": str(uuid.uuid4())}))
+    saved = json.loads((case.parent / run["id"] / "request.json").read_text())
+    assert matched["warnings"] == run["warnings"] == saved["warnings"] == single["warnings"]
