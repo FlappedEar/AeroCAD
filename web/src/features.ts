@@ -411,7 +411,7 @@ export function featureIcon(type: string) {
   const others: Record<string, string> = {
     base_body: "mesh-to-body", rectangular_pattern: "pattern", path_pattern: "pattern", circular_pattern: "circular-pattern",
     trim_by_sketch: "trim", part_on_surface: "surface", fin_on_surface: "surface", fit_selection: "surface", fit_regions: "surface",
-    press_pull: "extrude", split: "section", split_face: "section", trim_by_sketch: "section", replace_face: "grow",
+    press_pull: "extrude", split: "section", split_face: "section", replace_face: "grow",
     boundary_fill: "combine", align: "move", delete_faces: "delete", draft: "shell", offset_surface: "plane",
     thicken_surface: "thickness", midplane: "plane", plane_tangent: "plane", plane_path: "plane", web: "rib",
   };
