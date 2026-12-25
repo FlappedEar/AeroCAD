@@ -80,13 +80,8 @@ def _read(path: Path) -> dict | None:
 def indicators(results: dict, view: dict) -> list[str]:
     """Screen for runaway traces even when a process returned success."""
     alerts = list(view["warnings"])
-    for key, series in results.get("residuals", {}).items():
-        if key == "iteration" or not series:
-            continue
-        if any(value is None or value < 0 or value >= 1e3 for value in series):
-            alerts.append(f"{key} residual is invalid or extreme. Possible divergence.")
-        elif len(series) >= 12 and min(series[-3:]) > 100 * max(1e-6, *series[-12:-6]):
-            alerts.append(f"{key} residual grew by over two orders of magnitude. Check stability.")
+    # The native quality report checks the original trace. The plotted samples
+    # are not a time series suitable for numerical decisions.
     if (results["quality"].get("cdFluctuation") or 0) > 0.1:
         alerts.append("Drag band exceeds 10% of the mean. Inspect oscillation and repeatability.")
     summary, c = results.get("summary"), results.get("conditions")

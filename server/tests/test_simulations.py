@@ -36,14 +36,12 @@ def test_load_and_stability_warnings_are_independent_of_completion():
     view = {"state": "finished", "warnings": []}
     assert indicators(results, view) == []
     view["warnings"].append("Open edges")
-    results["residuals"]["p"][-3:] = [0.2, 0.3, 0.7]
-    results["residuals"]["k"] = [None]
     results["quality"]["cdFluctuation"] = 0.4
     results["summary"]["cl"] = 1  # inverted lift
     alerts = indicators(results, view)
-    for problem in ("Open edges", "p residual grew", "k residual is invalid", "Drag band", "cl is inconsistent"):
+    for problem in ("Open edges", "Drag band", "cl is inconsistent"):
         assert any(problem in warning for warning in alerts)
-    assert len(alerts) == 5
+    assert len(alerts) == 3
 
 
 def wait(what, seconds=20):
@@ -596,7 +594,8 @@ def test_full_trace_residual_alert(server, jobs, spike):
         path.write_text("".join(lines))
     result = api.ok(api.http.get(url + "/" + case.name))["results"]
     assert len(result["residuals"]["p"]) <= 200
-    alerts = result["quality"]["alerts"]
+    alerts = result["quality"]["alerts"] + result["quality"]["warnings"]
+    assert result["quality"]["status"] == ("warning" if spike else "ok")
     assert any("p residual" in alert and "extreme" in alert for alert in alerts) == bool(spike)
     assert result["finalResults"]["available"]
 

@@ -638,10 +638,20 @@ QualityReport assessQuality(const fs::path& caseDir)
         const auto* col = residuals.column(std::string(field) + "_initial");
         if (col && !col->empty())
             q.finalResiduals[field] = col->back(); // Retain diagnostics, including rejected values.
-        if (residuals.invalidTime || (col && !col->empty() && (!std::isfinite(col->back()) || col->back() < 0))) {
-            record(name, "failed", std::string(field) + ": invalid residual data");
+        // Screen every committed sample before the Web chart is decimated. One excursion
+        // deserves inspection even if the run later recovered.
+        if (residuals.invalidTime) {
+            record(name, "failed", std::string(field) + ": invalid residual time");
+        } else if (col && std::any_of(col->begin(), col->end(), [](double v) {
+                       return !std::isfinite(v) || v < 0 || v >= 1e3;
+                   })) {
+            record(name, "failed", std::string(field) + " residual is invalid or extreme. Inspect the full history.");
         } else if (!col || col->empty() || residuals.incomplete || !iteration || residuals.time.back() != *iteration) {
             record(name, "missing", std::string(field) + ": no complete residual for the final solver step");
+        } else if (col->size() >= 12 &&
+                   *std::min_element(col->end() - 3, col->end()) >
+                       100 * std::max(1e-6, *std::max_element(col->end() - 12, col->end() - 6))) {
+            record(name, "failed", std::string(field) + " residual grew by over two orders of magnitude. Check stability.");
         } else if (q.forcesSettled && col->back() >= 1e-3) {
             record(name, "failed", std::string(field) + ": residual has not reached the preset target 1e-3");
         } else if (const double target = std::string_view(field) == "p" ? 1e-4 : 1e-5;

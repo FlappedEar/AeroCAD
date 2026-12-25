@@ -2821,3 +2821,26 @@ TEST_CASE("The status of a finished run carries its final result, as in Results 
     }
     CHECK(runs.status(id)->toJson().at("final").is_null());
 }
+
+TEST_CASE("Web numerical checks use the original residual windows (CAD-396)", "[cfd][quality]")
+{
+    TempDir tmp;
+    fakeFinishedRun(tmp.path(), 0.8, 1.0);
+    const auto path = tmp.path() / "postProcessing/solverInfo/0/solverInfo.dat";
+    for (const std::string excursion : {"1500", "-1", "nan", "growth"}) {
+        INFO(excursion);
+        std::ostringstream data;
+        data << "# Time Ux_initial Uy_initial Uz_initial p_initial k_initial omega_initial\n";
+        for (int i = 1; i <= 100; ++i) {
+            const bool growth = excursion == "growth";
+            const std::string p = growth ? (i > 97 ? "0.001" : "1e-6") : (i == 42 ? excursion : "1e-6");
+            data << i << " 1e-6 1e-6 1e-6 " << p << " 1e-6 1e-6\n";
+        }
+        write(path, data.str());
+        const auto q = cfd::assessQuality(tmp.path());
+        CHECK(q.status == "warning");
+        CHECK(q.checks.at("residual.p") == "failed");
+        REQUIRE(q.warnings.size() == 1);
+        CHECK(q.warnings.front().find(excursion == "growth" ? "grew" : "extreme") != std::string::npos);
+    }
+}
