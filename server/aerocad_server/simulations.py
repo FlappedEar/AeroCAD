@@ -3,6 +3,8 @@
 (deploy/web/solver.sh) solves it. Both sides meet only in the job folder, so neither a closed
 browser nor a restart of this server touches a run. docs/web/solver.md describes the files."""
 
+from __future__ import annotations
+
 import hashlib
 import json
 import logging

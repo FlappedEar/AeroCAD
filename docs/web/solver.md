@@ -166,3 +166,14 @@ Wind X follows the flow, Y points left and Z is their cross product. Downforce e
 negative lift. The reader translates solver moments to the saved frame origin in model
 millimetres using the SI centre offset crossed with mean force. It omits moments if their
 iterations do not match the forces.
+
+## M6 field data
+
+The worker reads the latest OpenFOAM wall, plane or track VTK with the native result
+reader. ACF1 transmits model xyz in mm, optional Cp, optional U in m/s and shared
+indices. Each request is capped at two million points and 64 MiB. Plane changes abort
+obsolete downloads. No missing field is synthesized. Cp uses half the inlet speed squared
+with kinematic pressure. The viewer multiplies by dynamic pressure for Pa.
+Only the written wind-axis planes are selectable. Vectors are subsampled. Animated
+markers traverse the solver polylines using segment length and mean endpoint speed.
+Playback is scaled for visibility and illustrates steady flow, without a transient solve.

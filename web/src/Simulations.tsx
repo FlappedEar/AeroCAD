@@ -17,6 +17,7 @@ import {
   type TunnelPlan,
   type Solver,
 } from "./api";
+import { FlowView } from "./FlowView";
 import { RunChecks } from "./RunChecks";
 import { HistoryPlot } from "./HistoryPlot";
 import { readSettings, WindSetup } from "./WindSetup";
@@ -189,6 +190,7 @@ export function Simulations(props: {
 }
 
 function Details({ project, run, onError }: { project: string; run: Run; onError: (e: unknown) => void }) {
+  const [flow, setFlow] = useState(false);
   const [results, setResults] = useState<RunResults | null>(null);
   const [log, setLog] = useState<string | null>(null);
   useEffect(() => {
@@ -225,6 +227,10 @@ function Details({ project, run, onError }: { project: string; run: Run; onError
         {!!run.peakMemoryBytes && <><dt>Memory</dt><dd>{fixed(run.peakMemoryBytes / 1e9, 2)} GB</dd></>}
         {!!run.diskBytes && <><dt>Files</dt><dd>{fixed(run.diskBytes / 1e6, 0)} MB</dd></>}
       </dl>
+      {summary && results?.fields?.surface && <>
+        <button onClick={() => setFlow(true)}>Inspect flow</button>
+        {flow && <FlowView project={project} a={{run, results}} close={() => setFlow(false)} />}
+      </>}
       {results?.history && <HistoryPlot history={results.history} provisional={run.state !== "finished"} />}
       {results && <RunChecks run={run} results={results} />}
       {run.state === "finished" && (
