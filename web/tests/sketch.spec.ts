@@ -841,7 +841,8 @@ test("duplicate the dome, add a lip only in B and keep the view across switches"
   await still(app);
   await tool(app, "Rectangle").click();
   await click(app, [-15, -10], [15, 10]);
-  await expect(profiles(app)).toHaveText("1");
+  // Retry through the redraw, requiring exactly one counter with one closed profile.
+  await expect(panel(app, "Sketch").getByTestId("profiles")).toHaveText(["1"]);
   await panel(app, "Sketch").getByRole("button", { name: "Finish sketch" }).click();
   await open(app, "Create", "Part on surface");
   const lip = panel(app, "Part on surface");
