@@ -3,6 +3,7 @@ import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
   testDir: "tests",
+  testMatch: "orbit-cost.spec.ts", // this branch only measures
   outputDir: "../build/playwright",
   timeout: 60_000,
   // Every test process has a server of its own; an installed one (AEROCAD_URL) is shared.

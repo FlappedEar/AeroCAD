@@ -40,7 +40,7 @@ COPY --from=web /src/web /check/web
 COPY --from=runtime /app/server /check/server
 ENV HOME=/tmp
 USER 10001:10001
-CMD ["node", "node_modules/@playwright/test/cli.js", "test", "--workers=2"]
+CMD ["node", "node_modules/@playwright/test/cli.js", "test", "--workers=1"]
 """
 
 
