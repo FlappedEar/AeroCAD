@@ -82,10 +82,24 @@ def suites(job, src):
             run(*job.container(image))
         with job.step("openfoam-ahmed"):
             run(*job.container(image, "/usr/bin/test_cfd_validation", "[validation]"))
-    with job.step("chromium"):
+    browser(job, src)
+
+
+def browser(job, src, focused=False):
+    with job.step("migration-browser" if focused else "chromium"):
         image = job.project + ":browser"
         job.build(src, "browser", image, BROWSER)
-        sp.run(job.container(image), check=True)
+        if not (src / "web/tests/simulationAudit.spec.ts").is_file() and not focused:
+            run(*job.container(image))
+            return
+        # Keep the temporary catalogue suite separate from the installed solver bridge.
+        output = job.out / "browser" / "audit"
+        output.mkdir(parents=True)
+        output.chmod(0o777)
+        tests = ["simulation"] if focused else []
+        run(*job.container(image, "node", "node_modules/@playwright/test/cli.js",
+                           "test", *tests, "--workers=2", "--output=/audit/results",
+                           mounts=("-v", f"{output}:/audit")))
 
 
 def run(*cmd, **kwargs):
@@ -162,8 +176,9 @@ def exercise_solver(job, port, phase=""):
                     count += 1
                 time.sleep(0.2)
             require(
-                child.returncode == 0 and count >= 1 and
-                (bool(phase) or (count >= 2 and list(bridge.rglob("result.png")))),
+                child.returncode == 0
+                and count >= (2 if phase in ("", "upgrade") else 1)
+                and (phase or list(bridge.rglob("result.png"))),
                 "OpenFOAM browser test did not complete with a restart and results",
             )
         finally:

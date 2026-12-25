@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import type { JSHandle } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { physicalPart, referenceProblem } from "../src/WindSetup";
 import { samples } from "../src/flow";
@@ -17,7 +18,7 @@ test("wind tunnel bounds, provenance, report ownership and context lifetime", as
   const stage = app.getByRole("dialog", { name: "Computational domain" });
   await part(app).click();
   await button("Wind tunnel").click();
-  const contexts = [];
+  const contexts: JSHandle<WebGL2RenderingContext>[] = [];
   for (let i = 0; i < 3; i++) {
     await button("Preview domain").click();
     const canvas = stage.locator("canvas");
@@ -99,8 +100,8 @@ test("wind tunnel bounds, provenance, report ownership and context lifetime", as
   await expect(rows.last()).toContainText("Stock · r1");
   await capture("records");
   await button("Compare runs").click();
-  await expect(app.getByLabel("Run A", { exact: true })).toBeDisabled();
-  await expect(app.getByLabel("Run B", { exact: true })).toBeDisabled();
+  await expect(app.getByRole("combobox", { name: "Run A", exact: true })).toBeDisabled();
+  await expect(app.getByRole("combobox", { name: "Run B", exact: true })).toBeDisabled();
   await capture("loading");
   release();
   const report = app.getByRole("dialog", { name: "Aerodynamic comparison" });
@@ -119,7 +120,7 @@ test("wind tunnel bounds, provenance, report ownership and context lifetime", as
   expect(csv.split("\r\n")[4]!.split(",")[4]).toBe("");
   expect(csv).not.toMatch(/NaN|Infinity|undefined/);
   await report.getByRole("button", { name: "Close", exact: true }).click();
-  await expect(app.getByLabel("Run B", { exact: true })).toBeEnabled();
+  await expect(app.getByRole("combobox", { name: "Run B", exact: true })).toBeEnabled();
 });
 
 test("matching requires an identified compatible build, design and solver", () => {

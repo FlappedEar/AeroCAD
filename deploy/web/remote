@@ -235,7 +235,7 @@ class Job:
             input=(recipe + "\n" + extra).encode(),
         )
 
-    def container(self, image, *cmd):
+    def container(self, image, *cmd, mounts=()):
         return [
             "docker",
             "run",
@@ -248,6 +248,7 @@ class Job:
             "9g",
             "--pids-limit",
             "768",
+            *mounts,
             image,
             *cmd,
         ]
@@ -321,16 +322,7 @@ class Job:
             import checks
 
             if self.state["mode"] == "migration":
-                with self.step("migration-browser"):
-                    image = self.project + ":browser"
-                    self.build(src, "browser", image, checks.BROWSER)
-                    output = self.out / "browser" / "audit"
-                    output.mkdir(parents=True)
-                    output.chmod(0o777)
-                    command = self.container(image)
-                    command[-1:-1] = ["-v", f"{output}:/audit"]
-                    run(*command, "node", "node_modules/@playwright/test/cli.js",
-                        "test", "simulation", "--workers=2", "--output=/audit/results")
+                checks.browser(self, src, focused=True)
                 checks.rehearse(self, src)
                 return
             checks.suites(self, src)
@@ -376,6 +368,9 @@ class Job:
         # Bind mounts can contain files owned by subordinate UIDs.
         if self.data.exists():
             run("rootlesskit", "--net=host", "rm", "-rf", "--one-file-system", "--", self.data)
+        if self.state.get("mode") == "migration":
+            # Focused jobs cannot be promoted. Retain the manifest and evidence, not a second release archive.
+            (self.out / "bundle/image.tar.gz").unlink(missing_ok=True)
         if self.work.exists():
             shutil.rmtree(self.work)
 
@@ -621,9 +616,12 @@ def cli():
     logs.add_argument("-n", "--lines", type=int, default=80)
     screenshot = sub.add_parser("screenshot")
     screenshot.add_argument("job")
-    screenshot.add_argument("--view", choices=("result", "tunnel", "tracks", "pressure", "velocity", "comparison",
-                                               "loads", "residuals", "legacy", "stale", "assembly", "restored", "scale", "narrow", "history", "refusal",
-                                               "limits", "records", "loading"), default="result")
+    screenshot.add_argument(
+        "--view", default="result",
+        choices=("result", "tunnel", "tracks", "pressure", "velocity", "comparison", "loads", "residuals",
+                 "legacy", "stale", "assembly", "restored", "scale", "narrow", "history", "refusal",
+                 "limits", "records", "loading"),
+    )
     logs.add_argument("-f", "--follow", action="store_true")
     ship = sub.add_parser("ship", allow_abbrev=False)
     ship.add_argument("job")
@@ -631,6 +629,8 @@ def cli():
     ship.add_argument("--apply", action="store_true")
     ship.add_argument("--image", action="store_true", help=argparse.SUPPRESS)
     args = p.parse_args()
+    if args.command == "migration" and not args.previous:
+        p.error("Supply the deployed M4 SHA with --previous")
     if args.command == "logs" and args.lines < 1:
         p.error("Supply a positive number of lines")
     if args.command == "ship" and not re.fullmatch(SHA, args.commit):

@@ -147,6 +147,9 @@ The browser test repeats the second row against an installed server:
 
 Select a physical body in the active variant. Include any other bodies that contribute to
 the measured load. The solver treats the assembly as one patch. Check the surfaces first.
+Select a primary body before adding up to 32 other bodies. Construction planes, axes and
+sketches cannot contribute to forces. Editing inputs, changing the selected part or switching
+designs invalidates an outstanding preview. Request another preview before relying on its box.
 The preview uses the same native case planner as the queued job. Its wire box shows
 the actual rounded boundaries and its cells count excludes refinement and boundary layers.
 Automatic frontal area is a projection. Set a common reference area for engineering comparisons.
@@ -173,11 +176,20 @@ reader. ACF1 transmits model xyz in mm, optional Cp, optional U in m/s and share
 indices. Each request is capped at two million points and 64 MiB. Plane changes abort
 obsolete downloads. No missing field is synthesized. Cp uses half the inlet speed squared
 with kinematic pressure. The viewer multiplies by dynamic pressure for Pa.
+The field header shows the nominal model direction, yaw and incidence. The legend follows
+the quantity shown. While editing a range, an empty or reversed interval keeps the last valid
+map and scale visible. Choose **Auto range** to use all available values again.
 Only the written wind-axis planes are selectable. Vectors are subsampled. Animated
 markers traverse the solver polylines using segment length and mean endpoint speed.
 Playback is scaled for visibility and illustrates steady flow, without a transient solve.
 
 ## Match two designs
+
+Use **Runs** beside the panel title to jump to the saved run identities and revisions.
+M4 results remain available for inspection. A record without variant or member information
+cannot serve as a matched baseline. The current build, OpenFOAM version, process count and
+final loads must also be verifiable. If a record is view-only, select design A and use **New setup**
+to run A again on the current system.
 
 Save A, solve it, duplicate the M5 variant and change the component in B.
 Select the primary body again and add any other measured bodies. Select **Match
@@ -191,4 +203,6 @@ the frame, solver and build. A mismatch suppresses deltas and pressure compariso
 A match only establishes common inputs. Review warnings, swings and mesh sensitivity.
 Use the same pressure range and camera for both maps. Export a signed-difference CSV,
 a Markdown report or JSON with the two histories and case evidence. Percentages use
-the magnitude of A as denominator. Zero baselines leave the percentage blank.
+the magnitude of A as denominator. For |A| ≤ 10⁻¹² the percentage is omitted. The CSV keeps
+the five table columns first and adds both run IDs and a warning flag. Its values and the
+JSON retain full precision. The screen and Markdown report show five significant digits.

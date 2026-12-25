@@ -65,7 +65,7 @@ export function FlowView({ project, a, b, close }: { project: string; a: Study; 
     // A partially typed bound must not destroy the scene or mislabel the colours on screen.
     setManual({ draft, valid: ok, range: ok ? [low, high] : [min, max] });
   }
-  const layers = useMemo(() => !surfaceA?.data ? [] : data?.flatMap(d => d.values ? [sceneFor({
+  const layers = useMemo(() => !surfaceA?.data || data?.some(d => !d.values) ? [] : data?.flatMap(d => d.values ? [sceneFor({
     field: d.field, values: d.values, speed, range: [min, max], freeStream: d.study.run.settings.speed,
     body: speed ? surfaceA.data : undefined, opacity: speed && hidden ? 0 : opacity, vectors, animate,
   })] : []) ?? [], [data, speed, surfaceA, min, max, opacity, hidden, vectors, animate]);
@@ -115,7 +115,7 @@ export function FlowView({ project, a, b, close }: { project: string; a: Study; 
       : null}
     <WindScene layers={layers} pose={[a.run.id, b?.run.id, mode].join("/")}
       flow={`Flow ${setup.flowDirection} · yaw ${setup.yaw}° · incidence ${setup.incidence}°`} />
-    <div className="wind-tools">
+    {layers.length > 0 && <div className="wind-tools">
       <label>Min<input type="number" step="any" value={scale[0]} aria-invalid={!valid} onChange={e => editScale([e.target.value, scale[1]])} /></label>
       <div className="wind-scale">
         <strong>{speed ? "Speed · m/s" : unit === "Pa" ? "p − p∞ · Pa" : "Cp"}</strong>
@@ -125,7 +125,7 @@ export function FlowView({ project, a, b, close }: { project: string; a: Study; 
       </div>
       <label>Max<input type="number" step="any" value={scale[1]} aria-invalid={!valid} onChange={e => editScale([scale[0], e.target.value])} /></label>
       <button onClick={() => setManual(null)}>Auto range</button>
-    </div>
+    </div>}
     {!valid && <p role="alert" className="warning">Enter a minimum below the maximum. The map keeps the last valid range.</p>}
     <p className="muted">{data?.map(d => (d.field.points.length / 3).toLocaleString("en-US")).join(" / ")} samples ·
       {b ? " shared range and camera" : mode === "streamlines" ?

@@ -37,6 +37,7 @@ tags for inspection. Check the recorded reason before resubmitting.
 | Command before the SHA | Coverage |
 |---|---|
 | `study` | Ahmed 25° sensitivity and NACA 0012 checks at two incidences using public NASA C-grids. Lab evidence only, without a release bundle. |
+| `migration` | Focused Web CFD suite and installed migration rehearsal. Requires the M4 SHA below and the M6 migration tests. This mode cannot be promoted. |
 | `quick` | Native release, compiled frontend, worker self-test, bundle, Linux gateway pytest including release, integration and solver-script tests |
 | `test` | Quick plus headless CTest, worker, tool tests and Playwright in Chromium |
 | `build` | All of the above plus real OpenFOAM box and Ahmed body tests, install, upgrade, Chromium with the real solver, application restart, restic backup and restore, rollback and return |
@@ -55,11 +56,30 @@ solver and verifies two projects through backup and rollback. It uses a fresh re
 job. When CAD-333 is present in the selected commit, the gateway check also requires restic,
 rclone and its scheduled-backup test module. The lab installs no backup timers on the host.
 
-The standalone Chromium suite skips the installed-solver scenario. Full builds run that case
+To reproduce the M6 migration check on this branch, use the same controller as the tested commit.
+
+```bash
+previous=4ed31f87c5cb7c08b9a4ac7da654e91d894b55e4
+deploy/web/remote gmk migration "$sha" --previous "$previous"
+# Full release checks, including this rehearsal
+deploy/web/remote gmk build "$sha" --previous "$previous"
+```
+
+With this previous version and the migration suite present, M4 finishes a real solver run on the
+saved dome before upgrade. M6 reopens it, saves a named B with a deflector, solves the assembly,
+restarts, checks A and B and saves the active B again. A separate project exercises matching and
+restart during a solve. The backup covers saved revisions and assets. The comparison of run records
+and surface field bytes uses the surviving lab job directory. Rollback opens B in M4 without editing
+it. The return to M6 verifies both variants and both historical runs. Other upgrade baselines keep
+the standard seed workflow.
+
+The standalone Chromium suite skips the installed migration and solver scenarios. Full builds run that case
 separately against the deployed lab image. The test closes the browser, restarts the server
 and checks the original run survived exactly once. M6 also runs a matched second variant.
 Retrieve each public PNG with `screenshot JOB --view NAME`. Valid names are `tunnel`, `result`,
-`residuals`, `pressure`, `velocity`, `tracks`, `loads` and `comparison`.
+`residuals`, `pressure`, `velocity`, `tracks`, `loads` and `comparison`. The M6 audit adds `legacy`,
+`history`, `assembly`, `restored`, `refusal`, `narrow`, `scale`, `limits`, `records` and `loading`.
+Only the original reproduction job has `stale`.
 The browser requests restarts via a marker file. It has no Docker socket.
 An example from the public fixture on CAD-327 follows.
 

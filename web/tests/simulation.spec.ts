@@ -312,7 +312,7 @@ test("the Web setup previews the worker tunnel and writes the chosen physics", a
   await expect(view.locator("canvas")).toBeVisible();
   await expect(view).toContainText("yaw 8° · incidence 5°");
   await view.getByRole("button", { name: "Fit view" }).click();
-  await app.screenshot({ path: test.info().outputPath("tunnel.png") });
+  await app.screenshot({ path: test.info().outputPath("controls.png") });
   await view.getByRole("button", { name: "Close" }).click();
   await app.getByLabel("Lower boundary").selectOption("road");
   await expect(app.getByLabel("Incidence (°)")).toBeDisabled();
@@ -388,4 +388,35 @@ test("a late plan belongs only to its selection, revision, panel and form", asyn
   await expect(app.getByTestId("run")).toHaveCount(1);
   expect(sent).toHaveLength(1);
   expect(sent[0]).toMatchObject((await request).postDataJSON());
+});
+
+test("a run submitted across a conflicting edit never queues the wrong revision", async ({ app, server }) => {
+  test.skip(!!server.external, "Uses a temporary solver heartbeat");
+  await createWithScan(app, "Concurrent run");
+  await save(app);
+  const other = await app.context().newPage();
+  await other.goto(app.url());
+  await expect(part(other)).toHaveText("dome_scan");
+  writeFileSync(path.join(server.jobs, "solver.json"), '{"openfoam":"v2506","run":""}');
+  await part(app).click();
+  await open(app);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await app.route("**/simulations", async route => {
+    if (route.request().method() === "POST") await gate;
+    await route.continue();
+  });
+  const queued = app.waitForRequest(r => r.method() === "POST" && r.url().endsWith("/simulations"));
+  const rejected = app.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/simulations"));
+  await app.getByRole("button", { name: "Run dome_scan" }).click();
+  await queued;
+  await expect(app.locator("form[inert]")).toHaveCount(1);
+  await other.getByRole("button", { name: "Hide dome_scan" }).click();
+  await expect(app.getByRole("button", { name: "Show dome_scan" })).toBeVisible();
+  release();
+  expect((await rejected).status()).toBe(409);
+  await expect(app.getByRole("alert")).toContainText("changed in another window");
+  await expect(app.locator("form[inert]")).toHaveCount(0);
+  expect(readdirSync(path.join(server.jobs, "queue"))).toEqual([]);
+  await other.close();
 });
