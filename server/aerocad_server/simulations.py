@@ -175,7 +175,7 @@ class Simulations:
 
     # --- operations ------------------------------------------------------------------------
 
-    def _view(self, folder: Path, native: dict) -> dict:
+    def _view(self, folder: Path, native: dict, session) -> dict:
         request, report = _read(folder / "request.json"), self._state(folder)
         state = report["state"]
         # Which step failed and what its log says, unless the solver itself ended the run.
@@ -194,7 +194,9 @@ class Simulations:
             "match": request["settings"].get("match"),
             "warnings": request.get("warnings", []),
             "build": request.get("app"),
-            "sourceInDocument": native["sourceInDocument"],
+            "sourceInDocument": native["sourceInDocument"] and all(
+                session.changed_at.get(m["id"], (None,))[0] == m["geometry"] for m in request.get("members", [])
+            ),
             "submitted": request["submitted"] / 1e9,
             "settings": native["settings"],
             "stage": native["stage"] if state != "queued" else "",
@@ -233,7 +235,7 @@ class Simulations:
                 for native in found["runs"]:
                     folder = self.jobs / project / native["id"]
                     if (folder / "request.json").is_file():
-                        runs.append(self._view(folder, native))
+                        runs.append(self._view(folder, native, s))
             return {"solver": self.service(), "runs": sorted(runs, key=lambda r: -r["submitted"])}
 
     def _inputs(self, s, project: str, body: PlanRun) -> tuple[dict, list]:
@@ -256,6 +258,15 @@ class Simulations:
             given = {k: given[k] for k in ("match", "include", "label")}
         given["processes"] = self.settings.solver_processes
         return given, members
+
+    async def topology(self, project: str, part: int, revision: int) -> dict:
+        # Scan tools need the raw edge loops. CFD needs coincidence across CAD face seams.
+        async with self.sessions.locked(project) as s:
+            await self.sessions.ready(s)
+            self.sessions.require_current(s, revision)
+            if part not in s.changed_at:
+                raise not_found("Part")
+            return await self._ask(s, "execute", name="part.check", params={"id": part})
 
     async def plan(self, project: str, body: PlanRun) -> dict:
         async with self.sessions.locked(project) as s:
@@ -286,7 +297,7 @@ class Simulations:
                             422, "request_reused", "This request ID was already used for something else"
                         )
                     self._enqueue(file.parent, known)
-                    return self._view(file.parent, await self._native(s, file.parent))
+                    return self._view(file.parent, await self._native(s, file.parent), s)
             if not self.service()["available"]:
                 raise ApiError(503, "solver_unavailable", "The solver is not running")
             self.sessions.require_current(s, body.expectedRevision)
@@ -331,19 +342,19 @@ class Simulations:
         draft.rename(folder / "request.json")
         fsync_dir(folder)
         self._enqueue(folder, request)
-        return self._view(folder, native)
+        return self._view(folder, native, s)
 
     async def cancel(self, project: str, run: str) -> dict:
         folder = self._folder(project, run)
         if self._state(folder)["state"] in ("queued", "running"):
             (folder / "aerocad.cancelled").touch()
         async with self.sessions.locked(project) as s:
-            return self._view(folder, await self._native(s, folder))
+            return self._view(folder, await self._native(s, folder), s)
 
     async def results(self, project: str, run: str) -> dict:
         folder = self._folder(project, run)
         async with self.sessions.locked(project) as s:
-            view = self._view(folder, await self._native(s, folder))
+            view = self._view(folder, await self._native(s, folder), s)
             params = {"run": run, "maxPoints": 200}
             results = await self._ask(s, "execute", name="simulation.results", params=params)
         if view["state"] != "finished":

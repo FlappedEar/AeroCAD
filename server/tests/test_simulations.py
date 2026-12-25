@@ -108,6 +108,25 @@ def test_a_run_is_handed_over_once_and_survives_a_restart(server, start, jobs):
     assert not list((jobs / "queue").iterdir())
 
 
+def test_tunnel_checks_cad_seams_and_real_open_boundaries(server, jobs):
+    api = server()
+    a = api.with_scan()
+    url = f"/api/v1/projects/{a['id']}/simulations/geometry/"
+    scan = api.ok(api.http.get(url + str(a["parts"][0]["id"]), params={"revision": a["revision"]}))
+    assert scan["boundaryEdges"] > 0 and not scan["watertight"]
+    b = api.ok(api.command(a["id"], a["revision"], action="add_feature",
+                           feature={"type": "box", "params": {"size": [40, 30, 20]}}))["project"]
+    box = b["parts"][-1]
+    result = api.ok(api.http.get(url + str(box["id"]), params={"revision": b["revision"]}))
+    assert result["watertight"] and result["boundaryEdges"] == 0 and not result["problems"]
+    assert api.http.get(url + str(box["id"]), params={"revision": a["revision"]}).status_code == 409
+    solver_answers(jobs)
+    case = api.ok(simulate(api, b, include=[box["id"]]))
+    assert len(case["members"]) == 2 and case["sourceInDocument"]
+    api.ok(api.command(a["id"], b["revision"], action="undo"))
+    assert not runs(api, b)[0]["sourceInDocument"]
+
+
 def test_plan_and_case_share_the_resolved_tunnel(server, jobs):
     api = server()
     state = api.with_scan()

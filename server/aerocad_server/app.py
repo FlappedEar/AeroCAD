@@ -537,6 +537,10 @@ def create_app(settings: Settings) -> FastAPI:
     async def start_simulation(project: str, body: NewRun):
         return await finish(simulations.start(project, body))
 
+    @app.get("/api/v1/projects/{project}/simulations/geometry/{part}")
+    async def tunnel_geometry(project: str, part: int, revision: int):
+        return await finish(simulations.topology(project, part, revision))
+
     @app.post("/api/v1/projects/{project}/simulations/plan")
     async def plan_simulation(project: str, body: PlanRun):
         return await finish(simulations.plan(project, body))

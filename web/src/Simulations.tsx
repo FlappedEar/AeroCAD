@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   ApiError,
   cancelSimulation,
-  checkMesh,
+  tunnelCheck,
   getSimulation,
   listSimulations,
   simulationLog,
@@ -54,14 +54,14 @@ export function Simulations(props: {
   const [warnings, setWarnings] = useState<string[]>([]);
 
   // What makes a run useless is said before it is started, as in the desktop application.
-  const [unclosed, setUnclosed] = useState<{ geometry: string; edges: number } | null>(null);
+  const [unclosed, setUnclosed] = useState<{ geometry: string; edges: number; problems: string[] } | null>(null);
   const id = part?.id;
   const geometry = part?.geometry;
   useEffect(() => {
     if (id === undefined || geometry === undefined) return;
     const abort = new AbortController();
-    checkMesh(project.id, id, project.revision, abort.signal)
-      .then((found) => abort.signal.aborted || setUnclosed({ geometry, edges: found.closed ? 0 : found.boundaryEdges }))
+    tunnelCheck(project.id, id, project.revision, abort.signal)
+      .then((found) => abort.signal.aborted || setUnclosed({ geometry, edges: found.boundaryEdges, problems: found.problems }))
       .catch(() => {}); // the run itself checks the part again
     return () => abort.abort();
   }, [project.id, project.revision, id, geometry]);
@@ -132,6 +132,8 @@ export function Simulations(props: {
             unit first (Scan tools); the run takes the size as it is.
           </p>
         )}
+        {unclosed?.geometry === geometry && !openEdges && unclosed?.problems.map(p =>
+          <p className="warning wide" key={p}>{p}</p>)}
         {openEdges > 0 && (
           <p className="wide warning" role="note">
             The part is not closed ({openEdges.toLocaleString("en-US")} open edges). Around an open shell the forces depend on the

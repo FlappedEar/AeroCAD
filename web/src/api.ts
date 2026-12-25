@@ -559,6 +559,10 @@ export const turnByFace = (
 
 export const listSimulations = (id: string): Promise<{ solver: Solver; runs: Run[] }> =>
   json("GET", `/projects/${id}/simulations`);
+export const tunnelCheck = async (id: string, part: number, revision: number, signal: AbortSignal):
+  Promise<{ watertight: boolean; boundaryEdges: number; problems: string[] }> =>
+  (await call("GET", `/projects/${id}/simulations/geometry/${part}?revision=${revision}`, undefined, signal)).json();
+
 export const planSimulation = async (
   id: string, expectedRevision: number, part: number, settings: RunSettings, signal: AbortSignal,
 ): Promise<TunnelPlan> => (await call("POST", `/projects/${id}/simulations/plan`,
