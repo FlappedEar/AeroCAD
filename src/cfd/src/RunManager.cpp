@@ -662,6 +662,31 @@ std::optional<fs::file_time_type> newestLogTime(const fs::path& dir)
     return any ? std::optional(newest) : std::nullopt;
 }
 
+/// OpenFOAM legacy ASCII POLYDATA puts optional FieldData before POINTS.
+/// Check the short header when listing fields. The full reader validates the
+/// requested file again, including arrays and indices, before transfer.
+bool vtkHeaderMatches(const fs::path& path, int step)
+{
+    std::ifstream in(path);
+    char header[4096];
+    in.read(header, sizeof(header));
+    std::istringstream text(std::string(header, static_cast<std::size_t>(in.gcount())));
+    std::string token;
+    if (!std::getline(text, token) || !token.starts_with("# vtk") || !std::getline(text, token))
+        return false;
+    while (text >> token) {
+        if (token == "POINTS")
+            return true;
+        if (token == "TimeValue") {
+            int components = 0, tuples = 0;
+            double time = 0;
+            if (!(text >> components >> tuples >> token >> time) || components != 1 || tuples != 1 || time != step)
+                return false;
+        }
+    }
+    return false;
+}
+
 /// Web writes paired samples on every SIMPLE step. Both files can be truncated
 /// together or retain a different case's dimensionless history.
 std::string loadError(const fs::path& dir, const Table& coeffs, const Table& forces,
@@ -1860,14 +1885,15 @@ Json RunManager::results(const std::string& id, int maxPoints)
     j["quality"] = assessQuality(run.caseDir).toJson();
 
     Json fields = Json::object();
-    const std::optional<int> step = m_mode == Mode::WebWorker || st->state == RunState::Finished
+    const std::optional<int> step = m_mode == Mode::WebWorker
                                         ? std::optional<int>(lastSolverIteration(run.caseDir))
                                         : std::nullopt;
     const auto output = run.caseDir / "postProcessing";
     const auto dirs = timeDirectories(output / "surfaces", step);
-    auto present = [](const auto& times, const std::string& file) {
+    auto present = [step](const auto& times, const std::string& file) {
         std::error_code ec;
-        return !times.empty() && fs::is_regular_file(times.back() / file, ec);
+        return !times.empty() && fs::is_regular_file(times.back() / file, ec) &&
+               (!step || vtkHeaderMatches(times.back() / file, *step));
     };
     fields["surface"] = present(dirs, "part.vtk");
     for (const char* kind : {"sectionHorizontal", "sectionVertical", "wake", "vortices"})
@@ -1934,7 +1960,7 @@ PolyData RunManager::field(const std::string& id, std::string_view kind)
     PolyData d;
     std::error_code ec;
     // Never mix final pressure with tracks from an earlier write or restart.
-    const std::optional<int> step = m_mode == Mode::WebWorker || readFirstLine(run->caseDir / "aerocad.status") == "finished"
+    const std::optional<int> step = m_mode == Mode::WebWorker
                                         ? std::optional<int>(lastSolverIteration(run->caseDir))
                                         : std::nullopt;
     if (kind == "streamlines") {
@@ -1942,6 +1968,8 @@ PolyData RunManager::field(const std::string& id, std::string_view kind)
         for (const char* set : {"streamLines", "wakeLines"}) {
             const auto dirs = timeDirectories(run->caseDir / "postProcessing" / "sets" / set, step);
             if (dirs.empty() || !fs::is_regular_file(dirs.back() / "track0.vtk", ec))
+                continue;
+            if (step && !vtkHeaderMatches(dirs.back() / "track0.vtk", *step))
                 continue;
             PolyData lines = readVtk(dirs.back() / "track0.vtk", step);
             appendPolyData(d, region.isEmpty() ? lines : cropLines(lines, region));

@@ -679,6 +679,9 @@ def test_field_time_and_acf1_units(server, jobs):
     for name in ("surface", "streamlines", "sectionX_2"):
         assert code(field(name)) == (422, "no_field")
     vtk("surfaces/300/part.vtk", 250)
+    vtk("sets/streamLines/300/track0.vtk", 250, tracks=True)
+    metadata = api.ok(api.http.get(endpoint))["results"]["fields"]
+    assert not metadata["surface"] and not metadata["streamlines"]
     assert code(field("surface")) == (422, "no_field")
     vtk("surfaces/300/part.vtk", 300, pressure=False)
     assert code(field("surface")) == (422, "no_field")
