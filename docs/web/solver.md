@@ -146,7 +146,7 @@ The browser test repeats the second row against an installed server:
 ## M6 lab setup and quality
 
 Select a physical body in the active variant. Include any other bodies that contribute to
-the measured load. The solver treats the assembly as one patch. Check the surfaces first.
+the measured load. The load includes the body and all rotating wheel patches. Check the surfaces first.
 The preview uses the same native case planner as the queued job. Its wire box shows
 the actual rounded boundaries and its cells count excludes refinement and boundary layers.
 Automatic frontal area is a projection. Set a common reference area for engineering comparisons.
@@ -159,8 +159,19 @@ Air inputs are SI, with intensity entered as a percentage. Use the incompressibl
 below Mach 0.3. SST and standard k–ω are steady RANS choices.
 
 Check residuals, mesh, mass balance and Cd stability separately from process exit.
-The log plot breaks at missing or non-positive samples. A 100-fold rise across sampled
-windows and a Cd range above 10% trigger review. These screens cannot prove stability.
+The native reader screens every committed initial residual before reducing the plot
+to at most 200 points. A negative, non-finite or extreme (≥1000) residual, or a
+greater than 100-fold rise between the reference and final windows of the last 12
+steps triggers review. A spike alone does not establish divergence. A Cd range
+above 10% of the mean also triggers review. See the [numerical audit](m6-numerics.md)
+for the distinction between residual stopping and load stability.
+
+The final y+ statistics come from the solver for each wall patch. Review missing
+measurements, means outside 30–300 and maxima above 300. This approximate
+log-layer screen is separate from mesh topology and solver checks. Local variation,
+the ground footprint, boundary-layer resolution and the wall law still need inspection.
+An aggregate cannot establish the fraction of resolved wall area.
+
 Wind X follows the flow, Y points left and Z is their cross product. Downforce equals
 negative lift. The reader translates solver moments to the saved frame origin in model
 millimetres using the SI centre offset crossed with mean force. It omits moments if their
@@ -168,8 +179,8 @@ iterations do not match the forces.
 
 ## M6 field data
 
-The worker reads the latest OpenFOAM wall, plane or track VTK with the native result
-reader. ACF1 transmits model xyz in mm, optional Cp, optional U in m/s and shared
+The worker selects OpenFOAM wall, plane and track VTK from the completed solver
+step only. It also checks embedded TimeValue metadata when present. ACF1 transmits model xyz in mm, optional Cp, optional U in m/s and shared
 indices. Each request is capped at two million points and 64 MiB. Plane changes abort
 obsolete downloads. No missing field is synthesized. Cp uses half the inlet speed squared
 with kinematic pressure. The viewer multiplies by dynamic pressure for Pa.
@@ -188,7 +199,9 @@ outgrows its tunnel must use a new baseline.
 
 Choose A and B in **Compare runs**. The report checks both resolved cases, including
 the frame, solver and build. A mismatch suppresses deltas and pressure comparison.
-A match only establishes common inputs. Review warnings, swings and mesh sensitivity.
+Both histories must cover every solver step through the actual end of the run and
+pass the force consistency checks. If either fails, the API keeps the history and
+withholds the final summary. A match only establishes common inputs. Review warnings, swings and mesh sensitivity.
 Use the same pressure range and camera for both maps. Export a signed-difference CSV,
 a Markdown report or JSON with the two histories and case evidence. Percentages use
 the magnitude of A as denominator. Zero baselines leave the percentage blank.
