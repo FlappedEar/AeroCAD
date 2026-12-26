@@ -478,6 +478,17 @@ RUN --mount=type=bind,from=occt,source=/packages,target=/packages \
 def study(job, src):
     """Repeat the two public references without a release image or a staging project."""
     series = job.state.get("series") or "baseline"
+    if series == "physics-report":
+        with job.step("physics-report"):
+            image = job.project + ":physics"
+            job.build(src, "physics", image, """
+FROM runtime AS physics
+WORKDIR /tmp
+COPY docs/web/physics/*.json /tmp/physics/
+COPY docs/web/m5-m6-rc1.json deploy/web/lab/physics_report.py /tmp/
+""")
+            run(*job.container(image, "python", "-I", "physics_report.py"), timeout=90)
+        return
     if series == "load-checks":
         with job.step("load-checks"):
             image = wind_image(job, src)

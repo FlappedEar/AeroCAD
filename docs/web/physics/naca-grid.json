@@ -1,0 +1,425 @@
+{
+  "job": "20261226T083530-eff561139e",
+  "commit": "ddf4611bbf378eb2d44b34b90b6bedc8f67899ad",
+  "controller": "fd187d9cc855771d030b53194b05125d40244f021cb8b477e03eacaf135c0dd3",
+  "series": "naca-grid",
+  "tests": {
+    "checkout": "passed",
+    "naca-grids": "passed",
+    "openfoam-naca": "passed"
+  },
+  "status": "passed",
+  "resources": {
+    "peakMemoryBytes": 10813218816,
+    "peakCores": 1.08,
+    "peakDiskGrowth": 135376896,
+    "cpuSeconds": 8.62,
+    "activeSeconds": 12.62
+  },
+  "seconds": {
+    "checkout": 4.28,
+    "naca-grids": 0.76,
+    "openfoam-naca": 7.54
+  },
+  "GMK-MESH": [
+    {
+      "geometry": {
+        "ni": 225,
+        "nj": 65,
+        "trim": 0,
+        "strideJ": 1,
+        "wake": true,
+        "x": [
+          -484.456616747519,
+          501.000007802345
+        ],
+        "y": [
+          -507.806081051172,
+          507.806080757982
+        ],
+        "exit": 501.000007802345,
+        "firstRow": 0.00000802403797557553
+      },
+      "locations": {
+        "nonOrthoFaces": {
+          "count": 14,
+          "foilColumns": 0,
+          "foilFlags": [],
+          "wakeColumns": 14,
+          "touchingFoil": 0,
+          "rowRange": [
+            0,
+            2
+          ]
+        }
+      },
+      "warnings": [],
+      "checks": [
+        "Max aspect ratio = 563.8233803 OK.",
+        "Mesh non-orthogonality Max: 85.61747015 average: 7.497512593",
+        "*Number of severely non-orthogonal (> 70 degrees) faces: 14.",
+        "Non-orthogonality check OK.",
+        "<<Writing 14 non-orthogonal faces to set nonOrthoFaces",
+        "Max skewness = 0.4848516819 OK."
+      ]
+    },
+    {
+      "geometry": {
+        "ni": 449,
+        "nj": 65,
+        "trim": 0,
+        "strideJ": 2,
+        "wake": true,
+        "x": [
+          -484.456616747519,
+          501.000007802345
+        ],
+        "y": [
+          -507.806081051172,
+          507.806080757982
+        ],
+        "exit": 501.000007802345,
+        "firstRow": 0.00000802403797557553
+      },
+      "locations": {
+        "highAspectRatioCells": {
+          "count": 8,
+          "foilColumns": 8,
+          "foilFlags": [
+            {
+              "j": 2,
+              "i": 155,
+              "xy": [
+                0.306163569380556,
+                -0.05947650216441622
+              ],
+              "nextPoint": [
+                0.289554013925463,
+                -0.05948131362119128
+              ],
+              "outer": [
+                0.306163596555258,
+                -0.05948325609861726
+              ]
+            },
+            {
+              "j": 1,
+              "i": 155,
+              "xy": [
+                0.306163549337531,
+                -0.05947151992916391
+              ],
+              "nextPoint": [
+                0.289554031543673,
+                -0.05947632478933866
+              ],
+              "outer": [
+                0.306163569380556,
+                -0.05947650216441622
+              ]
+            },
+            {
+              "j": 3,
+              "i": 292,
+              "xy": [
+                0.289553990036412,
+                0.05948808217696735
+              ],
+              "nextPoint": [
+                0.306163596564987,
+                0.05948325609857811
+              ],
+              "outer": [
+                0.289553957654326,
+                0.05949725716660443
+              ]
+            },
+            {
+              "j": 0,
+              "i": 155,
+              "xy": [
+                0.306163534566454,
+                -0.05946784792894075
+              ],
+              "nextPoint": [
+                0.289554044518187,
+                -0.05947265120547269
+              ],
+              "outer": [
+                0.306163549337531,
+                -0.05947151992916391
+              ]
+            },
+            {
+              "j": 2,
+              "i": 292,
+              "xy": [
+                0.289554013934814,
+                0.05948131362122421
+              ],
+              "nextPoint": [
+                0.306163569390285,
+                0.05947650216437709
+              ],
+              "outer": [
+                0.289553990036412,
+                0.05948808217696735
+              ]
+            },
+            {
+              "j": 1,
+              "i": 292,
+              "xy": [
+                0.289554031553024,
+                0.05947632478937161
+              ],
+              "nextPoint": [
+                0.30616354934726,
+                0.05947151992912478
+              ],
+              "outer": [
+                0.289554013934814,
+                0.05948131362122421
+              ]
+            }
+          ],
+          "wakeColumns": 0,
+          "touchingFoil": 2,
+          "rowRange": [
+            0,
+            3
+          ]
+        },
+        "nonOrthoFaces": {
+          "count": 2,
+          "foilColumns": 0,
+          "foilFlags": [],
+          "wakeColumns": 2,
+          "touchingFoil": 0,
+          "rowRange": [
+            0,
+            0
+          ]
+        }
+      },
+      "warnings": [
+        "***High aspect ratio cells found, Max aspect ratio: 1959.39499, number of cells 8"
+      ],
+      "checks": [
+        "***High aspect ratio cells found, Max aspect ratio: 1959.39499, number of cells 8",
+        "<<Writing 8 cells with high aspect ratio to set highAspectRatioCells",
+        "Mesh non-orthogonality Max: 77.58909934 average: 2.884135066",
+        "*Number of severely non-orthogonal (> 70 degrees) faces: 2.",
+        "Non-orthogonality check OK.",
+        "<<Writing 2 non-orthogonal faces to set nonOrthoFaces",
+        "Max skewness = 0.5107787197 OK."
+      ]
+    },
+    {
+      "geometry": {
+        "ni": 449,
+        "nj": 129,
+        "trim": 0,
+        "strideJ": 1,
+        "wake": true,
+        "x": [
+          -484.456616747519,
+          501.000007802345
+        ],
+        "y": [
+          -507.806081051172,
+          507.806080757982
+        ],
+        "exit": 501.000007802345,
+        "firstRow": 0.000002545953523025758
+      },
+      "locations": {
+        "highAspectRatioCells": {
+          "count": 26,
+          "foilColumns": 26,
+          "foilFlags": [
+            {
+              "j": 2,
+              "i": 155,
+              "xy": [
+                0.306163549337531,
+                -0.05947151992916391
+              ],
+              "nextPoint": [
+                0.289554031543673,
+                -0.05947632478933866
+              ],
+              "outer": [
+                0.306163558596868,
+                -0.05947382165127411
+              ]
+            },
+            {
+              "j": 4,
+              "i": 292,
+              "xy": [
+                0.289554013934814,
+                0.05948131362122421
+              ],
+              "nextPoint": [
+                0.306163569390285,
+                0.05947650216437709
+              ],
+              "outer": [
+                0.289554002893085,
+                0.0594844406440127
+              ]
+            },
+            {
+              "j": 9,
+              "i": 155,
+              "xy": [
+                0.306163656417205,
+                -0.05949812749227121
+              ],
+              "nextPoint": [
+                0.289553937383044,
+                -0.05950300073231401
+              ],
+              "outer": [
+                0.306163683229056,
+                -0.05950478464294426
+              ]
+            },
+            {
+              "j": 11,
+              "i": 292,
+              "xy": [
+                0.289553886427825,
+                0.0595174581614492
+              ],
+              "nextPoint": [
+                0.306163714432035,
+                0.05951252635125402
+              ],
+              "outer": [
+                0.289553854582422,
+                0.05952650069190895
+              ]
+            },
+            {
+              "j": 0,
+              "i": 155,
+              "xy": [
+                0.306163534566454,
+                -0.05946784792894075
+              ],
+              "nextPoint": [
+                0.289554044518187,
+                -0.05947265120547269
+              ],
+              "outer": [
+                0.306163541388722,
+                -0.05946954391948943
+              ]
+            },
+            {
+              "j": 2,
+              "i": 292,
+              "xy": [
+                0.289554031553024,
+                0.05947632478937161
+              ],
+              "nextPoint": [
+                0.30616354934726,
+                0.05947151992912478
+              ],
+              "outer": [
+                0.289554023415262,
+                0.05947862902220646
+              ]
+            }
+          ],
+          "wakeColumns": 0,
+          "touchingFoil": 2,
+          "rowRange": [
+            0,
+            12
+          ]
+        },
+        "nonOrthoFaces": {
+          "count": 8,
+          "foilColumns": 0,
+          "foilFlags": [],
+          "wakeColumns": 8,
+          "touchingFoil": 0,
+          "rowRange": [
+            0,
+            2
+          ]
+        }
+      },
+      "warnings": [
+        "***High aspect ratio cells found, Max aspect ratio: 2555.474005, number of cells 26"
+      ],
+      "checks": [
+        "***High aspect ratio cells found, Max aspect ratio: 2555.474005, number of cells 26",
+        "<<Writing 26 cells with high aspect ratio to set highAspectRatioCells",
+        "Mesh non-orthogonality Max: 79.09004805 average: 2.862032596",
+        "*Number of severely non-orthogonal (> 70 degrees) faces: 8.",
+        "Non-orthogonality check OK.",
+        "<<Writing 8 non-orthogonal faces to set nonOrthoFaces",
+        "Max skewness = 0.3414130813 OK."
+      ]
+    },
+    {
+      "geometry": {
+        "ni": 897,
+        "nj": 65,
+        "trim": 0,
+        "strideJ": 4,
+        "wake": true,
+        "x": [
+          -484.456616747519,
+          501.000007802345
+        ],
+        "y": [
+          -507.806809185105,
+          507.806808886941
+        ],
+        "exit": 501.000007802345,
+        "firstRow": 0.00000802403797557553
+      },
+      "locations": {},
+      "warnings": [],
+      "checks": [
+        "Max aspect ratio = 485.6303084 OK.",
+        "Mesh non-orthogonality Max: 52.92886791 average: 1.583210097",
+        "Non-orthogonality check OK.",
+        "Max skewness = 0.5779264297 OK."
+      ]
+    },
+    {
+      "geometry": {
+        "ni": 897,
+        "nj": 129,
+        "trim": 0,
+        "strideJ": 2,
+        "wake": true,
+        "x": [
+          -484.456616747519,
+          501.000007802345
+        ],
+        "y": [
+          -507.806809185105,
+          507.806808886941
+        ],
+        "exit": 501.000007802345,
+        "firstRow": 0.000002545953523025758
+      },
+      "locations": {},
+      "warnings": [],
+      "checks": [
+        "Max aspect ratio = 549.6357238 OK.",
+        "Mesh non-orthogonality Max: 58.29152421 average: 1.062125331",
+        "Non-orthogonality check OK.",
+        "Max skewness = 0.363037584 OK."
+      ]
+    }
+  ]
+}
