@@ -293,6 +293,21 @@ class Staging:
 
     # --- commands ------------------------------------------------------------------------
 
+    def check(self, commit: str):
+        """The recorded version really runs. The state alone is written before the new container starts."""
+        need("before" not in self.state, "The last update was cut off before it was finished")
+        status = self.status()
+        need(
+            status["commit"] == status["imageCommit"] == commit
+            and status["answers"]
+            and status["health"] == "healthy",
+            "Check status: the installed application differs from the verified update",
+        )
+        need(
+            not self.solver or status["solver"] == "healthy",
+            "The application was updated but the solver is not healthy. Check status and the solver log",
+        )
+
     def need_idle(self, commit: str):
         need(
             self.state["current"] == commit and "before" not in self.state,
@@ -326,18 +341,8 @@ class Staging:
         snapshot = self.backup()
         self.restore_check(snapshot)
         self.deploy(bundle, [], previous=previous)
-        status = self.status()
-        need(
-            status["commit"] == status["imageCommit"] == release.commit
-            and status["answers"]
-            and status["health"] == "healthy"
-            and status["previous"] == previous,
-            "Check status: the installed application differs from the verified update",
-        )
-        need(
-            not self.solver or status["solver"] == "healthy",
-            "The application was updated but the solver is not healthy. Check status and the solver log",
-        )
+        need(self.state["previous"] == previous, "Check status: the way back is not the version before this update")
+        self.check(release.commit)
         say(f"Verified {release.commit}, previous {previous}, backup {snapshot}")
 
     def deploy(self, bundle: Path, watch: list[str], previous: str | None = None):
@@ -1057,6 +1062,8 @@ def main() -> int:
     sub.add_argument("--rclone-config", type=Path)
     for name in ("status", "set-password"):
         commands.add_parser(name)
+    sub = commands.add_parser("check", help="whether this version is installed completely and runs")
+    sub.add_argument("commit")
     args = parser.parse_args()
     os.umask(0o022)
     try:
@@ -1080,6 +1087,9 @@ def main() -> int:
         need(staging.state["current"], "AeroCAD staging is not installed")
         if args.command == "status":
             print(json.dumps(staging.status(), indent=1))
+        elif args.command == "check":
+            staging.check(args.commit)
+            say(f"{args.commit} is installed and runs")
         elif args.command == "update":
             staging.update(args.bundle.resolve(), args.previous)
         elif args.command == "backup":

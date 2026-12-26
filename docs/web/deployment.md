@@ -82,8 +82,9 @@ Do not reopen tabs until the operator has checked the result.
 
 On success confirm the commit, previous version, image and solver health, then reload
 the application. Check the existing run inventory and make a disposable smoke-test project.
-On interruption or a failed post-start check use `status` first. The new image may already
-be running. Use the installed candidate tool for rollback. M4 must open M5/M6 variants
+After an interruption run the same `install` command again. It asks `check` whether the recorded version
+really runs, and finishes an update that was cut off before it goes on. If that fails too, look at `status`:
+the new image may already be running. Use the installed candidate tool for rollback. M4 must open M5/M6 variants
 read-only. Keep the saved revisions and solver job directory in place for the return.
 Review every reported discrepancy. The command never opts into `--accept-parts`.
 

@@ -7,6 +7,7 @@ import math
 import os
 import re
 import shutil
+import signal
 import subprocess as sp
 import time
 import urllib.error
@@ -423,25 +424,19 @@ def rehearse(job, src):
     )
     shim.chmod(0o700)
 
-    def release(*args, tool=bundle, stderr=None):
-        run(
-            "rootlesskit",
-            "--net=host",
-            "python3",
-            "-I",
-            "-B",
-            "-c",
-            INSTALL,
-            tool / "aerocad_release.py",
-            job.project,
-            "--root",
-            root,
-            "--port",
-            str(port),
-            *args,
-            stderr=stderr,
-            env={**os.environ, "PATH": f"{job.work}:/usr/bin:/bin"},
-        )
+    def release(*args, tool=bundle, stderr=None, until=None):
+        """`until` cuts the tool off, like a lost connection, as soon as that is true. Returns how it ended."""
+        command = ["rootlesskit", "--net=host", "python3", "-I", "-B", "-c", INSTALL, tool / "aerocad_release.py",
+                   job.project, "--root", root, "--port", str(port), *args]
+        env = {**os.environ, "PATH": f"{job.work}:/usr/bin:/bin"}
+        if until is None:
+            return run(*command, stderr=stderr, env=env)
+        started = sp.Popen(command, env=env, start_new_session=True)
+        while started.poll() is None and not until():
+            time.sleep(0.02)
+        if started.returncode is None:
+            os.killpg(started.pid, signal.SIGKILL)
+        return started.wait()
 
     def verify(expected):
         manifest = json.loads((expected / "manifest.json").read_text())
@@ -551,6 +546,30 @@ def rehearse(job, src):
         with job.step("https"):
             exercise_https(job, src, root, port)
             verify(bundle)
+    if guarded and "def check(" in (src / "deploy/web/aerocad_release.py").read_text():
+        with job.step("interrupted-update"):
+            release("rollback", "--accept-parts", tool=root / "releases" / src.name)
+            verify(old)
+            exercise_interruption(root, release, lambda: verify(bundle), bundle, src.name, previous)
+
+
+def exercise_interruption(root, release, verify, bundle, commit, previous):
+    """The connection drops while the update replaces the container; the operator repeats the command."""
+    ended = release("update", bundle, "--previous", previous, until=lambda: "before" in json.loads(
+        (root / "state.json").read_text()))
+    require(ended != 0, "The update was finished before it could be cut off")
+    require(json.loads((root / "state.json").read_text())["current"] == commit, "Cut off too early")
+    try:
+        release("check", commit, stderr=sp.PIPE)
+    except sp.CalledProcessError as error:
+        require(b"cut off" in error.stderr, "Refused for another reason")
+    else:
+        raise RuntimeError("An update that was cut off counts as installed")
+    release("deploy-staging", bundle)
+    release("check", commit)
+    verify()
+    state = json.loads((root / "state.json").read_text())
+    require(state["previous"] == previous and "before" not in state, "The way back is lost")
 
 
 def exercise_restore(job, port, root, release):

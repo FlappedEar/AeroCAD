@@ -562,6 +562,31 @@ def test_an_interrupted_update_can_be_repeated(docker, deploy, root, monkeypatch
     assert running(docker)[0] == TWO
 
 
+def test_the_state_alone_does_not_count_as_installed(docker, deploy, root, monkeypatch):
+    """It names the new version before the container is replaced."""
+    monkeypatch.setattr(
+        tool.Staging, "status", lambda self: {
+            "commit": self.state["current"], "imageCommit": running(docker)[0], "answers": running(docker)[4],
+            "health": "healthy", "solver": None})
+    deploy(ONE)
+    tool.Staging(root).check(ONE)
+
+    def cut(self, release):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(tool.Staging, "start", cut)
+        with pytest.raises(KeyboardInterrupt):
+            deploy(TWO)
+    assert (tool.Staging(root).state["current"], running(docker)[0]) == (TWO, ONE)
+    with pytest.raises(tool.Problem, match="cut off"):
+        tool.Staging(root).check(TWO)
+    deploy(TWO)
+    tool.Staging(root).check(TWO)
+    with pytest.raises(tool.Problem, match="differs"):
+        tool.Staging(root).check(ONE)
+
+
 def test_a_rollback_can_accept_other_parts_but_no_damage(docker, deploy, root, start, capsys):
     """A step that fails here can work in the version before, which then finds more parts than were saved."""
     deploy(ONE)

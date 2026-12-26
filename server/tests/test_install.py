@@ -29,14 +29,22 @@ def package(tmp_path):
     sums = (f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(folder)}\n" for p in files)
     (folder / "SHA256SUMS").write_text("".join(sums))
     (tools / "sudo").write_text(f"""#!/bin/sh
-[ "$1" = sh ] && set -- "the script for the backups"
+if [ "$1" = sh ]; then
+    case "$3" in
+        *aerocad_https.py*) set -- "root installs HTTPS" ;;
+        *) set -- "root installs the backups" ;;
+    esac
+fi
 echo "$*" >> {tmp_path}/calls
+# FAIL fails always, ONCE only the first time.
 case "$*" in *"$FAIL"*) exit 3 ;; esac
+case "$*" in *"$ONCE"*) [ "$(grep -c "$ONCE" {tmp_path}/calls)" -gt 1 ] || exit 3 ;; esac
 """)
     (tools / "sudo").chmod(0o755)
 
-    def run(*args, fail="nothing"):
-        env = {"PATH": f"{tools}:{os.environ['PATH']}", "AEROCAD_ROOT": str(tmp_path / "staging"), "FAIL": fail}
+    def run(*args, fail="nothing", once="nothing"):
+        env = {"PATH": f"{tools}:{os.environ['PATH']}", "AEROCAD_ROOT": str(tmp_path / "staging")}
+        env |= {"FAIL": fail, "ONCE": once}
         (tmp_path / "calls").write_text("")
         done = subprocess.run(["sh", folder / "install", *args], env=env, capture_output=True, text=True)
         return done, (tmp_path / "calls").read_text().splitlines()
@@ -46,8 +54,10 @@ case "$*" in *"$FAIL"*) exit 3 ;; esac
 
 
 UPDATE = f"python3 -I ./aerocad_release.py update . --previous {OLD}"
-HTTPS = "python3 -I ./https/aerocad_https.py install"
-BACKUPS = "the script for the backups"
+CHECK = f"python3 -I ./aerocad_release.py check {NEW}"
+AGAIN = "python3 -I ./aerocad_release.py deploy-staging ."
+HTTPS = "root installs HTTPS"
+BACKUPS = "root installs the backups"
 
 
 def test_everything_is_installed_in_order(package):
@@ -57,7 +67,7 @@ def test_everything_is_installed_in_order(package):
 
 
 def test_the_first_failure_ends_it(package):
-    done, calls = package("--all", fail="aerocad_https.py")
+    done, calls = package("--all", fail="HTTPS")
     assert done.returncode != 0
     assert calls == [UPDATE, HTTPS]
 
@@ -65,8 +75,23 @@ def test_the_first_failure_ends_it(package):
 def test_what_is_installed_is_not_updated_again(package):
     package.state.write_text(json.dumps({"current": NEW}))
     done, calls = package("--all")
-    assert (done.returncode, calls) == (0, [HTTPS, BACKUPS])
-    assert "is installed already" in done.stdout
+    assert (done.returncode, calls) == (0, [CHECK, HTTPS, BACKUPS])
+
+
+def test_an_update_that_was_cut_off_is_finished_first(package):
+    package.state.write_text(json.dumps({"current": NEW, "before": {"current": OLD}}))
+    done, calls = package("--all", once="release.py check")
+    assert (done.returncode, calls) == (0, [CHECK, AGAIN, CHECK, HTTPS, BACKUPS])
+
+
+@pytest.mark.parametrize(
+    "step, seen", [("deploy-staging", [CHECK, AGAIN]), ("release.py check", [CHECK, AGAIN, CHECK])]
+)
+def test_what_does_not_run_after_all_ends_it(package, step, seen):
+    package.state.write_text(json.dumps({"current": NEW}))
+    done, calls = package("--all", fail=step, once="release.py check")
+    assert done.returncode != 0
+    assert calls == seen
 
 
 @pytest.mark.parametrize("name", ["aerocad_release.py", "https/aerocad_https.py", "receipt.json", "install"])

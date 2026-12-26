@@ -13,27 +13,37 @@ root=${AEROCAD_ROOT:-/srv/apps/aerocad-staging}
 verify() { sha256sum --quiet -c SHA256SUMS && echo "The files of the package are unchanged"; }
 value() { python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$1" "$2"; }
 
+release() { sudo python3 -I ./aerocad_release.py "$@"; }
+
 apply() {
     commit=$(value manifest.json commit)
-    if [ "$(value "$root/state.json" current)" = "$commit" ]; then
-        echo "$commit is installed already"
-    else
-        sudo python3 -I ./aerocad_release.py update . --previous "$(value receipt.json previous)"
+    if [ "$(value "$root/state.json" current)" != "$commit" ]; then
+        release update . --previous "$(value receipt.json previous)"
+    elif ! release check "$commit"; then
+        # The state names the new version before that one starts, so a cut-off update looks installed.
+        echo "Finishing the installation of $commit"
+        release deploy-staging .
+        release check "$commit"
     fi
 }
 
-https() { sudo python3 -I ./https/aerocad_https.py install; }
-
-backups() {
-    # Only root may be able to change what root's timers are installed from.
+# Root runs its own checked copy: nobody else may change these files between the check and their use.
+rooted() {
     sudo sh -euc '
-        copy=$(mktemp -d /root/aerocad-backup.XXXXXXXX)
+        copy=$(mktemp -d /root/aerocad-install.XXXXXXXX)
         trap "rm -rf \"$copy\"" EXIT
-        cp -R backup aerocad_release.py SHA256SUMS "$copy"
+        cp -R https backup aerocad_release.py SHA256SUMS "$copy"
         chown -R 0:0 "$copy"
         chmod -R go-w "$copy"
         cd "$copy"
-        grep -E " (backup/|aerocad_release.py$)" SHA256SUMS | sha256sum --quiet -c -
+        grep -E " (https/|backup/|aerocad_release.py$)" SHA256SUMS | sha256sum --quiet -c -
+        '"$1"
+}
+
+https() { rooted 'python3 -I ./https/aerocad_https.py install'; }
+
+backups() {
+    rooted '
         # A timer without a usable target would only fail every day.
         mkdir check
         cp aerocad_release.py backup/automated_backup.py check
