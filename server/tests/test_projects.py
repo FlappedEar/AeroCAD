@@ -5,6 +5,7 @@ import errno
 import json
 import math
 import os
+import re
 import sqlite3
 import struct
 import subprocess
@@ -2906,3 +2907,268 @@ def test_a_huge_thickness_does_not_block_or_kill_the_project(start):
     after = api.get(id)
     assert after["revision"] == made["revision"] and not after["lostChanges"]
     assert after["timeline"] == made["timeline"]
+
+
+def test_each_variant_keeps_what_is_shown(api):
+    id = api.create()["id"]
+    asset = api.ok(api.upload(id, "box.brep", (REPO / "web/tests/box.brep").read_bytes()))
+    source = api.ok(api.command(id, 0, action="import", asset=asset["id"]))["project"]["parts"][0]["id"]
+    api.ok(api.command(id, 1, action="duplicate_variant"))
+    made = api.ok(api.command(id, 2, action="convert_to_body", part=source))["project"]
+    assert [p["visible"] for p in made["parts"]] == [False, True]
+    left = api.ok(api.command(id, 3, action="toggle_variant"))["project"]
+    assert [(p["id"], p["visible"]) for p in left["parts"]] == [(source, True)], "A shows its baseline"
+    right = api.ok(api.command(id, 4, action="toggle_variant"))["project"]
+    assert [p["visible"] for p in right["parts"]] == [False, True]
+    undone = api.ok(api.command(id, 5, action="undo"))["project"]
+    assert [p["visible"] for p in undone["parts"]] == [True]
+
+
+def test_each_variant_keeps_its_part_names(start):
+    api = start()
+    id = api.create()["id"]
+    first = api.ok(add(api, id, 0, "box", size=[20, 10, 5]))["project"]["parts"][0]
+    api.ok(api.command(id, 1, action="duplicate_variant"))
+    api.ok(api.command(id, 2, action="rename", part=first["id"], name="Lip 3 mm"))
+    a = api.ok(api.command(id, 3, action="toggle_variant"))["project"]
+    assert a["parts"][0]["name"] == first["name"]
+    # The name of the design that is not shown is saved as well.
+    api.ok(api.save(id, 4))
+    start.stop(api)
+    api = start()
+    assert api.get(id)["parts"][0]["name"] == first["name"]
+    b = api.ok(api.command(id, 4, action="toggle_variant"))["project"]
+    assert b["parts"][0]["name"] == "Lip 3 mm"
+
+
+def test_comparison_tells_rolled_back_moved_and_renamed_features(api):
+    id = api.create()["id"]
+    api.ok(add(api, id, 0, "box", size=[20, 10, 5]))
+    api.ok(add(api, id, 1, "box", size=[5, 5, 5]))
+    api.ok(api.command(id, 2, action="duplicate_variant"))
+
+    def compare(revision):
+        url = f"/api/v1/projects/{id}/variants/compare"
+        return api.ok(api.http.post(url, json={"expectedRevision": revision, "a": 1, "b": 2}))
+
+    assert not compare(3).get("timeline")
+
+    rolled = api.ok(api.command(id, 3, action="set_marker", position=1))["project"]
+    assert len(rolled["parts"]) == 1, "B has another shape now"
+    assert compare(4).get("timeline", {}).get("marker") == {"a": 2, "b": 1}
+
+    api.ok(api.command(id, 4, action="set_marker", position=2))
+    first = rolled["timeline"]["features"][0]
+    api.ok(api.command(id, 5, action="move_feature", id=first["id"], position=1))
+    moved = compare(6).get("timeline", {})
+    assert moved.get("order") is True and "marker" not in moved
+
+    api.ok(api.command(id, 6, action="rename_feature", id=first["id"], name="Base"))
+    (renamed,) = compare(7)["features"]
+    assert renamed.get("names") == {"a": first["name"], "b": "Base"}
+
+    # A new feature at the end is a feature that was added, not a moved marker.
+    api.ok(add(api, id, 7, "box", size=[1, 1, 1]))
+    assert "marker" not in compare(8).get("timeline", {})
+
+
+def test_a_scan_that_another_variant_is_built_on_is_not_removed_silently(api):
+    state = api.with_scan()
+    id, revision, (scan,) = state["id"], state["revision"], state["parts"]
+
+    def run(**command):
+        nonlocal revision
+        result = api.ok(api.command(id, revision, **command))["project"]
+        revision = result["revision"]
+        return result
+
+    run(action="duplicate_variant", name="Lip")
+    x, y, _ = [(a + b) / 2 for a, b in zip(scan["bounds"]["min"], scan["bounds"]["max"], strict=True)]
+    ray = {"origin": [x, y, 1000.0], "direction": [0.0, 0.0, -1.0], "tolerance": 0.5}
+    body = {"expectedRevision": revision, "kind": "sketch", **ray}
+    hit = api.ok(api.http.post(f"/api/v1/projects/{id}/pick", json=body))
+    made = run(action="create_sketch", on={"part": scan["id"], "point": hit["point"], "across": False})
+    sketch = made["timeline"]["features"][-1]["id"]
+    rectangle = {"type": "rectangle", "corner": [-15, -10], "width": 30, "height": 20}
+    run(action="add_curves", sketch=sketch, curves=[rectangle])
+    params = {"sketch": sketch, "thickness": 2, "side": "outside"}
+    run(action="add_feature", feature={"type": "part_on_surface", "params": params})
+    baseline = run(action="toggle_variant")
+    assert not baseline["timeline"]["features"]
+    refused = api.command(id, revision, action="remove", part=scan["id"])
+    assert refused.status_code == 409, "the scan went away without a question"
+    assert error(refused) == (409, "part_in_use")  # the code that the fix introduces
+    assert api.get(id)["revision"] == revision
+    again = run(action="toggle_variant")
+    assert all(f["status"] == "ok" for f in again["timeline"]["features"])
+    assert any(p["id"] == scan["id"] for p in again["parts"])
+
+
+def test_a_confirmed_removal_lists_what_is_lost_and_is_undone_in_one_step(api):
+    made, lip = outlined(api, [{"type": "rectangle", "corner": [-15, -10], "width": 30, "height": 20}])
+    id, scan = made["id"], made["parts"][0]["id"]
+    before = api.ok(api.command(id, 4, action="duplicate_variant", name="Track"))["project"]
+    api.ok(add(api, id, 5, "fillet", body=lip["id"], edges=[{"point": [15.0, 10.0, 47.0]}], radius=0.5))
+    api.ok(add(api, id, 6, "box", corner=[200, 0, 0], size=[5, 5, 5]))
+    baseline = api.ok(api.command(id, 7, action="toggle_variant"))["project"]
+
+    refused = api.command(id, 8, action="remove", part=scan)
+    assert error(refused) == (409, "part_in_use")
+    active, other = refused.json()["error"]["uses"]
+    steps = [f["name"] for f in made["timeline"]["features"]]
+    assert (active["name"], active["active"], other["name"], other["active"]) == ("A", True, "Track", False)
+    assert [s["name"] for s in active["steps"]] == steps, "the sketch on the scan and the lip"
+    assert [s["name"] for s in other["steps"]] == [*steps, "Fillet1"], "not the box, which stands alone"
+    lip_parts = sorted(p["name"] for p in before["parts"] if p["id"] != scan)
+    assert sorted(active["parts"]) == sorted(other["parts"]) == lip_parts
+
+    gone = api.ok(api.command(id, 8, action="remove", part=scan, confirmed=True))["project"]
+    assert scan not in [p["id"] for p in gone["parts"]]
+    assert "error" in [f["status"] for f in gone["timeline"]["features"]]
+    back = api.ok(api.command(id, 9, action="undo"))["project"]
+    assert back["parts"] == baseline["parts"] and back["timeline"] == baseline["timeline"]
+    track = api.ok(api.command(id, 10, action="toggle_variant"))["project"]
+    assert all(f["status"] == "ok" for f in track["timeline"]["features"])
+    assert len(track["parts"]) == len(before["parts"]) + 1
+
+
+def test_a_part_that_nothing_needs_is_removed_at_once(api):
+    state = api.with_scan()
+    api.ok(add(api, state["id"], 1, "box", size=[5, 5, 5]))
+    left = api.ok(api.command(state["id"], 2, action="remove", part=state["parts"][0]["id"]))["project"]
+    assert [p["kind"] for p in left["parts"]] == ["body"]
+
+
+def outlined(api, curves, **change):
+    """A project with a lip on the scan from these outlines, and the step that made it."""
+    state = api.with_scan()
+    id, (scan,) = state["id"], state["parts"]
+    ray = {"origin": [0.0, 0.0, 1000.0], "direction": [0.0, 0.0, -1.0], "tolerance": 0.5}
+    body = {"expectedRevision": 1, "kind": "sketch", **ray}
+    hit = api.ok(api.http.post(f"/api/v1/projects/{id}/pick", json=body))
+    on = {"part": scan["id"], "point": hit["point"], "across": False}
+    sketch = api.ok(api.command(id, 1, action="create_sketch", on=on))["result"]["id"]
+    api.ok(api.command(id, 2, action="add_curves", sketch=sketch, curves=curves))
+    params = {"sketch": sketch, "thickness": 2, "side": "outside"} | change
+    made = api.ok(add(api, id, 3, "part_on_surface", **params))["project"]
+    return made, made["timeline"]["features"][-1]
+
+
+@pytest.mark.parametrize(
+    "boxes, missing",
+    [
+        # Half of the small outline is past the edge of the scan, which is little of what lies around both.
+        ([(-60, -40, 120, 80), (112, -3, 12, 6)], True),
+        # Both lie on the scan. Only the corner between them, where nothing is made, is past its edge.
+        ([(-5, 100, 10, 10), (100, -5, 10, 10)], False),
+    ],
+)
+def test_missing_skin_is_told_of_the_outline_it_is_under(api, boxes, missing):
+    curves = [{"type": "rectangle", "corner": [x, y], "width": w, "height": h} for x, y, w, h in boxes]
+    _, lip = outlined(api, curves)
+    told = [w for w in lip["warnings"] if "no skin" in w]
+    assert bool(told) == missing, lip["warnings"]
+
+
+def test_a_big_round_part_is_written_with_fine_facets(api):
+    """An STL of a part as wide as a car: 0.02 % of its size would be flats of half a millimetre."""
+    id = api.create()["id"]
+    radius = 800
+    made = api.ok(add(api, id, 0, "cylinder", diameter=2 * radius, height=40))["project"]
+    url = f"/api/v1/projects/{id}/export"
+    body = {"expectedRevision": 1, "part": made["parts"][0]["id"], "format": "stl"}
+    report = api.ok(api.http.post(url + "-check", json=body))
+    answer = api.http.post(url, json=body | {"check": report["check"], "acceptWarnings": True})
+    assert answer.is_success, answer.text
+    stl, worst = answer.content, 0.0
+    for i in range(struct.unpack_from("<I", stl, 80)[0]):
+        v = struct.unpack_from("<9f", stl, 84 + 50 * i + 12)
+        points = [v[:3], v[3:6], v[6:]]
+        if all(math.hypot(p[0], p[1]) > radius - 0.01 for p in points) and len({p[2] for p in points}) > 1:
+            for a, b in zip(points, points[1:] + points[:1], strict=True):
+                worst = max(worst, radius - math.hypot((a[0] + b[0]) / 2, (a[1] + b[1]) / 2))
+    assert 0 < worst < 0.11, worst
+    assert report["part"]["facetError"] == pytest.approx(worst, abs=0.01), "the check names it"
+
+
+def test_an_export_is_checked_beside_other_work_and_can_be_cancelled(api):
+    id = api.create()["id"]
+    asset = api.ok(api.upload(id, "waves.stl", waves(400)))
+    made = api.ok(api.command(id, 0, action="import", asset=asset["id"]))["project"]
+    part = made["parts"][0]["id"]
+    order = {"kind": "export_check", "part": part, "format": "stl"}
+    started = api.ok(begin(api, id, 1, "check-request-1", **order))
+    assert (started["kind"], started["state"], started["part"]) == ("export_check", "running", part)
+    # The project answers meanwhile, and the check says what it does.
+    assert error(begin(api, id, 1, "check-request-2", **order)) == (409, "task_running")
+    now = ended(api, id)
+    assert now["task"]["state"] == "finished" and now["revision"] == 1 and now["parts"] == made["parts"]
+    report = now["task"]["result"]
+    assert report["check"] and report["part"]["warnings"]
+    url = f"/api/v1/projects/{id}/export"
+    body = {"expectedRevision": 1, "part": part, "format": "stl", "check": report["check"]}
+    assert error(api.http.post(url, json=body)) == (422, "export_warnings")
+    assert api.http.post(url, json=body | {"acceptWarnings": True}).is_success
+
+    api.ok(begin(api, id, 1, "check-request-3", **order))
+    api.ok(api.http.post(f"/api/v1/projects/{id}/tasks/cancel"))
+    now = ended(api, id)
+    assert now["task"]["state"] == "cancelled" and now["task"]["result"] is None and now["revision"] == 1
+
+    # A report on a project that has changed is of no use to anybody.
+    api.ok(begin(api, id, 1, "check-request-4", **order))
+    api.ok(api.command(id, 1, action="rename", part=part, name="Waves"))
+    now = ended(api, id)
+    assert now["task"]["state"] == "failed" and "was changed" in now["task"]["message"]
+    assert error(begin(api, id, 2, "check-request-5", **order | {"part": 99})) == (404, "not_found")
+    assert error(begin(api, id, 1, "check-request-6", **order)) == (409, "stale_revision")
+
+
+def exported_names(api, id, revision, parts):
+    url = f"/api/v1/projects/{id}/export"
+    names = []
+    for part in parts:
+        body = {"expectedRevision": revision, "part": part, "format": "stl"}
+        report = api.ok(api.http.post(url + "-check", json=body))
+        answer = api.http.post(url, json=body | {"check": report["check"], "acceptWarnings": True})
+        assert answer.is_success, answer.text
+        given = unquote(answer.headers["content-disposition"])
+        names.append(re.search(r"filename(?:\*=utf-8''|=\")([^\"]+)", given)[1])
+    return names
+
+
+@pytest.mark.parametrize(
+    "part, one, two",
+    [
+        (("Deflector " * 19).strip(), "Road", "Track"),
+        ("Lip", "A", "a"),
+        ("Lip", "A?", "A:"),
+        (("Próg " * 38).strip(), "Ż" * 189, "Ż" * 190),
+    ],
+)
+def test_direct_downloads_of_two_variants_have_names_of_their_own(api, part, one, two):
+    id = api.create()["id"]
+    api.ok(api.command(id, 0, action="rename_variant", variant=1, name=one))
+    number = api.ok(add(api, id, 1, "box", size=[20, 10, 6]))["project"]["parts"][0]["id"]
+    api.ok(api.command(id, 2, action="rename", part=number, name=part))
+    [first] = exported_names(api, id, 3, [number])
+    api.ok(api.command(id, 3, action="duplicate_variant", name=two))
+    [second] = exported_names(api, id, 4, [number])
+    api.ok(api.command(id, 4, action="toggle_variant"))
+    [again] = exported_names(api, id, 5, [number])
+    names = {n.casefold() for n in (first, second, again)}
+    assert len(names) == 3, names
+    for name in (first, second, again):
+        assert name.endswith(".stl") and len(name.encode()) <= 255
+        assert not set(name) & set('/\\:*?"<>|')
+
+
+def test_two_parts_of_one_name_get_files_of_their_own(api):
+    id = api.create()["id"]
+    api.ok(add(api, id, 0, "box", size=[20, 10, 6]))
+    parts = api.ok(add(api, id, 1, "box", corner=[50, 0, 0], size=[20, 10, 6]))["project"]["parts"]
+    numbers = [p["id"] for p in parts]
+    for i, name in enumerate(("Fin", "fin")):
+        api.ok(api.command(id, 2 + i, action="rename", part=numbers[i], name=name))
+    names = exported_names(api, id, 4, numbers)
+    assert len({n.casefold() for n in names}) == 2, names
