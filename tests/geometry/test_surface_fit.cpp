@@ -858,7 +858,7 @@ TEST_CASE("MEASURE CAD-444", "[geometry][surface]")
         const auto crossings = core::findSelfIntersections(mesh);
         const auto t2 = std::chrono::steady_clock::now();
         const auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
-        out << "MEASURE d=" << d << " triangles=" << mesh.triangleCount() << " MB=" << mesh.triangleCount() * 50 / 1e6 << " error="
+        out << "MEASURE d=" << d << " triangles=" << mesh.triangleCount() << " MB=" << static_cast<double>(mesh.triangleCount()) * 5e-5 << " error="
             << error << " mesh_ms=" << ms(t0, t1) << " crossings_ms=" << ms(t1, t2) << "\n";
     }
     FAIL_CHECK(out.str());
