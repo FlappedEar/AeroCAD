@@ -633,13 +633,15 @@ ENTRYPOINT ["/bin/bash","-c"]
         if series == "naca-fields":
             cases = [("225-65", 10.12, "--fixed-steps --steps 100 --wake")]
         if series == "naca-domain":
-            fixed = "--fixed-steps --steps 3200 --wake --stride-j 2"
+            # Use the same normal rows as the original 225x65 trim controls.
+            fixed = "--fixed-steps --steps 3200 --wake --stride-j 4"
             cases = [("897-257", 10.12, fixed + option)
                      for option in (" --trim 16", " --trim 32", " --reynolds 5950000")]
 
         if series == "naca-closure":
             fixed = "--fixed-steps --steps 3200 --wake --low-re"
-            cases = [("897-257", angle, fixed + " --stride-j 4 --model sa") for angle in (4.04, 10.12)]
+            cases = [("897-257", 10.12, fixed + " --stride-j 2 --model sa")]
+            cases += [("897-257", angle, fixed + " --stride-j 4 --model sa") for angle in (4.04, 10.12)]
             cases += [("897-257", 10.12, fixed + " --stride-j 4")]
             cases += [("225-65", angle, fixed + " --model sa") for angle in (4.04, 10.12)]
         concurrent_runs = series in ("naca-chord", "naca-domain", "naca-closure")
