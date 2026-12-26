@@ -27,7 +27,6 @@ from pathlib import Path
 
 PROJECT = "aerocad-https"
 STAGING = "aerocad-staging"
-CONTAINER = f"gmk-{PROJECT}"
 UID = 10001
 CA_DAYS = 3650
 FILES = ("Caddyfile", "compose.yaml")
@@ -60,6 +59,7 @@ class Https:
         for path in (root, staging):
             need(path.is_absolute() and path.resolve() == path, f"{path} must be an absolute path without links")
         self.root, self.ca = root, root / "ca"
+        self.container = f"gmk-{PROJECT}"
         file = staging / "state.json"
         need(file.is_file(), f"No AeroCAD staging installation in {staging}")
         page = json.loads(file.read_text())
@@ -86,19 +86,20 @@ class Https:
 
     def inspect(self) -> dict | None:
         done = subprocess.run(
-            ["docker", "container", "inspect", CONTAINER], check=False, capture_output=True, text=True
+            ["docker", "container", "inspect", self.container], check=False, capture_output=True, text=True
         )
         if done.returncode:
             return None
         info = json.loads(done.stdout)[0]
         owner = info["Config"]["Labels"].get("com.docker.compose.project")
-        need(owner == PROJECT, f"The container {CONTAINER} belongs to something else")
+        need(owner == PROJECT, f"The container {self.container} belongs to something else")
         return info
 
     def compose(self, *command, timeout=300) -> str:
         env = {
             "PATH": os.environ["PATH"],
             "HOME": os.environ.get("HOME", "/root"),
+            "AEROCAD_CONTAINER": self.container,
             "AEROCAD_ADDRESS": self.address,
             "AEROCAD_PORT": str(self.page_port),
             "AEROCAD_HTTPS_PORT": str(self.port),
@@ -244,7 +245,7 @@ class Https:
 
     def log(self) -> str:
         done = subprocess.run(
-            ["docker", "logs", "--tail", "30", CONTAINER], check=False, capture_output=True, text=True
+            ["docker", "logs", "--tail", "30", self.container], check=False, capture_output=True, text=True
         )
         return done.stdout + done.stderr
 
