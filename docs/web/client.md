@@ -95,11 +95,26 @@ in another tab also clears the current tool and selection.
 
 Try duplicating a dome scan and making a lip on the copy. **Compare** shows differences
 from the chosen reference to the current design, including new or removed features, changes
-to feature settings and named parameter expressions. Imports are shared. Changes to a shared
-scan affect every variant, and so does deleting it: parts that were built on it fail in all of them
-until that is undone (CAD-440). Names and visibility of parts are shared as well (CAD-441). The
-comparison does not compute geometric deviation, changes to individual sketch curves or
-aerodynamic forces, and does not report another order, a rolled back timeline or a new name (CAD-442). Save the project to keep all its variants.
+to feature settings and named parameter expressions, new names of steps, another order of the
+same steps and another place of the timeline marker. The comparison does not compute geometric
+deviation, changes to individual sketch curves or aerodynamic forces.
+
+Each variant keeps which parts are shown in it, and the names and colours of the parts that its
+timeline makes. A copy starts like the design it was copied from. Imports are shared: their shape,
+place, name and colour are the same in every variant, only their visibility is not.
+
+The bin beside **A/B** deletes a variant that is not shown now. Finished wind tunnel runs stay. Undo brings
+the variant back. Save the project to keep all its variants.
+
+### Deleting a scan that parts are built on
+
+Deleting an imported part that steps of the timeline need asks first. The question lists the steps
+and the parts they make, in every variant, also in those that are not open. *Cancel* is chosen
+until you decide otherwise, so Enter and Esc keep the scan. After *Remove anyway* these steps fail and
+their parts are gone, in all listed variants. One undo brings the scan and all of them back. A step
+marked *may change* joins, cuts or intersects whatever body it touches, so it is not certain that
+it needs the part. When the project was changed in another tab while the question was open,
+nothing is deleted and you are asked to try again.
 
 ## Features
 
@@ -202,13 +217,18 @@ trim step to change the selection. Use *Offset or thicken* on the result to add 
 1. Switch to the desired variant. Select one part and open *Export*. Confirm its name, number
    and revision. A hidden part can still be selected explicitly.
 2. Choose binary STL for triangles or STEP for exact geometry. Click *Check export*. Mesh-only
-   scans cannot be written as STEP. Inspect the warnings, including any checks the engine could
+   scans cannot be written as STEP. A bar shows what is being checked and has *Cancel*. Closing the
+   panel ends the check too. The project can be used meanwhile, but only one import, surface fit or
+   check runs at a time. Inspect the warnings, including any checks the engine could
    not finish. An open scan may be useful for reference but does not enclose a printable volume.
+   For STL the report says how far the triangles lie from the exact shape at most. They are made
+   for at most 0.1 mm, also on a big part. The report has the measured value.
 3. Correct the design or acknowledge the displayed warnings before downloading. Steps of the timeline that
    failed or are rolled back are among them, because the file lacks what they make. A change to the
    selection, format or project requires a fresh check. The file is named after the part and, when
-   there are several variants, after the variant. For long or ambiguous names the browser uses
-   a shorter filename with the variant number, for example `v2 - Deflector - B.stl`.
+   there are several variants, after the variant. When two parts or variants would give the same filename,
+   or the name is too long, the numbers of the variant and the part come first, for example
+   `v2 p5 - Deflector - B.stl`.
    Save the project independently.
 4. Create an empty project for each file. Import STL in millimetres. STEP includes its units.
    Compare the three dimensions against the source. The Web trial allows at most 0.1 mm per axis.

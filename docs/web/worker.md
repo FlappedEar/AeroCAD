@@ -38,10 +38,10 @@ Every request may carry an `id`, which the response repeats. Responses have `ok`
 | `trySketch` | `name` (`sketch.*`), `params` with the `sketch` | `curves`, `constraints` and `degreesOfFreedom` as that command would leave them |
 | `section` | `origin`, `normal` | curves of the cut and their closed surface as a mesh buffer, `parts` with length, area and number of surface triangles, which follow each other in the order of `parts` |
 | `selection` | `part`, `maxTriangles` | the selected triangles of a part as a mesh buffer, reduced when there are more |
-| `begin` | `name` (`document.import`, `surface.fit_selection` or `surface.fit_regions`), `params` | starts to read the file or to compute the surface; `triangles` that it is fitted to |
-| `poll` | | `running`, `done` of `total` (percent or patches) |
+| `begin` | `name` (`document.import`, `surface.fit_selection`, `surface.fit_regions` or `document.export_check`), `params` | starts to read the file, to compute the surface or to check the export; `triangles` that a surface is fitted to |
+| `poll` | | `running`, `done` of `total` (percent or patches), `text`: what an export check does |
 | `cancel` | | the work stops at the next point where it looks |
-| `finish` | | runs the command with what was read or computed |
+| `finish` | | runs the command with what was read or computed; for an export check only answers its report |
 | `mesh` | `part`, `maxTriangles` (0 = full) | layout in `data`, buffer in the payload |
 
 `execute` refuses commands that run programs, use the network, delete files or install software (see
@@ -66,6 +66,9 @@ edges and faces are those of the body as it was before that feature. Sketches an
 A file is read and a surface computed on a thread of its own, as the desktop application does, and requests are
 answered meanwhile. After a fit `finish` compares the scan, the selection and the options with those that were fitted. When they
 are the same, the command takes the result and is one step of the history; otherwise it is refused and nothing changes.
+
+An export check works on the parts as they were at `begin`. The mesh it made is kept until that part changes or another
+one is checked, so `document.export` writes it without making and checking it again.
 
 The worker also remembers which part is isolated, by the same rules as the desktop application's window, and
 `project.save` without a `view` stores it in the project (`view.isolation`) next to the camera a desktop project brought.

@@ -41,6 +41,12 @@ Manifest (version 1):
 - `design` is the state of the active variant: features (id, type, name, params,
   suppressed), user parameters (name, expression, comment), reference frames, the next
   feature id and the timeline marker. Inactive variants carry their own `design`.
+- An inactive variant may carry `display`: how the parts are shown in it. `timeline` lists the
+  `feature`, `name`, `visible` and optional `color` and `kind` of its bodies and sketches,
+  `imported` the `id` and `visible` of the imported parts. The active variant has this in
+  `parts` and `timelineParts`. A file without `display` opens as before: the variant then takes
+  over what is shown when it is made active. Older versions ignore the field, show the parts of
+  every variant alike and drop it when they save (CAD-441).
 - `timelineResults` (optional) stores the bodies of timeline steps built on a scan, with the
   fingerprint (`key`) of their inputs: params, the user parameters that the step uses, sketch
   geometry and the scan's content. On open, and when a variant is made active, a step whose key
@@ -81,7 +87,8 @@ file untouched; a failed save removes the temporary file.
 | `variant.list` | Variants with their parameter expressions. |
 | `variant.create {name?, from?, activate?}` | Duplicates the active (or `from`) design as a new variant (B, C, ...), activated by default. |
 | `variant.activate {variant}` / `variant.toggle` | Switch variants (id or name); toggle goes back to the previous one. |
-| `variant.compare {a?, b?}` | Parameter and feature differences (JSON patch per feature). |
+| `variant.compare {a?, b?}` | Parameter and feature differences (JSON patch per feature, `names` of a renamed one) and `timeline` (`order`, `marker`, `steps`). |
+| `part.uses {id}` | Steps and parts, in every variant, that need an imported part. Changes nothing. |
 | `variant.rename`, `variant.delete` | Delete works on inactive variants. |
 | `frame.set {name, origin?, normal?, xDir?}`, `frame.list`, `frame.remove` | Reference frames (work planes); `sketch.create {"plane": "<frame name>"}` sketches on one. |
 | `part.duplicate {id, name?}` | Copies a part; a timeline body becomes a fixed solid (kind imported). Not for sketches or planes. |
@@ -100,7 +107,8 @@ keep the current camera.
 A variant is an alternative version of the design timeline (features, parameters,
 frames). One is active and receives all edits. Imported parts are reference data shared
 by all variants. Parts of features that exist in both variants keep their ids, so the
-viewport updates them in place and the camera does not move when switching.
+viewport updates them in place and the camera does not move when switching. Each variant
+keeps which parts are shown, and the names and colours of its timeline parts.
 
 UI: toolbar group VARIANT (variant list, **A/B**, **New**) and Modify > Duplicate as New
 Variant / Toggle A/B. The window title shows the active variant when there are several.

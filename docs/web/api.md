@@ -147,12 +147,14 @@ nothing. For a scan of 3.6 million triangles it took 2.4 s the first time and 0.
 ## Checked downloads
 
 Both endpoints require the project session and the current revision. Finish any pending task
-or sketch edit first. A check or download leaves the revision and the saved project unchanged.
+or sketch edit first. The browser starts the check as a [task](#tasks) of the kind `export_check`, which
+reports its progress and can be cancelled. The first endpoint does the same in one request, for scripts. A check or download leaves the revision and the saved project unchanged.
 
 1. POST `/api/v1/projects/{id}/export-check` with `expectedRevision`, one integer `part` and
    `format` (`stl` or `step`). The reply contains `variant`, `summary`, the native part report
    under `part` and an opaque `check`. The report lists errors and warnings, including tests
-   skipped for size limits. A blocking error leaves `check` null.
+   skipped for size limits. A blocking error leaves `check` null. For STL `part.facetError` is the
+   largest measured distance in mm between the triangles and the exact shape, and `part.triangles` their number.
 2. POST the same fields and `check` to `/api/v1/projects/{id}/export`. When the report has
    warnings, review them and set `acceptWarnings` to true. The approval holds as long as the
    project does not change; a preview in another tab does not end it. The result is a private
@@ -161,7 +163,8 @@ or sketch edit first. A check or download leaves the revision and the saved proj
 
 A mismatched check returns 409 `export_changed`. A stale revision returns 409 `stale_revision`.
 Unacknowledged warnings return 422 `export_warnings`. A request whose browser has gone while it
-waited for its turn is dropped (499 `cancelled`); a check that has begun runs to its end. Check again after changing the selection,
+waited for its turn is dropped (499 `cancelled`), and a check that has begun is cancelled. While another
+task runs the answer is 409 `task_running`. Check again after changing the selection,
 variant, format or project. Checks expire when the worker restarts. A session retains up to 16
 recent approvals for concurrent tabs.
 
@@ -176,12 +179,25 @@ IDs and names. Imported parts are shared. Commands use the usual request ID and 
 | `rename_variant` | `variant`, `name` | Rename a design |
 | `activate_variant` | `variant` | Open that design |
 | `toggle_variant` | None | Return to the previous design |
+| `delete_variant` | `variant` | Delete a design that is not active |
 
 Finish a rolled-back sketch edit and leave isolation before changing variants. Compare with
 `{ "expectedRevision": 4, "a": 1, "b": 2 }`. The response contains `parameters` (named expression
-pairs) and `features` (only in A, only in B, or modified). Numeric and boolean patch values
+pairs), `features` (only in A, only in B, or modified, with `names` when a step was renamed) and
+`timeline`: `order` is true when common steps come in another order, `marker` has the number of applied steps
+of each side and `steps` the number of all, when other steps are rolled back. Numeric and boolean patch values
 are included when available. The comparison does not change the revision. A stale revision
 returns 409. Variant IDs are scoped to this project.
+
+Activating a variant also restores which parts were shown in it, and the names and colours of the
+parts of its timeline.
+
+## Removing a part that is in use
+
+`remove` of an imported part that steps need, in any variant, is refused with 409 `part_in_use` and changes nothing.
+The error has `uses`: for each variant its `id`, `name`, `active`, the `steps` (`id`, `name`, `type`, `maybe`) and the names
+of the `parts` that are lost. `maybe` marks a step that changes whatever body it touches. Send the same command with
+`confirmed: true`, a new request ID and the same expected revision to remove the part anyway. It is one step of the history.
 
 ## Features and the timeline
 
@@ -377,11 +393,15 @@ What can take seconds to minutes is not a command but a task. The project can be
 the project and its events then have `task`: `kind`, `state` (`running`, `stopping`, `finished`, `failed`, `cancelled`),
 `done` of `total`, `message` and `result` with the `id` and `name` of the new part.
 
-When it is done, the server adds the part as one new revision, also when no browser is open. A cancelled or failed task
+When an import or a fit is done, the server adds the part as one new revision, also when no browser is open. A cancelled or failed task
 changes nothing, and a task does not survive a restart of the server.
 
 **Importing:** `kind` is `import`, `asset` an uploaded file and `units` its unit. `done` is a percentage. When the file cannot be
 read or the import is cancelled, the upload is deleted. (The command `import` does the same without progress, for scripts.)
+
+**Checking an export:** `kind` is `export_check`, with `part` and `format` (`stl` or `step`). `done` is a percentage and `text`
+says what is being done. `result` is the report of [Checked downloads](#checked-downloads). The revision stays the same.
+A check that a change of the project has overtaken fails and gives no approval.
 
 **Fitting a surface:**
 

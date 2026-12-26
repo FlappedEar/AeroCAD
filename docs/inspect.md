@@ -162,6 +162,10 @@ side cannot be told there. A scan without a consistent winding therefore reports
 Only the vertices of the part's export mesh are judged (a big part is sampled), not the inside of its
 triangles, and a scan of more than 6 million triangles is not compared (a warning says so).
 
+For a body with exact geometry `facetError` is the largest measured distance between the facets of
+the export mesh and the exact surfaces, in mm, and `triangles` their number. The deflection grows with the size
+of the part up to 0.1 mm (CAD-444). STEP is exact.
+
 The export mesh of an exact body is made with a smallest element of 2.5 times the
 deflection, and the few-micron crossings that facets of faces meeting at a shallow angle
 (a fin's root fillet running out onto a scan surface) can still have are lifted by moving
