@@ -911,6 +911,21 @@ TEST_CASE("A surface is fitted beside other requests and applied only while it s
     execute(worker, "edit.undo"); // one step
     CHECK(state(worker).at("parts").size() == 1);
 
+    // What belongs to it is the same step.
+    const Json scanned = state(worker).at("parts").at(0);
+    REQUIRE(scanned.at("visible") == true);
+    REQUIRE(send(smooth).at("ok") == true);
+    wait();
+    const Json then = Json::array({{{"name", "selection.clear"}, {"params", {{"id", scan}}}},
+                                   {{"name", "part.set_visible"}, {"params", {{"id", scan}, {"visible", false}}}}});
+    const Json together = send({{"op", "finish"}, {"then", then}});
+    INFO(together.dump());
+    REQUIRE(together.at("ok") == true);
+    CHECK(together.at("data").contains("fit")); // what the fit reports, not what follows it
+    CHECK(state(worker).at("parts").at(0).at("visible") == false);
+    execute(worker, "edit.undo");
+    CHECK(state(worker).at("parts") == Json::array({scanned}));
+
     // Another selection, or cancel, even when the computation had already ended.
     REQUIRE(send(smooth).at("ok") == true);
     paint(25);

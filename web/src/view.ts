@@ -131,6 +131,8 @@ export class View {
   private heat: { part: number; mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>; values: Float32Array; error: number; settled: THREE.Matrix4 } | null = null;
   private grid: THREE.Group | null = null;
   private bounds = new THREE.Sphere(new THREE.Vector3(), 100);
+  /** How much nearer to the eye sketches are drawn, in mm. */
+  private above = { value: 0 };
   /** Distance used where the pointer is over nothing. */
   private focus = 300;
   private selected: number | null = null;
@@ -211,9 +213,16 @@ export class View {
   /** After a part has been added. */
   private arrange(id: number) {
     this.cover(id);
+    this.raise();
     this.putAll();
     this.clipParts();
     this.paint();
+  }
+
+  /** A sketch lies on the very surface it was drawn over, so it is drawn a little nearer to the eye. */
+  private raise() {
+    const errors = [...this.parts.values()].map((p) => (p.glass ? 0 : p.error));
+    this.above.value = Math.max(this.bounds.radius * 1e-3, ...errors);
   }
 
   private make(id: number, data: Mesh, color: string, glass: boolean): Shown {
@@ -221,7 +230,7 @@ export class View {
     const { geometry, material } = surface(data);
     // Moves the surface back a little, so edges on it are not half hidden.
     if (layout.segmentCount) Object.assign(material, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
-    if (glass) Object.assign(material, { transparent: true, opacity: 0.25, depthWrite: false });
+    if (glass) lift(Object.assign(material, { transparent: true, opacity: 0.25, depthWrite: false }), this.above);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.position.set(...layout.origin);
 
@@ -229,7 +238,7 @@ export class View {
     if (layout.segmentCount) {
       const lines = new THREE.BufferGeometry();
       lines.setAttribute("position", new THREE.BufferAttribute(data.segments, 3));
-      edges = new THREE.LineSegments(lines, new THREE.LineBasicMaterial());
+      edges = new THREE.LineSegments(lines, glass ? lift(new THREE.LineBasicMaterial(), this.above) : new THREE.LineBasicMaterial());
       edges.position.copy(mesh.position);
       this.scene.add(edges);
     }
@@ -249,6 +258,7 @@ export class View {
     if (!part) return;
     this.parts.delete(id);
     this.discard(part);
+    this.raise();
     this.requestFrame();
   }
 
@@ -570,6 +580,7 @@ export class View {
   /** The extent of everything visible: the size of the grid and of the clipping range. */
   setBounds(bounds: Bounds | null) {
     this.bounds = sphere(bounds) ?? new THREE.Sphere(new THREE.Vector3(), 100);
+    this.raise();
     this.buildGrid();
     this.requestFrame();
   }
@@ -1473,13 +1484,10 @@ function edgeLength({ positions, indices }: Mesh) {
   return count ? sum / count : 0;
 }
 
-/** Drawn where it is, but `lift` mm nearer to the eye: a reduced surface below can lie in front of the original one. */
-function regionMaterial(lift: { value: number }) {
-  const material = new THREE.MeshLambertMaterial({
-    side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
-  });
+/** Drawn where it is, but `by` mm nearer to the eye: a reduced surface below can lie in front of the original one. */
+function lift<M extends THREE.Material>(material: M, by: { value: number }) {
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.lift = lift;
+    shader.uniforms.lift = by;
     shader.vertexShader = `uniform float lift;\n${shader.vertexShader}`.replace(
       "#include <project_vertex>",
       `#include <project_vertex>
@@ -1489,6 +1497,9 @@ function regionMaterial(lift: { value: number }) {
   };
   return material;
 }
+
+const regionMaterial = (by: { value: number }) =>
+  lift(new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), by);
 
 const pickMaterial = (id: number) =>
   new THREE.ShaderMaterial({

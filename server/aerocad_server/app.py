@@ -426,11 +426,15 @@ def create_app(settings: Settings) -> FastAPI:
         return await finish(sessions.recover(project, body.action, body.copy_, body.expectedRevision))
 
     @app.get("/api/v1/projects/{project}/parts/{part}/mesh")
-    async def mesh(project: str, part: int, revision: int, request: Request, lod: int = 0):
+    async def mesh(
+        project: str, part: int, request: Request, revision: int | None = None, geometry: str = "", lod: int = 0
+    ):
         if lod not in LEVELS:
             raise ApiError(422, "invalid_request", f"lod is one of {sorted(LEVELS)}")
+        if (revision is None) == (not geometry):
+            raise ApiError(422, "invalid_request", "Name either the revision or the geometry")
         known = request.headers.get("if-none-match", "")
-        tag, layout, payload = await finish(sessions.mesh(project, part, revision, lod, known))
+        tag, layout, payload = await finish(sessions.mesh(project, part, revision, lod, known, geometry))
         headers = {"ETag": tag, "Cache-Control": "private, no-cache"}
         if layout is None:
             return Response(status_code=304, headers=headers)

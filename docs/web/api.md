@@ -19,7 +19,7 @@ explains the rules that a schema cannot express.
 | `POST /api/v1/projects/{id}/assets?name=` | Upload a file as the raw request body. |
 | `POST /api/v1/projects/{id}/commands` | One action: `import`, `rename`, `set_visible`, `set_color`, `isolate`, `unisolate`, `duplicate`, `remove`, `undo`, `redo`, the [scan tools](#scan-tools), [selecting](#selecting-an-area) and [features](#features-and-the-timeline). |
 | `POST /api/v1/projects/{id}/save` | Durable save. |
-| `GET /api/v1/projects/{id}/parts/{part}/mesh?revision=&lod=` | Binary mesh. |
+| `GET /api/v1/projects/{id}/parts/{part}/mesh?geometry=&lod=` | Binary mesh. `geometry` is the digest of the part in the state of the project; `revision=` instead of it works too. |
 | `GET /api/v1/projects/{id}/parts/{part}/check?revision=` | What is wrong with a mesh, see [below](#scan-tools). |
 | `POST /api/v1/projects/{id}/tasks`, `…/tasks/cancel` | Starts a [task](#tasks): reading an uploaded file, or fitting a surface to a scan. Or cancels it. |
 | `GET /api/v1/projects/{id}/parts/{part}/selection?revision=` | The selected triangles of a part as a mesh, at most 400 000. |

@@ -892,10 +892,16 @@ def to_command(action: _Action, project: str, store: Store, state: dict) -> tupl
     raise ApiError(400, "unknown_action", "Unknown action")
 
 
-def follow_up(action: _Action) -> list[dict]:
+def follow_up(action: _Action | _Task) -> list[dict]:
     """Commands that become one step of the history with that of the action."""
     if isinstance(action, ThickenSurface):
         return [{"name": "part.set_visible", "params": {"id": action.part, "visible": False}}]
+    if isinstance(action, FitSurface) and action.kind == "smooth":
+        # As in the desktop application: the scan would cover the surface.
+        return [
+            {"name": "selection.clear", "params": {"id": action.part}},
+            {"name": "part.set_visible", "params": {"id": action.part, "visible": False}},
+        ]
     return []
 
 

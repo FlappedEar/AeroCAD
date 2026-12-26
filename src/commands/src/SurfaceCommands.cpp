@@ -168,7 +168,7 @@ const cad::SketchResult& sketchOf(const cad::Design& d, const Json& params)
     const auto sketchId = params.at("sketch").get<cad::FeatureId>();
     const auto it = d.sketches().find(sketchId);
     if (it == d.sketches().end())
-        throw CommandError("No sketch " + std::to_string(sketchId) + " before this step of the timeline");
+        throw CommandError(d.missingSketch(sketchId));
     return it->second;
 }
 
@@ -884,8 +884,9 @@ cad::FeatureEvaluator::Output finOnSurface(const model::Document& doc, const cad
         }
         fitReport["withinTolerance"] = within;
     };
-    // One fin at a placement, its root fillet as big as fits (up to rootFillet).
-    auto makeFin = [&](const Placement& at, double& appliedFillet) {
+    // One fin at a placement, its root fillet as big as fits (up to rootFillet). `outside`: it stands
+    // on the side that the sketch faces.
+    auto makeFin = [&](const Placement& at, double& appliedFillet, bool& outside) {
         Json lastFit; // fit under the most recent build attempt of this fin
         const geometry::Plane& plane = at.plane;
         // Outward: the sketch X axis for a sketch made across the surface.
@@ -940,7 +941,7 @@ cad::FeatureEvaluator::Output finOnSurface(const model::Document& doc, const cad
         auto build = [&](double fillet) {
             lastFit = nullptr;
             auto finOn = [&](const geometry::Shape& surface) {
-                return geometry::finOnSurface(surface, at.outlines, plane.normal, thickness, outward, fillet);
+                return geometry::finOnSurface(surface, at.outlines, plane.normal, thickness, outward, fillet, &outside);
             };
             geometry::Shape solid;
             try {
@@ -1011,20 +1012,24 @@ cad::FeatureEvaluator::Output finOnSurface(const model::Document& doc, const cad
     std::vector<double> fillets;
     for (std::size_t k = 0; k < placements.size(); ++k) {
         double applied = 0.0;
+        const bool mirroredFin = !mirrorReport.is_null() && k >= placements.size() / 2;
+        const std::size_t n = mirroredFin ? k - placements.size() / 2 : k;
+        const std::string name =
+            (count == 1 ? baseName : baseName + " " + std::to_string(n + 1)) + (mirroredFin ? " (mirror)" : "");
         try {
-            const bool mirroredFin = !mirrorReport.is_null() && k >= placements.size() / 2;
-            const std::size_t n = mirroredFin ? k - placements.size() / 2 : k;
-            std::string name = count == 1 ? baseName : baseName + " " + std::to_string(n + 1);
-            if (!mirrorReport.is_null())
-                name += mirroredFin ? " (mirror)" : "";
-            fins.emplace_back(makeFin(placements[k], applied), name);
+            bool outside = true;
+            fins.emplace_back(makeFin(placements[k], applied, outside), name);
+            // Only a sketch made across the surface tells which side is the outside.
+            if (!outside && on.value("across", false))
+                warnings.push_back(name + " lies behind the surface, because more of its outline is drawn there. "
+                                          "Draw more of it outside, and its root only a little below the surface line");
             // Each fin keeps its id when the count changes or a fin before it fails:
             // its place in the stack, mirrored fins from slot 1000.
             bodySlots.push_back(static_cast<unsigned>(mirroredFin ? kMirrorSlot + n : n));
         } catch (const CommandError& e) {
             if (k == 0)
                 throw;
-            warnings.push_back("Fin " + std::to_string(k + 1) + " was not made: " + e.what());
+            warnings.push_back(name + " was not made: " + e.what());
             continue;
         }
         fillets.push_back(applied);

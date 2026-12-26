@@ -125,7 +125,7 @@ export function Viewport(props: {
       };
       try {
         for (const level of levels(part, full, drawn)) {
-          const mesh = await fetchMesh(project.id, part.id, current.current.project.revision, level, abort.signal, progress);
+          const mesh = await fetchMesh(project.id, part.id, part.geometry, level, abort.signal, progress);
           if (abort.signal.aborted) return;
           const now = current.current.project.parts.find((p) => p.id === part.id);
           scene!.setPart(part.id, mesh, now?.color ?? "", ["sketch", "plane", "axis"].includes(part.kind));

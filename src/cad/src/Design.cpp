@@ -213,6 +213,13 @@ const Feature* Design::feature(FeatureId id) const
     return it == m_state.features.end() ? nullptr : &*it;
 }
 
+std::string Design::missingSketch(FeatureId id) const
+{
+    const Feature* sketch = feature(id);
+    return sketch != nullptr ? sketch->name + " is not available at this point of the timeline"
+                             : "The sketch it was made from is no longer in the project";
+}
+
 FeatureId Design::owningFeature(FeatureId id) const
 {
     return feature(id) == nullptr && feature(featureOfBody(id)) != nullptr ? featureOfBody(id) : id;
@@ -4137,7 +4144,7 @@ void Design::evaluateFeature(const Feature& f)
         const FeatureId sid = required(p, "sketch").get<FeatureId>();
         auto it = m_sketches.find(sid);
         if (it == m_sketches.end())
-            throw DesignError("No sketch " + std::to_string(sid) + " at this point of the timeline");
+            throw DesignError(missingSketch(sid));
         SketchResult& sk = it->second;
         sketchOut = &sk;
         const auto& all = sk.geometry.profiles;
@@ -4253,7 +4260,7 @@ void Design::evaluateFeature(const Feature& f)
         const FeatureId pid = required(path, "sketch").get<FeatureId>();
         auto it = m_sketches.find(pid);
         if (it == m_sketches.end())
-            throw DesignError("No path sketch " + std::to_string(pid) + " at this point of the timeline");
+            throw DesignError(missingSketch(pid));
         std::vector<SketchCurve> curves;
         if (has(path, "curves")) {
             for (const auto& i : path.at("curves")) {
@@ -5148,7 +5155,7 @@ void Design::evaluateFeature(const Feature& f)
             }
             auto it = m_sketches.find(sid);
             if (it == m_sketches.end())
-                throw DesignError("No sketch " + std::to_string(sid) + " at this point of the timeline");
+                throw DesignError(missingSketch(sid));
             const auto& profs = it->second.geometry.profiles;
             if (profs.empty()) {
                 // Fusion: a sketch point can end a loft. A sketch of one point (and no profile) is that point.
@@ -5276,7 +5283,7 @@ void Design::evaluateFeature(const Feature& f)
             const FeatureId sid = p.at("sketch").get<FeatureId>();
             auto it = m_sketches.find(sid);
             if (it == m_sketches.end())
-                throw DesignError("No sketch " + std::to_string(sid) + " at this point of the timeline");
+                throw DesignError(missingSketch(sid));
             SketchResult& sk = it->second;
             if (p.value("deletedSketchPoints", false))
                 throw DesignError("Some sketch points of this hole were deleted; edit the hole to pick them again");
@@ -5678,7 +5685,7 @@ void Design::evaluateExternal(const Feature& f, const FeatureEvaluator& ev)
         const auto sid = f.params.at("sketch").get<FeatureId>();
         auto it = m_sketches.find(sid);
         if (it == m_sketches.end())
-            throw DesignError("No sketch " + std::to_string(sid) + " at this point of the timeline");
+            throw DesignError(missingSketch(sid));
         it->second.consumed = true;
         const auto& pl = it->second.plane;
         char buf[256];

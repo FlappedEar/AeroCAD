@@ -666,12 +666,12 @@ async function receive(response: Response, onProgress: (received: number, total:
 export async function fetchMesh(
   id: string,
   part: number,
-  revision: number,
+  geometry: string,
   lod: number,
   signal: AbortSignal,
   onProgress: (received: number, total: number) => void,
 ): Promise<Mesh> {
-  const response = await call("GET", `/projects/${id}/parts/${part}/mesh?revision=${revision}&lod=${lod}`, undefined, signal);
+  const response = await call("GET", `/projects/${id}/parts/${part}/mesh?geometry=${geometry}&lod=${lod}`, undefined, signal);
   return decodeMesh(await receive(response, onProgress));
 }
 

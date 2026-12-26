@@ -588,7 +588,7 @@ Shape trimSurface(const Shape& surface, const std::vector<Shape>& outlines, cons
 }
 
 Shape finOnSurface(const Shape& surface, const std::vector<Shape>& outlines, const core::Vec3& normal,
-                   double thickness, const core::Vec3& outward, double rootFillet)
+                   double thickness, const core::Vec3& outward, double rootFillet, bool* outside)
 {
     TopoDS_Shape s = occt(surface);
     requireSurface(s);
@@ -703,6 +703,8 @@ Shape finOnSurface(const Shape& surface, const std::vector<Shape>& outlines, con
             throw OffsetError("The fin outline does not reach through the surface; draw its root a little into the "
                               "surface (past the surface line in the sketch)");
         const bool alongOut = drawnSide != 0.0 || centroidSide != 0.0 ? drawnAbove : volume[0] >= volume[1];
+        if (outside != nullptr)
+            *outside = alongOut;
         const std::vector<TopoDS_Shape>& kept = alongOut ? sides[0] : sides[1];
         TopoDS_Shape result;
         if (rootFillet > 0.0) {

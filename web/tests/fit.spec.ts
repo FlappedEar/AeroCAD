@@ -44,9 +44,11 @@ test("a smooth surface follows the selected area, and undo takes it back", async
   await expect(part(app)).toHaveText(["dome_scan"]);
   await app.keyboard.press("ControlOrMeta+z");
   await expect(part(app)).toHaveCount(2);
-  for (let step = 0; step < 3; ++step) await app.keyboard.press("ControlOrMeta+z");
+  // The surface, the hidden scan and the cleared selection are one step.
+  await app.keyboard.press("ControlOrMeta+z");
   await expect(part(app)).toHaveCount(1);
   await shown(app, 9375);
+  await expect(viewport(app)).not.toHaveAttribute("data-area", "0");
 });
 
 test("a surface is offset and becomes a solid, one step each", async ({ app }) => {

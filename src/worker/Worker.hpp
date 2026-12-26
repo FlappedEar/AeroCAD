@@ -55,11 +55,12 @@ inline constexpr int kProtocolVersion = 15;
 ///   {id, op: "selection", part, maxTriangles}   the selected triangles of a part as a MeshBuffer
 ///   {id, op: "begin", name, params}             starts document.import, surface.fit_selection,
 ///                                               surface.fit_regions or document.export_check on a thread
-///   {id, op: "poll"}, {id, op: "cancel"}, {id, op: "finish"}
+///   {id, op: "poll"}, {id, op: "cancel"}, {id, op: "finish", then?}
 ///
 /// Such a task reads its file, or the scan as it is now, while other requests are answered. Nothing
 /// changes until `finish`, and a fit changes nothing either when the scan, its selection or the options
-/// are no longer those that were fitted. `finish` of an export check returns its report on the parts as
+/// are no longer those that were fitted. `then`, as of `execute`, are commands that become one step
+/// of the history with it. `finish` of an export check returns its report on the parts as
 /// they were at `begin`, and changes nothing. One task at a time.
 ///
 /// `selection.pick_region` and `selection.brush` also take `view` (as selection.lasso), `path` (points
@@ -148,7 +149,7 @@ private:
 
     [[nodiscard]] nlohmann::json begin(const std::string& name, const nlohmann::json& params);
     [[nodiscard]] nlohmann::json poll() const;
-    [[nodiscard]] nlohmann::json finish();
+    [[nodiscard]] nlohmann::json finish(const nlohmann::json& then);
     void endTask();
 
     [[nodiscard]] nlohmann::json run(const std::string& name, nlohmann::json params);

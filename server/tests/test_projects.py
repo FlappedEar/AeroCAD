@@ -600,6 +600,37 @@ def test_mesh_levels_caching_and_stale_revisions(api):
     assert error(api.http.get(url, params={"revision": 4})) == (404, "not_found")
 
 
+def test_a_smooth_surface_replaces_the_view_of_its_scan_in_one_step(start):
+    """Also when the browser that asked for it is gone."""
+    api = start()
+    state = api.with_scan()
+    id, scan = state["id"], state["parts"][0]["id"]
+    before = api.ok(api.command(id, 1, action="select_brush", view=FROM_ABOVE, path=[[0.5, 0.5]], radius=15.0))
+    api.ok(begin(api, id, 2, kind="smooth", part=scan, tolerance=0.5, method="plane"))
+    fitted = ended(api, id)
+    assert [(p["visible"], p["selection"]) for p in fitted["parts"]] == [(False, None), (True, None)]
+    assert fitted["task"]["result"]["withinTolerance"] is True
+    undone = api.ok(api.command(id, fitted["revision"], action="undo"))["project"]
+    assert undone["parts"] == before["project"]["parts"] and undone["parts"][0]["selection"]
+
+
+def test_a_mesh_has_the_same_address_when_its_geometry_comes_back(api):
+    state = api.with_scan()
+    id, part = state["id"], state["parts"][0]
+    url = f"/api/v1/projects/{id}/parts/{part['id']}/mesh"
+    before = {"geometry": part["geometry"], "lod": 2}
+    first = api.http.get(url, params=before)
+    assert first.content == api.http.get(url, params={"revision": 1, "lod": 2}).content
+    moved = api.ok(api.command(id, 1, action="place", part=part["id"], onFloor=True))["project"]["parts"][0]
+    assert moved["geometry"] != part["geometry"]
+    assert error(api.http.get(url, params=before)) == (409, "stale_revision")
+    api.ok(api.command(id, 2, action="undo"))
+    known = {"If-None-Match": first.headers["etag"]}
+    assert api.http.get(url, params=before, headers=known).status_code == 304
+    for unclear in ({}, before | {"revision": 3}):
+        assert error(api.http.get(url, params=unclear)) == (422, "invalid_request")
+
+
 def test_part_actions_are_one_undo_step_each(start):
     api = start()
     state = api.with_scan()

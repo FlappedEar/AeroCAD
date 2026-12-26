@@ -202,7 +202,7 @@ dd { text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-n
   display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px; font-size: 11px;
   background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
 }
-.chip button { height: 22px; font-size: 11px; }
+.chip button { height: 22px; font-size: 11px; white-space: nowrap; }
 
 .navigation {
   position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 3px;

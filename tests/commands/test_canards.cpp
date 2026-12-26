@@ -187,6 +187,36 @@ TEST_CASE("A stacked pair of canards in one go, each root on the skin, one undo"
     CHECK(scene.session.document().parts().size() == parts - 2);
 }
 
+TEST_CASE("A fin that is drawn mostly behind the surface is made there, and says so", "[commands][fit][canard]")
+{
+    BumperScene scene;
+    const core::Vec3 p = scene.bumper.onCorner(35.0, 110.0);
+    const auto line = [](double x0, double y0, double x1, double y1) {
+        return Json{{"type", "line"}, {"start", {x0, y0}}, {"end", {x1, y1}}};
+    };
+    const auto sketch = scene.session.execute(
+        "sketch.create", {{"surface", {{"part", scene.scanId}, {"point", {p.x, p.y, p.z}}, {"across", true}, {"angle", 12.0}}},
+                          {"curves", Json::array({line(-49, -40, 6, -5), line(6, -5, 6, 15), line(6, 15, -49, 40),
+                                                  line(-49, 40, -49, -40)})}});
+    INFO(sketch.toJson().dump());
+    REQUIRE(sketch.ok);
+    const auto behind =
+        scene.session.execute("surface.fin_from_sketch", {{"sketch", sketch.data.at("id")}, {"thickness", 3.0}});
+    INFO(behind.toJson().dump());
+    REQUIRE(behind.ok);
+    double deepest = 0, nearest = 0;
+    scene.rootOnSkin(scene.part(behind.data), deepest, nearest);
+    CHECK(deepest < -20.0);
+    REQUIRE(behind.data.at("warnings").size() >= 1);
+    CHECK(behind.data.at("warnings").at(0).get<std::string>().find("lies behind the surface") != std::string::npos);
+
+    // A step whose sketch is gone, or comes later, is told by its name.
+    const auto feature = behind.data.at("feature").get<cad::FeatureId>();
+    const auto early = scene.session.execute("timeline.move_feature", {{"id", feature}, {"position", 0}});
+    CHECK_FALSE(early.ok);
+    CHECK(early.error.find(sketch.data.at("name").get<std::string>() + " is not available at this point of the timeline") != std::string::npos);
+}
+
 TEST_CASE("The centre plane of a scanned bumper is found, also turned and moved", "[canard][symmetry]")
 {
     const testing::SyntheticBumper bumper;

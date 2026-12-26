@@ -655,7 +655,7 @@ class Sessions:
                             report = await worker.request("finish")
                             end = {"state": "finished", "result": self._approval(s, task, report)}
                             return
-                        data, failure = await self._change(s, worker, "finish")
+                        data, failure = await self._change(s, worker, "finish", then=follow_up(task))
                         if failure:
                             raise failure
                         s.finished = s.revision
@@ -753,15 +753,17 @@ class Sessions:
         return {"parts": len(parts), "triangles": sum(p["triangles"] for p in parts)}
 
     async def mesh(
-        self, project: str, part: int, revision: int, level: int, known: str
+        self, project: str, part: int, revision: int | None, level: int, known: str, wanted: str = ""
     ) -> tuple[str, dict, bytes] | tuple[str, None, None]:
-        """The mesh as ETag, layout and buffer; only the ETag when the browser has it (`known`)."""
+        """The mesh as ETag, layout and buffer; only the ETag when the browser has it (`known`). Asked for
+        by a revision, or by its geometry (`wanted`): then its address stays the same, and a browser that
+        comes back to a geometry, for example by undo, still has it."""
         async with self.locked(project) as s:
             worker = await self.ready(s)
             if part not in s.changed_at:
                 raise not_found("Part")
             geometry, since = s.changed_at[part]
-            if not since <= revision <= s.revision:
+            if geometry != wanted if wanted else not since <= revision <= s.revision:
                 raise ApiError(409, "stale_revision", "The part has changed", revision=s.revision)
             tag = f'"{geometry}-{level}-{PROTOCOL}"'  # a new format is a new answer
             if known == tag:

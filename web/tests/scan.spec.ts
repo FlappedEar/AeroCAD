@@ -122,3 +122,20 @@ test("scales and orients a scan with picked points", async ({ app }) => {
   await expect(panel.getByRole("status")).toHaveText("Centred, resting on the floor (Z = 0).");
   await expect(app.getByRole("button", { name: "Undo" })).toHaveAttribute("title", /Undo Place dome_scan/);
 });
+
+test("undo shows the scan from before without sending it again", async ({ app }) => {
+  await createWithScan(app, "Again");
+  const meshes = () => app.evaluate(() => performance.getEntriesByType("resource")
+    .filter((e) => e.name.includes("/mesh?")).map((e) => (e as PerformanceResourceTiming).transferSize));
+  await expect(app.getByTestId("viewport")).toHaveAttribute("data-loading", "0");
+  const [first] = await meshes();
+  expect(first).toBeGreaterThan(10_000);
+  await part(app).click();
+  await app.getByRole("button", { name: "Scan tools" }).click();
+  await app.getByRole("button", { name: "Place on floor" }).click();
+  await expect.poll(async () => (await meshes()).length).toBe(2);
+  await app.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(async () => (await meshes()).length).toBe(3);
+  await shown(app, 9375);
+  expect((await meshes())[2]).toBeLessThan(2000);
+});

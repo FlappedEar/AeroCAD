@@ -210,7 +210,7 @@ export function DrawSketch({ project, id, section, view, onRun, onExtrude, onClo
   useEffect(() => {
     if (plane === "null") return;
     const part = project.parts.find((p) => p.sketch === id);
-    let bounds = part?.bounds ?? null;
+    let bounds = part?.bounds ?? project.bounds;
     if (sketch?.over && !sketch.curves.length && project.bounds) {
       // Around the click, or all of it: what is drawn has to follow the shape there.
       const { point } = sketch.over;

@@ -54,10 +54,12 @@ enum class ThickenSide {
 /// With `rootFillet` > 0 the fin flares into the surface with a concave fillet of that
 /// radius (mm) all round its root, tangent to the surface: a stronger joint and a bigger
 /// face to glue a printed fin on; the root face still lies exactly on the surface.
+/// `outside` (optional) tells whether the kept side is the one `outward` points to.
 /// Throws OffsetError when the outline does not reach through the surface, or the fillet
 /// does not fit (a radius too big for the fin or the surface around it).
 [[nodiscard]] Shape finOnSurface(const Shape& surface, const std::vector<Shape>& outlines, const core::Vec3& normal,
-                                 double thickness, const core::Vec3& outward, double rootFillet = 0.0);
+                                 double thickness, const core::Vec3& outward, double rootFillet = 0.0,
+                                 bool* outside = nullptr);
 
 /// Cuts a solid with a surface (face or shell, e.g. a surface fitted to a scan) and keeps
 /// what lies on one side of it: `keepFront` keeps the side the surface normal points to

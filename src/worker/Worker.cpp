@@ -282,7 +282,7 @@ Json Worker::poll() const
 
 /// Runs the command with the result that was computed for it, so it is one ordinary step of the
 /// history. It never computes again here: that would keep every other request waiting.
-Json Worker::finish()
+Json Worker::finish(const Json& then)
 {
     if (!m_task)
         throw std::runtime_error("No task is running");
@@ -314,7 +314,7 @@ Json Worker::finish()
         m_session.importStage().clear();
     };
     try {
-        Json data = run(task->command, task->params);
+        Json data = runTogether({{"name", task->command}, {"params", task->params}, {"then", then}});
         unstage();
         return data;
     } catch (...) {
@@ -1593,7 +1593,7 @@ Frame Worker::answer(const Json& r)
         if (m_task)
             m_task->cancel = true;
     } else if (op == "finish") {
-        response.header["data"] = finish();
+        response.header["data"] = finish(r.value("then", Json::array()));
     } else if (op == "planRun") {
         Json params = r.at("params");
         params["checkEngine"] = false;

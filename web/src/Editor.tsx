@@ -335,20 +335,13 @@ export function Editor({ id, leave, onLoggedOut }: {
       try {
         const ended = await work(order);
         if (!ended) return setNotice({ text: "The surface fit was lost: the server was restarted.", kind: "error" });
-        if (ended.state === "finished" && ended.kind !== "export_check") {
-          setSelected(ended.result!.id);
-          // As in the desktop application: the scan would cover the surface.
-          if (order.kind === "smooth") {
-            await run({ action: "clear_selection", part: order.part });
-            await run({ action: "set_visible", part: order.part, visible: false });
-          }
-        }
+        if (ended.state === "finished" && ended.kind !== "export_check") setSelected(ended.result!.id);
         setNotice(outcome(ended));
       } catch (e) {
         fail(e);
       }
     },
-    [work, run, fail, clearNotice],
+    [work, fail, clearNotice],
   );
 
   const tell = useCallback((text: string, kind: Notice["kind"]) => setNotice({ text, kind }), []);

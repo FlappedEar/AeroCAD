@@ -162,7 +162,7 @@ export function TunnelPreview({ project, plan, close }: { project: Project; plan
         group.add(new T.ArrowHelper(dir, at, length * 0.15, 0x48f5d6, length * 0.04, length * 0.015));
       }
       for (const member of plan.members) {
-        const data = await fetchMesh(project.id, member.id, project.revision, 2, abort.signal, () => {});
+        const data = await fetchMesh(project.id, member.id, member.geometry, 2, abort.signal, () => {});
         if (abort.signal.aborted) return;
         const geo = geometry(data.positions, data.indices);
         geo.computeVertexNormals();

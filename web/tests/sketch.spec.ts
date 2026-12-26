@@ -375,6 +375,47 @@ test("a sketch lies over a scan or a curved body, and stands across the scan for
   await expect(profiles(app)).toHaveText("1");
 });
 
+test("a sketch on a plane shows all of a big part, and lies visibly on a scan", async ({ app }) => {
+  await createWithScan(app, "Frame");
+  await sketchOn(app, "XY");
+  const state = async () => (await app.request.get(`/api/v1/projects/${app.url().split("/").pop()}`)).json();
+  const { size, min, max } = (await state()).bounds;
+  const box = (await view(app).boundingBox())!;
+  for (const [u, v] of [[min[0], min[1]], [max[0], max[1]]] as const) {
+    const [x, y] = await pixel(app, u, v);
+    expect(x > box.x && x < box.x + box.width && y > box.y && y < box.y + box.height, `${u}, ${v} of ${size} is in view`).toBe(true);
+  }
+  await panel(app, "Sketch").getByRole("button", { name: "Finish sketch" }).click();
+
+  // Its lines are drawn over the scan that they were projected onto.
+  await open(app, "Create", "Sketch");
+  await app.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(curves(app)).toHaveText("0");
+  await still(app);
+  await tool(app, "Rectangle").click();
+  await click(app, [-30, -20], [30, 20]);
+  await expect(curves(app)).toHaveText("4");
+  await panel(app, "Sketch").getByRole("button", { name: "Finish sketch" }).click();
+  await expect(view(app)).toHaveAttribute("data-loading", "0");
+  await still(app);
+  const at = async () => (await view(app).screenshot()).toString("base64");
+  const drawn = await at();
+  await app.getByRole("button", { name: "Hide Sketch2", exact: true }).click();
+  await expect(async () => expect(await at()).not.toBe(drawn)).toPass();
+  const share = await app.evaluate(async ([a, b]) => {
+    const pixels = await Promise.all([a, b].map(async (data) => {
+      const image = await createImageBitmap(new Blob([Uint8Array.from(atob(data!), (c) => c.charCodeAt(0))], { type: "image/png" }));
+      const canvas = new OffscreenCanvas(image.width, image.height).getContext("2d")!;
+      canvas.drawImage(image, 0, 0);
+      return canvas.getImageData(0, 0, image.width, image.height).data;
+    }));
+    let changed = 0;
+    for (let i = 0; i < pixels[0]!.length; i += 4) changed += Math.abs(pixels[0]![i]! - pixels[1]![i]!) > 12 ? 1 : 0;
+    return changed;
+  }, [drawn, await at()]);
+  expect(share, "pixels that the sketch covers").toBeGreaterThan(400);
+});
+
 test("closed areas are extruded and revolved, and the sketch is edited without them", async ({ app }) => {
   await create(app, "Solids");
   await sketchOn(app, "XY");

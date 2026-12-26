@@ -189,6 +189,8 @@ public:
 
     [[nodiscard]] const std::vector<Feature>& features() const { return m_state.features; }
     [[nodiscard]] const Feature* feature(FeatureId id) const;
+    /// Why a sketch that a feature needs cannot be used, with its name: users never see the ids.
+    [[nodiscard]] std::string missingSketch(FeatureId id) const;
     /// The feature an id stands for: the id itself, or the feature that made the body when it
     /// is the id of a second or later body (extraBodyId). Unknown ids come back unchanged.
     [[nodiscard]] FeatureId owningFeature(FeatureId id) const;
