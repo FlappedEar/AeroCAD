@@ -770,13 +770,23 @@ cad::FeatureEvaluator::Output finOnSurface(const model::Document& doc, const cad
             q.outlines.push_back(geometry::translated(o, offset));
         return q;
     };
+    // The scan's index for one direction. Every fin of a stack and every try of a smaller
+    // fillet looks along the same direction, and on a scan of millions of triangles
+    // building the index takes longer than fitting the skin.
+    std::vector<std::unique_ptr<const core::MeshProjector>> projectors;
+    auto projectorAlong = [&](const core::TriangleMesh& mesh, const core::Vec3& outward) -> const core::MeshProjector& {
+        for (const auto& p : projectors)
+            if (&p->mesh() == &mesh && (p->outward() - outward).length() < 1e-12)
+                return *p;
+        projectors.push_back(std::make_unique<const core::MeshProjector>(mesh, outward));
+        return *projectors.back();
+    };
     // The plane's origin moved along its X axis (outward) onto the skin under it,
     // so the root reaches into the surface as drawn.
     auto onSkin = [&](const Placement& p, const std::string& what) {
         if (!scanPart->mesh || scanPart->mesh->triangleCount() == 0)
             return p;
-        const core::MeshProjector projector(*scanPart->mesh, p.plane.xDir);
-        const auto hit = projector.drop(p.plane.origin);
+        const auto hit = projectorAlong(*scanPart->mesh, p.plane.xDir).drop(p.plane.origin);
         if (!hit) {
             warnings.push_back(what + ": no surface under its root (a hole, or past the scan's edge); "
                                "it was left where it was placed");
@@ -940,9 +950,8 @@ cad::FeatureEvaluator::Output finOnSurface(const model::Document& doc, const cad
             geometry::DrapeFitOptions options;
             options.tolerance = tolerance;
             try {
-                const core::MeshProjector projector(*scan.mesh, plane.xDir);
                 geometry::DrapeFitReport rep;
-                auto face = geometry::skinOnScan(projector, area, &rep, options);
+                auto face = geometry::skinOnScan(projectorAlong(*scan.mesh, plane.xDir), area, &rep, options);
                 lastFit = {{"part", scan.id},
                            {"method", "draped"},
                            {"maxDeviation", rep.maxDeviation},
