@@ -639,9 +639,11 @@ ENTRYPOINT ["/bin/bash","-c"]
             cases = [("225-65", 10.12, "--fixed-steps --steps 100 --wake")]
         if series == "naca-domain":
             # Use the same normal rows as the original 225x65 trim controls.
-            fixed = "--fixed-steps --steps 3200 --wake --stride-j 4"
+            # The last two fifths on the untrimmed 897x65 grid still disagreed
+            # at 3,200. Use the same increased budget for every control.
+            fixed = "--fixed-steps --steps 4800 --wake --stride-j 4"
             cases = [("897-257", 10.12, fixed + option)
-                     for option in (" --trim 16", " --trim 32", " --reynolds 5950000")]
+                     for option in ("", " --trim 16", " --trim 32", " --reynolds 5950000")]
 
         if series == "naca-closure":
             fixed = "--fixed-steps --steps 3200 --wake --low-re"
@@ -650,12 +652,13 @@ ENTRYPOINT ["/bin/bash","-c"]
             cases += [("897-257", 10.12, fixed + " --stride-j 4")]
             cases += [("225-65", angle, fixed + " --model sa") for angle in (4.04, 10.12)]
         concurrent_runs = series in ("naca-chord", "naca-domain", "naca-closure")
+        memory = "2g" if series == "naca-domain" else "3g"
 
         def execute(case):
             size, angle, options = case
             path = job.work / ("n0012_" + size + ".p2dfmt")
             proc = sp.run(["docker", "run", "--rm", "--label", "aerolab=" + job.key, "--network", "none",
-                           "--cpus", "1" if concurrent_runs else "2", "--memory", "3g", "--pids-limit", "384",
+                           "--cpus", "1" if concurrent_runs else "2", "--memory", memory, "--pids-limit", "384",
                            "-v", f"{path}:/tmp/{path.name}:ro", tag,
                            "source /usr/lib/openfoam/openfoam2506/etc/bashrc > /dev/null && "
                            f"python3 naca.py {path.name} --angle {angle} {options}"],
@@ -664,9 +667,9 @@ ENTRYPOINT ["/bin/bash","-c"]
             return proc
 
         # All C-grid solves are serial. Keep one queue slot. For the larger
-        # family cap aggregate resources at three CPUs and nine GiB. Serialize
+        # family cap aggregate resources at four CPUs and nine GiB. Serialize
         # complete log records, even if a neighbouring case fails.
-        workers = min(3, job.state["jobs"]) if concurrent_runs else 1
+        workers = min(4 if series == "naca-domain" else 3, job.state["jobs"]) if concurrent_runs else 1
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
             requests = {pool.submit(execute, case): case for case in cases}
             failures = []
