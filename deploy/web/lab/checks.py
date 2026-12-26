@@ -534,6 +534,14 @@ def naca_study(job, src, series):
             data = response.read(256 * 1024**2)
         require(len(data) < 256 * 1024**2, "Unexpected NASA archive size")
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            if series == "naca-wake":
+                # Inventory the next finer public input for a separate, pinned study.
+                for entry in archive.infolist():
+                    if entry.filename.split("/")[-1] in ("n0012_897-257.p2dfmt.gz", "n0012_897-257.p2dfmt"):
+                        with archive.open(entry) as raw:
+                            stream = gzip.GzipFile(fileobj=raw) if entry.filename.endswith(".gz") else raw
+                            fine = stream.read(16 * 1024**2)
+                            print("GMK-TMR-INPUT", entry.filename, len(fine), hashlib.sha256(fine).hexdigest())
             for size in ("113-33", "225-65", "449-129"):
                 name = "n0012_" + size + ".p2dfmt"
                 entry = name + (".gz" if size == "449-129" else "")
@@ -577,6 +585,10 @@ ENTRYPOINT ["/bin/bash","-c"]
             fixed = "--fixed-steps --steps 3200"
             cases = [("225-65", 10.12, fixed + " --trim " + str(trim)) for trim in (4, 8, 0)]
             cases += [("449-129", 10.12, fixed + " --stride-j 2")]
+        if series == "naca-wake":
+            fixed = "--fixed-steps --steps 3200 --wake"
+            cases = [("225-65", 10.12, fixed), ("449-129", 10.12, fixed + " --stride-j 2"),
+                     ("449-129", 10.12, fixed + " --stride-j 2 --low-re")]
         for size, angle, options in cases:
             print("GMK-NACA-INPUT", size, angle, options, flush=True)
             path = job.work / ("n0012_" + size + ".p2dfmt")

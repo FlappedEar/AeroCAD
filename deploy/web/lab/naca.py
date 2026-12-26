@@ -34,7 +34,21 @@ def write(name, body, kind="dictionary"):
                  p.name + ";\n}\n" + body + "\n")
 
 
-def grid(path, trim, stride_j):
+def wake_spacing(x, y):
+    """Spread first rows downstream only. Leave the sharp edge and every foil vertex fixed.
+
+    Near the cut, increase spacing proportionally to streamwise distance, so
+    wake aspect ratios no longer grow like dx / first-wall-spacing. Fade the
+    displacement away from the wake. Lengths are in chords.
+    """
+    distance = max(x - 1, 0)
+    if not distance:
+        return x, y
+    offset = 0.001 * distance * math.asinh(y / 4e-6) / (1 + (y / (0.1 * x))**2)
+    return x, y + offset
+
+
+def grid(path, trim, stride_j, redistribute):
     raw = path.read_bytes()
     data = raw.split()
     blocks, ni, nj = map(int, data[:3])
@@ -51,8 +65,11 @@ def grid(path, trim, stride_j):
         raise ValueError("Invalid C-grid subset")
     xy = [xy[j * ni + i] for j in range(0, nj - trim, stride_j) for i in range(trim, ni - trim)]
     ni, nj, wake = ni - 2*trim, (nj - 1 - trim)//stride_j + 1, wake - trim
+    if redistribute:
+        xy[ni:-ni] = [wake_spacing(x, y) for x, y in xy[ni:-ni]]
     xs, ys = zip(*xy)
-    details = dict(ni=ni, nj=nj, trim=trim, strideJ=stride_j, x=[min(xs), max(xs)], y=[min(ys), max(ys)],
+    details = dict(ni=ni, nj=nj, trim=trim, strideJ=stride_j, wake=redistribute,
+                   x=[min(xs), max(xs)], y=[min(ys), max(ys)],
                    exit=xy[0][0], firstRow=math.dist(xy[ni//2], xy[ni//2+ni]))
     print("GMK-GRID", json.dumps(details), flush=True)
     indices, points = [], []
@@ -266,9 +283,9 @@ def execute(binary):
     return output
 
 
-def solve(path, angle, steps, fixed_steps, low_re, reynolds, trim, stride_j):
+def solve(path, angle, steps, fixed_steps, low_re, reynolds, trim, stride_j, redistribute):
     started = time.monotonic()
-    cells, flagged_cells, geometry = grid(path, trim, stride_j)
+    cells, flagged_cells, geometry = grid(path, trim, stride_j, redistribute)
     case(angle, steps, fixed_steps, low_re, reynolds)
     check = execute("checkMesh")
     print(check[-850:], flush=True)
@@ -345,7 +362,8 @@ def solve(path, angle, steps, fixed_steps, low_re, reynolds, trim, stride_j):
     result["yPlus"] = list(map(float, next(row.split()[-3:] for row in reversed(wall.splitlines())
                                           if "foil" in row)))
     result.update(flagLocations=locations, reynolds=reynolds, fixedSteps=fixed_steps, lowReWall=low_re,
-                  meshDetail=[line.strip() for line in check.splitlines() if "non-orthog" in line.lower()])
+                  meshDetail=[line.strip() for line in check.splitlines()
+                              if re.search("non-orthog|aspect ratio|skewness", line, re.I)])
     result["geometry"] = geometry
     result["windows"] = [{field: statistics.mean(row[header.index(field)] for row in data[i-100:i])
                           for field in ("Cl", "Cd")} for i in range(100, len(data)+1, 100)]
@@ -366,6 +384,7 @@ if __name__ == "__main__":
     parser.add_argument("--fixed-steps", action="store_true")
     parser.add_argument("--low-re", action="store_true")
     parser.add_argument("--trim", type=int, choices=(0, 4, 8), default=0)
+    parser.add_argument("--wake", action="store_true")
     parser.add_argument("--stride-j", type=int, choices=(1, 2), default=1)
     args = parser.parse_args()
     if os.environ.get("WM_PROJECT_VERSION") != "v2506":
@@ -374,4 +393,4 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as work:
         os.chdir(work)
         solve(source, args.angle, args.steps, args.fixed_steps, args.low_re, args.reynolds,
-              args.trim, args.stride_j)
+              args.trim, args.stride_j, args.wake)
