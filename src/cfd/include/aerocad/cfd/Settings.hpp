@@ -80,6 +80,7 @@ struct Settings {
     MeshLevel mesh = MeshLevel::Coarse;
     /// Maximum solver iterations (the solver stops earlier when the residuals converge).
     int iterations = 0; ///< 0 = preset default for the mesh level.
+    bool fixedIterations = false; ///< Diagnostic control. Disable both early stops.
     /// Adds a no-slip floor below the geometry (road / tunnel floor). Off: the part is in
     /// free air.
     bool ground = false;

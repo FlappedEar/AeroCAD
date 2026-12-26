@@ -134,6 +134,7 @@ test("Surface keeps the Medium tunnel when previewed on a real model", async ({ 
   const mesh = app.locator("select[name=mesh]");
   for (const level of ["medium", "surface"]) {
     await mesh.selectOption(level);
+    await app.getByLabel("Use all iterations").setChecked(level === "surface");
     await expect(app.locator("input[name=iterations]")).toHaveAttribute("placeholder", "500");
     if (level === "surface") await expect(app.getByText(/Surface halves/)).toBeVisible();
     await app.getByRole("button", { name: "Preview domain" }).click();
@@ -141,6 +142,7 @@ test("Surface keeps the Medium tunnel when previewed on a real model", async ({ 
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText("Re (Lref) 2784000");
     await expect(dialog).toContainText("Dynamic pressure 964 Pa");
+    await expect(dialog).toContainText(level === "surface" ? "fixed budget of 500 iterations" : "up to 500 iterations");
     await dialog.getByRole("button", { name: "Close", exact: true }).click();
   }
 });
@@ -164,14 +166,15 @@ test("A/B reports show iteration and refinement sensitivity and exclude a change
       settings: { ...settings, mesh: i <= 2 ? "medium" : "surface" }, build, openfoam: "v2506", processes: 4,
       final: { dragN, liftN, sideN: 0.001, cd: dragN / 10, cl: liftN / 10, cs: 0.0001 } };
   });
-  let changed = false;
+  let changed = false, fixed = false;
   await app.route("**/simulations", route => route.fulfill({ json: {
     solver: { available: true, openfoam: "v2506", processes: 4 }, runs,
   }}));
   for (const run of runs) await app.route("**/simulations/" + run.id, route => route.fulfill({ json: {
     run, results: {
       summary: { ...run.final, iterationIndicator: { dragN: 0.01, liftN: 0.01, sideN: 0.002, cd: 0.001, cl: 0.001, cs: 0.0002 } },
-      conditions: { settings: run.settings, referenceArea: 1, referenceLength: 1, frame: { origin: [0, 0, 0] },
+      conditions: { settings: { ...run.settings, fixedIterations: fixed && run.id === "run-2" },
+        referenceArea: 1, referenceLength: 1, frame: { origin: [0, 0, 0] },
         domain: { min: [-1, -1, -1], max: [1, 1, 1] }, baseCellSize: 0.1, engine: "2506",
         contextHash: "0", geometryHash: changed && run.id === "run-3" ? "changed" : run.part.geometry, wheels: [] },
       quality: { status: "ok", meshOk: true, warnings: [] }, finalResults: { available: true, reasons: [] },
@@ -205,6 +208,12 @@ test("A/B reports show iteration and refinement sensitivity and exclude a change
   await button("Compare runs").click();
   await expect(report).toContainText("Control excluded");
   await expect(report).not.toContainText("Sign reversal");
+  await report.getByRole("button", { name: "Close", exact: true }).click();
+  changed = false;
+  fixed = true;
+  await button("Compare runs").click();
+  await expect(report).toContainText("Incompatible conditions · stop policy");
+  await expect(button("Download CSV")).toBeDisabled();
 });
 
 test("the GMK Ahmed reductions reverse lift and leave drag unresolved in both repeats", async ({ app, server }) => {

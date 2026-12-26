@@ -197,6 +197,8 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
         if (design)
             s.processes = 4;
         const std::string variant = probe ? probe : "preset";
+        if (variant == "fixed")
+            s.fixedIterations = true;
         if (variant == "omega")
             s.turbulenceModel = "kOmega";
         if (variant == "road")
@@ -227,8 +229,9 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
             }
             g.baseline = ref;
         }
-        const std::string id = probe ? runs.prepare(g, s, source) : runs.start(g, s, source);
-        if (probe) {
+        const bool rewrite = probe && variant != "fixed";
+        const std::string id = rewrite ? runs.prepare(g, s, source) : runs.start(g, s, source);
+        if (rewrite) {
             REQUIRE(*env.recommended == cfd::Backend::Local);
             const auto dir = tmp.path() / id;
             auto replace = [&](const char* file, const std::string& before, const std::string& after) {
@@ -334,6 +337,11 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
         const double cl = sum.at("cl").get<double>();
         const auto& conditions = r.at("conditions");
         const auto& indicator = sum.at("iterationIndicator");
+        if (variant == "fixed") {
+            REQUIRE(conditions.at("settings").at("fixedIterations").get<bool>());
+            REQUIRE(q.at("checks").at("iterationBudget") == "passed");
+            REQUIRE(sum.at("iterations") == 500);
+        }
         if (design) {
             REQUIRE(wall.at("part").at("step") == sum.at("iterations"));
             REQUIRE(wall.at("ground").at("step") == sum.at("iterations"));

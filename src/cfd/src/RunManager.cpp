@@ -687,6 +687,22 @@ bool vtkHeaderMatches(const fs::path& path, int step)
     return false;
 }
 
+int fixedBudget(const std::optional<CaseInfo>& info)
+{
+    return info && info->settings.fixedIterations ? info->settings.effectiveIterations() : 0;
+}
+
+int completedStep(const fs::path& dir, const std::optional<CaseInfo>& info, std::string* rejection = nullptr)
+{
+    const int last = lastSolverIteration(dir, rejection);
+    if (const int budget = fixedBudget(info); last && budget && last != budget) {
+        if (rejection)
+            *rejection = "The final solver step differs from the fixed iteration budget of " + std::to_string(budget) + ".";
+        return 0;
+    }
+    return last;
+}
+
 /// Web writes paired samples on every SIMPLE step. Both files can be truncated
 /// together or retain a different case's dimensionless history.
 std::string loadError(const fs::path& dir, const Table& coeffs, const Table& forces,
@@ -699,7 +715,7 @@ std::string loadError(const fs::path& dir, const Table& coeffs, const Table& for
     if (mode != RunManager::Mode::WebWorker)
         return {}; // Imported standalone runs can use other intervals and log formats.
     std::string rejection;
-    const int last = lastSolverIteration(dir, &rejection);
+    const int last = completedStep(dir, info, &rejection);
     if (!rejection.empty())
         return rejection;
     if (!last)
@@ -1919,11 +1935,11 @@ Json RunManager::results(const std::string& id, int maxPoints)
         if (const auto* col = residuals.column(std::string(f) + "_initial"))
             res[f] = sampled(col, ri);
     j["residuals"] = std::move(res);
-    j["quality"] = assessQuality(run.caseDir).toJson();
+    j["quality"] = assessQuality(run.caseDir, fixedBudget(info)).toJson();
 
     Json fields = Json::object();
     const std::optional<int> step = m_mode == Mode::WebWorker
-                                        ? std::optional<int>(lastSolverIteration(run.caseDir))
+                                        ? std::optional<int>(completedStep(run.caseDir, info))
                                         : std::nullopt;
     const auto output = run.caseDir / "postProcessing";
     const auto dirs = timeDirectories(output / "surfaces", step);
@@ -1998,7 +2014,7 @@ PolyData RunManager::field(const std::string& id, std::string_view kind)
     std::error_code ec;
     // Never mix final pressure with tracks from an earlier write or restart.
     const std::optional<int> step = m_mode == Mode::WebWorker
-                                        ? std::optional<int>(lastSolverIteration(run->caseDir))
+                                        ? std::optional<int>(completedStep(run->caseDir, info))
                                         : std::nullopt;
     if (kind == "streamlines") {
         // The rake ahead of the part and, for runs since CAD-135, the wake rake behind it.

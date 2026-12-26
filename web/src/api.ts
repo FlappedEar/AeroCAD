@@ -324,6 +324,7 @@ export type RunSettings = {
   include: number[];
   match?: string;
   iterations: number;
+  fixedIterations?: boolean;
   label: string;
 };
 

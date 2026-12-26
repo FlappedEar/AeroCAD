@@ -549,13 +549,14 @@ def test_no_run_is_taken_while_the_solver_is_replaced(server, jobs, solver):
     wait(lambda: state_of(api, state, run)["state"] == "finished")
 
 
-def finished_box(server, jobs, last, mesh="coarse"):
+def finished_box(server, jobs, last, mesh="coarse", fixed=False):
     api = server()
     project = api.create()
     state = api.ok(api.command(project["id"], project["revision"], action="add_feature",
                                feature={"type": "box", "params": {"size": [1000, 1000, 1000]}}))["project"]
     solver_answers(jobs)
-    run = api.ok(simulate(api, state, iterations=500, referenceArea=1.0, speed=10.0, density=1.2, mesh=mesh))
+    run = api.ok(simulate(api, state, iterations=500, referenceArea=1.0, speed=10.0, density=1.2,
+                          mesh=mesh, fixedIterations=fixed))
     case = jobs / state["id"] / run["id"]
     (case / "solver.json").write_text('{"state":"finished","openfoam":"v2506"}')
     (case / "aerocad.status").write_text("finished\n")
@@ -579,6 +580,24 @@ def finished_box(server, jobs, last, mesh="coarse"):
     wall.parent.mkdir(parents=True)
     wall.write_text(f"# Time patch min max average\n{last} part 35 175 100\n")
     return api, state, case, f"/api/v1/projects/{state['id']}/simulations"
+
+
+@pytest.mark.parametrize("last", [300, 500, 501])
+def test_fixed_budget_requires_exact_coverage_without_claiming_convergence(server, jobs, last):
+    api, state, case, url = finished_box(server, jobs, last, fixed=True)
+    log = case / "log.simpleFoam"
+    log.write_text(log.read_text().replace(f"SIMPLE solution converged in {last} iterations\n", ""))
+    result = api.ok(api.http.get(url + "/" + case.name))["results"]
+    assert result["conditions"]["settings"]["fixedIterations"] is True
+    assert result["quality"]["solverConverged"] is False
+    assert result["quality"]["forcesSettled"] is False
+    assert (result["summary"] is not None) == (last == 500)
+    assert (runs(api, state)[0]["final"] is not None) == (last == 500)
+    if last != 500:
+        assert "fixed iteration budget" in " ".join(result["finalResults"]["reasons"])
+    else:
+        assert result["quality"]["checks"]["iterationBudget"] == "passed"
+        assert result["quality"]["status"] == "ok"
 
 
 @pytest.mark.parametrize("reason", ["continuity", "lift", "side"])

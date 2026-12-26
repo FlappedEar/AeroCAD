@@ -613,7 +613,7 @@ int lastSolverIteration(const fs::path& caseDir, std::string* rejection)
     return stepNumber(step).value_or(0);
 }
 
-QualityReport assessQuality(const fs::path& caseDir)
+QualityReport assessQuality(const fs::path& caseDir, int fixedBudget)
 {
     QualityReport q;
     auto record = [&](const std::string& name, const std::string& state, const std::string& reason = {}) {
@@ -655,6 +655,13 @@ QualityReport assessQuality(const fs::path& caseDir)
         record("convergence", "failed", "solver: fatal error in the final solver step");
     } else if (!stepEnded(lastStep) || !iteration) {
         record("convergence", "missing", "solver: missing or incomplete final solver log");
+    } else if (fixedBudget > 0) {
+        // A budget is a coverage check. It conveys no residual or force
+        // convergence. Continue to require every independent check below.
+        if (*iteration == fixedBudget && !q.solverConverged && !q.forcesSettled)
+            record("iterationBudget", "passed");
+        else
+            record("iterationBudget", "failed", "solver: inconsistent stop for a fixed iteration case");
     } else if (!q.solverConverged && !q.forcesSettled) {
         record("convergence", "failed", "solver: finished without reaching the preset convergence targets");
     } else {

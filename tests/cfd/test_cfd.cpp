@@ -487,6 +487,29 @@ TEST_CASE("Surface isolates refinement with a fixed medium background (CAD-452)"
     CHECK(snappy.find("nSurfaceLayers 2") != std::string::npos);
 }
 
+TEST_CASE("Fixed budgets remove both early stops and preserve the historical default", "[cfd][quality]")
+{
+    TempDir tmp;
+    cfd::CaseGeometry g;
+    g.part = box({0, 0, 0}, {1044, 389, 288});
+    const auto fixed = cfd::settingsFromJson({{"fixedIterations", true}, {"iterations", 263}});
+    const auto info = cfd::writeCase(tmp.path(), g, fixed);
+    CHECK(info.settings.fixedIterations);
+    CHECK(cfd::CaseInfo::fromJson(nlohmann::json::parse(slurp(tmp.path() / "case.json"))).settings.fixedIterations);
+    const auto dict = slurp(tmp.path() / "system/controlDict");
+    CHECK(dict.find("endTime         263;") != std::string::npos);
+    CHECK(dict.find("forcesSettled") == std::string::npos);
+    CHECK(dict.find("solverInfo") != std::string::npos);
+    CHECK(slurp(tmp.path() / "system/fvSolution").find("residualControl") == std::string::npos);
+    auto legacy = cfd::toJson(fixed);
+    legacy.erase("fixedIterations");
+    CHECK_FALSE(cfd::settingsFromJson(legacy).fixedIterations);
+    CHECK(cfd::differingConditions(legacy, cfd::toJson(fixed)) == std::vector<std::string>{"fixedIterations"});
+    legacy["fixedIterations"] = true;
+    legacy["iterations"] = 300;
+    CHECK(cfd::differingConditions(legacy, cfd::toJson(fixed)) == std::vector<std::string>{"iterations"});
+}
+
 TEST_CASE("writeCase writes a complete OpenFOAM case in SI units", "[cfd]")
 {
     TempDir tmp;

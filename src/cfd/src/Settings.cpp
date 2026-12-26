@@ -104,6 +104,7 @@ Json toJson(const Settings& s)
         {"viscosityRatio", s.viscosityRatio},
         {"mesh", meshLevelName(s.mesh)},
         {"iterations", s.effectiveIterations()},
+        {"fixedIterations", s.fixedIterations},
         {"ground", s.ground},
         {"groundMoving", s.groundMoving},
         {"rotatingWheels", s.rotatingWheels},
@@ -175,6 +176,8 @@ Settings settingsFromJson(const Json& j)
     }
     if (j.contains("iterations"))
         s.iterations = std::clamp(j.at("iterations").get<int>(), 0, 100000);
+    if (j.contains("fixedIterations"))
+        s.fixedIterations = j.at("fixedIterations").get<bool>();
     if (j.contains("ground"))
         s.ground = j.at("ground").get<bool>();
     if (s.ground && s.incidence != 0.0)
@@ -224,6 +227,7 @@ Json settingsSchema()
          {{"type", "integer"},
           {"minimum", 0},
           {"description", "Maximum solver iterations (0 = preset default: 300/500/500/800)."}}},
+        {"fixedIterations", {{"type", "boolean"}, {"description", "Run the full iteration budget without early stops."}}},
         {"ground", {{"type", "boolean"}, {"description", "Add a floor below the geometry."}}},
         {"groundMoving",
          {{"type", "boolean"},
@@ -265,6 +269,7 @@ std::string describeCondition(const std::string& key, const Json& a, const Json&
         Label{"turbulenceIntensity", "Turbulence intensity", " %", 100.0},
         Label{"viscosityRatio", "Turbulent viscosity ratio", "", 1.0},
         Label{"mesh", "Mesh", "", 1.0},
+        Label{"fixedIterations", "Fixed iterations", "", 1.0},
         Label{"ground", "Floor", "", 1.0},
         Label{"groundMoving", "Floor motion", "", 1.0},
         Label{"groundHeight", "Floor height", " mm", 1.0},
@@ -276,7 +281,7 @@ std::string describeCondition(const std::string& key, const Json& a, const Json&
         return key;
     auto value = [&](const Json& settings) -> std::string {
         const Json v = settings.value(key, Json());
-        if (key == "ground")
+        if (key == "ground" || key == "fixedIterations")
             return v.is_boolean() && v.get<bool>() ? "on" : "off";
         if (key == "groundMoving")
             return v.is_boolean() && !v.get<bool>() ? "fixed" : "moving";
@@ -313,13 +318,14 @@ std::vector<std::string> differingConditions(const Json& a, const Json& b)
                                      "turbulenceIntensity",
                                      "viscosityRatio",
                                      "mesh",
+                                     "fixedIterations",
                                      "ground",
                                      "groundMoving",
                                      "groundHeight",
                                      "rotatingWheels"};
     // Runs written before a setting existed used what is now its default.
     static const Json defaults{
-        {"incidence", 0.0}, {"domainScale", 1.0}, {"turbulenceModel", "kOmegaSST"},
+        {"incidence", 0.0}, {"domainScale", 1.0}, {"turbulenceModel", "kOmegaSST"}, {"fixedIterations", false},
         {"groundMoving", true}, {"groundHeight", nullptr}, {"rotatingWheels", false}, {"yaw", 0.0}};
     std::vector<std::string> diff;
     for (const char* key : keys) {
@@ -335,6 +341,9 @@ std::vector<std::string> differingConditions(const Json& a, const Json& b)
             diff.emplace_back(key);
         }
     }
+    if (a.value("fixedIterations", false) && b.value("fixedIterations", false) &&
+        a.value("iterations", 0) != b.value("iterations", 0))
+        diff.emplace_back("iterations");
     return diff;
 }
 

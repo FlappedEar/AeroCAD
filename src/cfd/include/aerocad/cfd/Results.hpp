@@ -115,7 +115,7 @@ struct QualityReport {
 };
 
 /// Reads the logs and function object output of a case and assesses the run.
-[[nodiscard]] QualityReport assessQuality(const std::filesystem::path& caseDir);
+[[nodiscard]] QualityReport assessQuality(const std::filesystem::path& caseDir, int fixedBudget = 0);
 
 /// Last completed solver step, or 0 for an incomplete log or explicit failure of
 /// final mass balance. A rejected solution must not serve final fields either.

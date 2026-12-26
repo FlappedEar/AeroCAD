@@ -501,7 +501,7 @@ COPY docs/web/m5-m6-rc1.json deploy/web/lab/physics_report.py /tmp/
             run(*job.container(tag, "python", "-m", "pytest", "-q", "-p", "no:cacheprovider",
                                "tests/test_simulations.py", "-k",
                                "invalid_final_physics or iteration_indicator or final_loads or load_integrity "
-                               "or field_time or prism_layers or y_plus"))
+                               "or field_time or prism_layers or y_plus or fixed_budget"))
             native.check_returncode()
         return
     if series.startswith("ahmed-"):
@@ -519,8 +519,9 @@ def ahmed_sweep(job, src, series):
     elif series == "ahmed-model":
         cases = [(level, 25, 1, "omega") for level in ("medium", "surface")]
         cases += [("surface", 25, 1, "layers"), ("surface", 25, 1.5, ""), ("surface", 25, 2, "")]
-    elif series == "ahmed-stop":
-        cases = [(level, angle, 1, probe) for probe in ("long", "settle")
+    elif series in ("ahmed-stop", "ahmed-fixed"):
+        probes = ("long", "settle") if series == "ahmed-stop" else ("fixed",)
+        cases = [(level, angle, 1, probe) for probe in probes
                  for level in ("medium", "surface") for angle in (25, 26)]
     elif series == "ahmed-aligned":
         cases = [(level, 25, scale, "aligned" if scale > 1 else "centred")

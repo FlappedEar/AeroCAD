@@ -17,6 +17,7 @@ export function readSettings(form: FormData): RunSettings {
     flowDirection: (form.get("flow") || "+Y") as RunSettings["flowDirection"],
     mesh: (form.get("mesh") || "coarse") as RunSettings["mesh"],
     iterations: num("iterations"),
+    fixedIterations: form.has("fixedIterations"),
     yaw: num("yaw"), incidence: num("incidence"),
     ground: !!floor && floor !== "air", groundMoving: floor !== "fixed",
     groundHeight: optional("groundHeight"), rotatingWheels: form.has("wheels"),
@@ -111,6 +112,8 @@ export function WindSetup({ project, part, runs, solver, build }: {
       <label>Iterations<input name="iterations" type="number" min="1" max="5000" step="1"
         placeholder={mesh === "fine" ? "800" : mesh === "coarse" ? "300" : "500"} /></label>
       <label>Domain scale<input name="scale" type="number" min="1" max="2" step="any" defaultValue="1" required /></label>
+      <label className="check wide"><input type="checkbox" name="fixedIterations" />Use all iterations</label>
+      <p className="wide muted">For a drift check, disable early stopping. Allow more time and inspect the final residuals.</p>
       <details className="wide"><summary>Air, turbulence and references</summary>
         <div className="wind-grid">
           <label>ρ (kg/m³)<input type="number" name="density" min="0.1" max="5" step="any" defaultValue="1.205" required /></label>

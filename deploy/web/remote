@@ -622,7 +622,7 @@ def cli():
             cmd.add_argument("--series", choices=("baseline", "naca-axis", "naca-wake", "naca-grid",
                                                   "naca-fine", "naca-model", "naca-chord", "naca-domain",
                                                   "naca-fields", "naca-closure", "physics-report", "ahmed-domain",
-                                                  "ahmed-aligned",
+                                                  "ahmed-aligned", "ahmed-fixed",
                                                   "ahmed-pair", "ahmed-fine", "ahmed-model", "ahmed-stop", "load-checks"),
                              default="baseline")
         cmd.add_argument(

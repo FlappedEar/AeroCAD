@@ -57,6 +57,7 @@ class RunSettings(BaseModel):
     include: Annotated[list[PartId], Field(max_length=32)] = []
     match: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,120}$")] | None = None
     iterations: Annotated[int, Field(ge=0, le=5000)] = 0
+    fixedIterations: bool = False
     label: Annotated[str, StringConstraints(max_length=80, pattern=r"^[^\x00-\x1f\x7f]*$")] = ""
 
 

@@ -47,7 +47,8 @@ export function RunChecks({ run, results }: { run: Run; results: RunResults }) {
     {q.warnings?.map(w => <p className="warning" key={w}>{w}</p>)}
     <dl>
       <dt>checkMesh</dt><dd>{q.meshOk == null ? "Missing" : q.meshOk ? "Passed" : q.failedMeshChecks + " failed"}</dd>
-      <dt>Stop criterion</dt><dd>{q.solverConverged ? "Residuals" : q.forcesSettled ? "Settled forces" : "Unconfirmed"}</dd>
+      <dt>Stop criterion</dt><dd>{c?.settings.fixedIterations ? "Fixed budget" : q.solverConverged ?
+        "Residuals" : q.forcesSettled ? "Settled forces" : "Unconfirmed"}</dd>
       <dt>Continuity</dt><dd>{fmt(q.continuityError)}</dd>
       {c && <>
         <dt>Reference area</dt><dd>{fmt(c.referenceArea)} m²</dd>

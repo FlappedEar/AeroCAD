@@ -27,6 +27,7 @@ export function mismatches(a: Study, b: Study) {
   if (x.settings.ground && y.settings.ground && x.settings.groundHeight !== y.settings.groundHeight)
     differences.push("floor height");
   if (x.settings.preset || y.settings.preset) check("preset", x.settings.preset, y.settings.preset);
+  check("stop policy", x.settings.fixedIterations ?? false, y.settings.fixedIterations ?? false);
   check("solver", a.run.openfoam, b.run.openfoam);
   check("processes", a.run.processes, b.run.processes);
   check("build", a.run.build?.commit, b.run.build?.commit);
@@ -96,6 +97,7 @@ function Comparison({ project, pair, other, close }: {
     ...studies.flatMap(({ results: r }, i) => [
       "Solver checks " + r.quality.status + " · mesh " + (r.quality.meshOk == null ? "unknown" :
         r.quality.meshOk ? "passed" : "failed"), ...r.quality.warnings, ...(r.quality.alerts ?? []),
+      ...(r.conditions?.settings.fixedIterations ? ["Fixed budget of " + r.conditions.settings.iterations + " iterations"] : []),
       ...(r.finalResults?.reasons ?? []),
     ].map(note => ["A", "B", "Control A", "Control B"][i] + " · " + note)),
   ];

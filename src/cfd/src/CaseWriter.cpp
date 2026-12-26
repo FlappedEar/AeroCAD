@@ -532,23 +532,25 @@ std::string controlDict(const Settings& s, const CaseInfo& info)
       << "        rho rhoInf;\n        rhoInf $aerocadRhoInf;\n        magUInf $aerocadUInf;\n"
       << "        lRef " << info.referenceLength << ";\n        Aref " << info.referenceArea << ";\n"
       << "        CofR " << c << ";\n        dragDir (1 0 0);\n        liftDir (0 0 1);\n"
-      << "        pitchAxis (0 1 0);\n    }\n"
-      // Stop once the forces have settled (CAD-155): the mean of Cd and Cl over the last
-      // 50 iterations stays within 5e-4 of its own mean over the 50 before. Residuals of a
-      // bluff body often never reach the targets while the forces only wobble around a
-      // settled mean, so the run would otherwise go on to the iteration limit. On the F1
-      // fine run this stops at iteration 319 of 800 with Cd and Cl within 0.6 % of the
-      // full run's means.
-      << "    coeffsMean\n    {\n        type valueAverage;\n        libs (fieldFunctionObjects);\n"
-      << "        functionObject forceCoeffs;\n        fields (Cd Cl);\n        window " << kSettleWindow
-      << ";\n        windowType exact;\n        log no;\n    }\n"
-      << "    forcesSettled\n    {\n        type runTimeControl;\n        libs (utilityFunctionObjects);\n"
-      << "        conditions\n        {\n            forces\n            {\n                type average;\n"
-      << "                functionObject coeffsMean;\n                fields (CdMean ClMean);\n"
-      << "                tolerance " << kSettleTolerance << ";\n                window " << kSettleWindow
-      << ";\n                windowType exact;\n                nIterStartUp " << 2 * kSettleWindow
-      << ";\n            }\n        }\n        satisfiedAction end;\n    }\n"
-      << "    solverInfo\n    {\n        type solverInfo;\n        libs (utilityFunctionObjects);\n"
+      << "        pitchAxis (0 1 0);\n    }\n";
+    if (!s.fixedIterations) {
+        // Stop once the forces have settled (CAD-155): the mean of Cd and Cl over the last
+        // 50 iterations stays within 5e-4 of its own mean over the 50 before. Residuals of a
+        // bluff body often never reach the targets while the forces only wobble around a
+        // settled mean, so the run would otherwise go on to the iteration limit. On the F1
+        // fine run this stops at iteration 319 of 800 with Cd and Cl within 0.6 % of the
+        // full run's means.
+        t << "    coeffsMean\n    {\n        type valueAverage;\n        libs (fieldFunctionObjects);\n"
+          << "        functionObject forceCoeffs;\n        fields (Cd Cl);\n        window " << kSettleWindow
+          << ";\n        windowType exact;\n        log no;\n    }\n"
+          << "    forcesSettled\n    {\n        type runTimeControl;\n        libs (utilityFunctionObjects);\n"
+          << "        conditions\n        {\n            forces\n            {\n                type average;\n"
+          << "                functionObject coeffsMean;\n                fields (CdMean ClMean);\n"
+          << "                tolerance " << kSettleTolerance << ";\n                window " << kSettleWindow
+          << ";\n                windowType exact;\n                nIterStartUp " << 2 * kSettleWindow
+          << ";\n            }\n        }\n        satisfiedAction end;\n    }\n";
+    }
+    t << "    solverInfo\n    {\n        type solverInfo;\n        libs (utilityFunctionObjects);\n"
       << "        fields (U p k omega);\n        writeResidualFields no;\n    }\n"
       // Sample wall shear at the written solution. Avoid inferring y+ from a mesh
       // level or the log-law patch's own model for the velocity profile.
@@ -634,16 +636,16 @@ std::string fvSchemes()
            "wallDist { method meshWave; }\n";
 }
 
-std::string fvSolution()
+std::string fvSolution(bool fixedIterations)
 {
+    const std::string stop = fixedIterations ? "" : "    residualControl { p 1e-4; U 1e-5; \"(k|omega)\" 1e-5; }\n";
     return header("dictionary", "fvSolution") +
            "solvers\n{\n"
            "    p { solver GAMG; smoother GaussSeidel; tolerance 1e-7; relTol 0.01; }\n"
            "    Phi { $p; }\n"
            "    \"(U|k|omega)\" { solver smoothSolver; smoother GaussSeidel; tolerance 1e-8; relTol 0.1; nSweeps 1; }\n"
            "}\n\n"
-           "SIMPLE\n{\n    nNonOrthogonalCorrectors 0;\n    consistent yes;\n"
-           "    residualControl { p 1e-4; U 1e-5; \"(k|omega)\" 1e-5; }\n}\n\n"
+           "SIMPLE\n{\n    nNonOrthogonalCorrectors 0;\n    consistent yes;\n" + stop + "}\n\n"
            "potentialFlow { nNonOrthogonalCorrectors 10; }\n\n"
            "relaxationFactors { equations { U 0.9; \"(k|omega)\" 0.7; } }\n\n"
            "cache { grad(U); }\n";
@@ -1071,7 +1073,7 @@ CaseInfo writeCase(const fs::path& dir, const CaseGeometry& geometry, const Sett
     writeFile(dir / "system" / "surfaceFeatureExtractDict", surfaceFeatureExtractDict(hasContext, axleCount(info.wheels)));
     writeFile(dir / "system" / "controlDict", controlDict(s, info));
     writeFile(dir / "system" / "fvSchemes", fvSchemes());
-    writeFile(dir / "system" / "fvSolution", fvSolution());
+    writeFile(dir / "system" / "fvSolution", fvSolution(s.fixedIterations));
     const int processes = s.effectiveProcesses();
     writeFile(dir / "system" / "decomposeParDict", decomposeParDict(processes));
     fs::remove_all(dir / "0");
