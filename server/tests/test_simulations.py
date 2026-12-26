@@ -798,8 +798,10 @@ def test_prism_layers_use_actual_mean_and_reject_partial_log(server, jobs):
     # GMK v2506, case 20261226T084802-6e06322f26. The first table contains
     # requested values only. The final percentage measures thickness.
     before = "part 6555     2      0.00587   0.0118  \n"
-    actual = "part 6555     2        1.84     0.00949   76.7    \n"
-    for bad in (before + "End\n", before + actual, actual.replace("1.84", "nan") + "End\n"):
+    header = "patch faces        layers        overall thickness\n              target   mesh     [m]       [%]\n"
+    actual = header + "part 6555     2        1.84     0.00949   76.7    \n"
+    for bad in (before + "End\n", before + actual, actual.replace("1.84", "nan") + "End\n",
+                actual.replace(header, "") + "End\n"):
         path.write_text(bad)
         q = quality()
         assert q["prismLayers"] == {}

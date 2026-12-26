@@ -112,10 +112,12 @@ def prism_layers(folder: Path) -> dict:
         with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as file:
             file.seek(max(0, os.fstat(file.fileno()).st_size - LOG_BYTES))
             log = file.read(LOG_BYTES).decode(errors="replace")
-        if not re.search(r"(?m)^End[ \t]*$", log):
+        table = re.split(r"(?m)^\s*patch\s+faces\s+layers\s+overall thickness\s*\n"
+                         r"\s*target\s+mesh\s+\[m\]\s+\[%\]\s*$", log)
+        if len(table) < 2 or not re.search(r"(?m)^End[ \t]*$", table[-1]):
             return {}
         patches = {}
-        for line in log.splitlines():
+        for line in table[-1].splitlines():
             row = line.split()
             if len(row) != 6 or not re.fullmatch(r"part|wheels[0-9]+", row[0]):
                 continue
