@@ -600,6 +600,23 @@ def test_fixed_budget_requires_exact_coverage_without_claiming_convergence(serve
         assert result["quality"]["status"] == "ok"
 
 
+@pytest.mark.parametrize("step, continuity", [(172, "0.0019210413"), (177, "0.0014040732")])
+def test_invalid_final_physics_after_force_stop(server, jobs, step, continuity):
+    # CAD-455 comment 14028. Replay only the observed stop and balance,
+    # without any private project geometry or fabricated experimental loads.
+    api, state, case, url = finished_box(server, jobs, step)
+    (case / "log.simpleFoam").write_text(
+        f"Time = {step}\ntime step continuity errors : sum local = {continuity}, global = 1e-8\n"
+        "average: forces condition satisfied\nStopping calculation\nWriting fields\nEnd\n"
+    )
+    result = api.ok(api.http.get(url + "/" + case.name))["results"]
+    q = result["quality"]
+    assert q["forcesSettled"] and not q["solverConverged"]
+    assert q["checks"]["convergence"] == "passed" and q["checks"]["massBalance"] == "failed"
+    assert result["current"] and result["summary"] is None
+    assert runs(api, state)[0]["final"] is None
+
+
 @pytest.mark.parametrize("reason", ["continuity", "lift", "side"])
 def test_invalid_final_physics_excludes_list_and_report_but_keeps_history(server, jobs, reason):
     api, state, case, url = finished_box(server, jobs, 300)

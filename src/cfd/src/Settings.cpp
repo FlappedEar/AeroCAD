@@ -210,37 +210,32 @@ Json settingsSchema()
         {"flowDirection",
          {{"type", "string"},
           {"enum", {"+X", "-X", "+Y", "-Y"}},
-          {"description", "Direction the air flows in, model axes (Z up). Default +Y (air hits the side seen in "
-                          "the Front view)."}}},
+          {"description", "Air travels along this model axis (Z up, default +Y from Front)."}}},
         {"incidence", num("Free-air incidence in degrees, positive for rising flow.")},
         {"domainScale", num("Domain clearance multiplier from 1 to 2.")},
         {"turbulenceModel", {{"type", "string"}, {"enum", {"kOmegaSST", "kOmega"}},
-                             {"description", "Steady RANS closure for the wind tunnel."}}},
-        {"yaw", num("Yaw (crosswind) in degrees, -30..30 (default 0): the air turns this far counter-clockwise, "
-                    "seen from above, from flowDirection. Forces are in wind axes; a moving floor moves along "
-                    "flowDirection at speed * cos(yaw), and rotating wheels roll with it.")},
+                             {"description", "Steady RANS closure."}}},
+        {"yaw", num("Degrees CCW from flowDirection seen from above (-30..30, default 0). Wind-axis forces. "
+                    "Road and tyres follow flowDirection at speed * cos(yaw).")},
         {"mesh",
          {{"type", "string"},
           {"enum", {"coarse", "medium", "surface", "fine"}},
-          {"description", "Surface refines medium around the body. Check sensitivity before interpreting loads."}}},
+          {"description", "Surface refines the body on the medium background grid."}}},
         {"iterations",
          {{"type", "integer"},
           {"minimum", 0},
-          {"description", "Maximum solver iterations (0 = preset default: 300/500/500/800)."}}},
-        {"fixedIterations", {{"type", "boolean"}, {"description", "Run the full iteration budget without early stops."}}},
+          {"description", "Iteration cap (0 uses 300/500/500/800 by mesh)."}}},
+        {"fixedIterations", {{"type", "boolean"}, {"description", "Disable both early stops."}}},
         {"ground", {{"type", "boolean"}, {"description", "Add a floor below the geometry."}}},
         {"groundMoving",
          {{"type", "boolean"},
-          {"description", "The floor moves with the air like a road (default true); false = fixed wind-tunnel "
-                          "floor."}}},
+          {"description", "Moving road (default true) or fixed floor."}}},
         {"groundHeight",
-         num("Floor height in model Z, mm (default: just below the lowest point). Not above the part; context "
-             "parts such as supports may reach below it.")},
+         num("Floor Z in model mm at or below part bottom. Defaults just below. Supports may cross it.")},
         {"rotatingWheels",
          {{"type", "boolean"},
-          {"description", "Turn the wheels with the moving floor: wheels standing on the part's bottom are found, "
-                          "the floor touches the tyres and their surfaces move with it (default false; needs "
-                          "ground and groundMoving)."}}},
+          {"description", "Roll detected tyres at the part bottom with the road. Off by default. "
+                          "Requires ground, groundMoving and automatic height."}}},
         {"referenceArea", num("Reference area for Cd/Cl in m^2 (default: frontal area of the part).")},
         {"referenceLength", num("Reference length in m (default: part length along the flow).")},
         {"kinematicViscosity", num("Kinematic viscosity in m^2/s (default 1.5e-5, air).")},
