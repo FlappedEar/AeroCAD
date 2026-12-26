@@ -1043,7 +1043,8 @@ TEST_CASE("Quality report accepts complete current evidence", "[cfd][quality]")
     const auto q = cfd::assessQuality(tmp.path());
     CHECK(q.status == "ok");
     CHECK(q.warnings.empty());
-    REQUIRE(q.checks.size() == 10);
+    REQUIRE(q.checks.size() == 13);
+    REQUIRE(q.stationarity.size() == 3);
     for (const auto& [name, state] : q.checks) {
         INFO(name);
         CHECK(state == "passed");

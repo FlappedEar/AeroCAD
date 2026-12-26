@@ -698,7 +698,10 @@ std::string loadError(const fs::path& dir, const Table& coeffs, const Table& for
         return "Force and coefficient outputs do not cover the same valid iterations.";
     if (mode != RunManager::Mode::WebWorker)
         return {}; // Imported standalone runs can use other intervals and log formats.
-    const int last = lastSolverIteration(dir);
+    std::string rejection;
+    const int last = lastSolverIteration(dir, &rejection);
+    if (!rejection.empty())
+        return rejection;
     if (!last)
         return "Cannot confirm the final solver step from log.simpleFoam.";
     if (coeffs.empty() || coeffs.time.back() != last || coeffs.time.size() != static_cast<std::size_t>(last))
@@ -712,6 +715,8 @@ std::string loadError(const fs::path& dir, const Table& coeffs, const Table& for
     const auto *cd = coeffs.column("Cd"), *cs = coeffs.column("Cs"), *cl = coeffs.column("Cl");
     const auto *x = forces.column("total_x"), *y = forces.column("total_y"), *z = forces.column("total_z");
     const auto *pressure = forces.column("pressure_x"), *viscous = forces.column("viscous_x");
+    const auto *py = forces.column("pressure_y"), *vy = forces.column("viscous_y");
+    const auto *pz = forces.column("pressure_z"), *vz = forces.column("viscous_z");
     if (!cd || !cs || !cl || !x || !y || !z || !pressure || !viscous)
         return "Missing required force or coefficient columns.";
     auto consistent = [](double a, double b) {
@@ -727,6 +732,11 @@ std::string loadError(const fs::path& dir, const Table& coeffs, const Table& for
                    std::to_string(i + 1) + ".";
         if (!consistent((*x)[i], (*pressure)[i] + (*viscous)[i]))
             return "Pressure and viscous drag do not sum to total drag at step " + std::to_string(i + 1) + ".";
+        // Historical exports can omit both components. A partial split cannot be verified.
+        if ((py || vy) && (!py || !vy || !consistent((*y)[i], (*py)[i] + (*vy)[i])))
+            return "Inconsistent pressure and viscous side force at step " + std::to_string(i + 1) + ".";
+        if ((pz || vz) && (!pz || !vz || !consistent((*z)[i], (*pz)[i] + (*vz)[i])))
+            return "Inconsistent pressure and viscous lift at step " + std::to_string(i + 1) + ".";
     }
     return {};
 }
@@ -1831,6 +1841,18 @@ Json RunManager::results(const std::string& id, int maxPoints)
             reasons.push_back(reason);
     }
     const bool finalAvailable = reasons.empty();
+    const auto indicator = [](const std::vector<double>* values) {
+        const auto w = iterationWindow(values);
+        return w ? Json(w->indicator) : Json(nullptr);
+    };
+    if (finalAvailable) {
+        j["summary"]["iterationIndicator"] = {
+            {"cd", indicator(coeffs.column("Cd"))}, {"cl", indicator(coeffs.column("Cl"))},
+            {"cs", indicator(coeffs.column("Cs"))}, {"dragN", indicator(forces.column("total_x"))},
+            {"liftN", indicator(forces.column("total_z"))}, {"sideN", indicator(forces.column("total_y"))},
+            {"pressureDragN", indicator(forces.column("pressure_x"))},
+            {"viscousDragN", indicator(forces.column("viscous_x"))}};
+    }
     // Web shows moments in wind axes about the same model point in a matched pair.
     // OpenFOAM writes them about the current part centre, hence the r cross F shift.
     if (finalAvailable && info && forces.time == moments.time && !moments.incomplete && !moments.invalidTime) {
@@ -1841,6 +1863,21 @@ Json RunManager::results(const std::string& id, int maxPoints)
                                    j["summary"]["liftN"].get<double>()};
             const auto m = core::Vec3{*mx, *my, *mz} + info->partBounds.center().cross(force);
             j["summary"]["momentsNm"] = {m.x, m.y, m.z};
+            // Shift every sample before taking the maximum. A moving force can
+            // change a moment about the origin even at constant centre moment.
+            const auto *x = forces.column("total_x"), *y = forces.column("total_y"), *z = forces.column("total_z");
+            const auto *u = moments.column("total_x"), *v = moments.column("total_y"), *w = moments.column("total_z");
+            std::vector<double> roll, pitch, yaw;
+            roll.reserve(forces.time.size());
+            pitch.reserve(forces.time.size());
+            yaw.reserve(forces.time.size());
+            for (std::size_t i = 0; i < forces.time.size(); ++i) {
+                const auto offset = info->partBounds.center().cross({(*x)[i], (*y)[i], (*z)[i]});
+                roll.push_back((*u)[i] + offset.x);
+                pitch.push_back((*v)[i] + offset.y);
+                yaw.push_back((*w)[i] + offset.z);
+            }
+            j["summary"]["iterationIndicator"]["momentsNm"] = {indicator(&roll), indicator(&pitch), indicator(&yaw)};
         }
     }
     j["finalResults"] = {{"available", finalAvailable}, {"reasons", reasons}};

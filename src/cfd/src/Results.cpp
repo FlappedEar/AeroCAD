@@ -482,6 +482,29 @@ std::vector<fs::path> timeDirectories(const fs::path& dir, std::optional<int> ex
 
 // --- Quality ----------------------------------------------------------------------------
 
+std::optional<IterationWindow> iterationWindow(const std::vector<double>* series)
+{
+    if (!series || series->size() < 20)
+        return std::nullopt;
+    const auto& v = *series;
+    const auto n = v.size() / 5;
+    const auto first = v.size() - n;
+    IterationWindow window;
+    for (std::size_t i = first; i < v.size(); ++i) {
+        window.mean += v[i];
+        window.previous += v[i - n];
+    }
+    window.mean /= static_cast<double>(n);
+    window.previous /= static_cast<double>(n);
+    for (std::size_t i = first; i < v.size(); ++i)
+        window.peak = std::max(window.peak, std::abs(v[i] - window.mean));
+    window.shift = std::abs(window.mean - window.previous);
+    if (!std::isfinite(window.shift) || !std::isfinite(window.peak))
+        return std::nullopt;
+    window.indicator = std::max(window.peak, window.shift);
+    return window;
+}
+
 Json QualityReport::toJson() const
 {
     Json j{{"status", status},
@@ -497,6 +520,10 @@ Json QualityReport::toJson() const
     j["continuityError"] = continuityError ? Json(*continuityError) : Json(nullptr);
     j["cdFluctuation"] = cdFluctuation ? Json(*cdFluctuation) : Json(nullptr);
     j["cdDrift"] = cdDrift ? Json(*cdDrift) : Json(nullptr);
+    j["stationarity"] = Json::object();
+    for (const auto& [key, w] : stationarity)
+        j["stationarity"][key] = {{"mean", w.mean}, {"previous", w.previous}, {"shift", w.shift},
+                                   {"peak", w.peak}, {"indicator", w.indicator}};
     return j;
 }
 
@@ -564,12 +591,22 @@ bool stepEnded(std::string_view lastStep)
 
 } // namespace
 
-int lastSolverIteration(const fs::path& caseDir)
+int lastSolverIteration(const fs::path& caseDir, std::string* rejection)
 {
+    if (rejection)
+        rejection->clear();
     const std::string log = readText(caseDir / "log.simpleFoam");
     const auto step = finalStep(log);
     if (!stepEnded(step) || step.find("FOAM FATAL") != std::string_view::npos)
         return 0;
+    // Preserve historical cases with no continuity report as missing evidence.
+    // Explicit invalid or failed final mass balance disqualifies Web loads.
+    const auto pos = step.rfind("time step continuity errors");
+    if (rejection && pos != std::string_view::npos) {
+        const auto error = numberAfter(step, "sum local =", pos);
+        if (!error || !std::isfinite(*error) || *error < 0 || *error > 1e-3)
+            *rejection = "Final continuity error is invalid or exceeds 1e-3. Inspect the provisional trace.";
+    }
     return stepNumber(step).value_or(0);
 }
 
@@ -725,6 +762,28 @@ QualityReport assessQuality(const fs::path& caseDir)
                "Cd still changes by more than 2 % over the last 20 % of the iterations");
     } else {
         record("forceStability", "passed");
+    }
+
+    // Keep the historical Cd band check. A flat last window alone can mask
+    // drift, particularly on Cl or Cs. The absolute floor is the preset's
+    // force-stop tolerance. Avoid ratios against a vanishing side force.
+    if (!invalidCoefficients && !missingCoefficients) {
+        for (const char* field : {"Cd", "Cl", "Cs"}) {
+            const auto key = std::string("stationarity.") + field;
+            const auto w = iterationWindow(coeffs.column(field));
+            if (!w) {
+                record(key, "failed", std::string(field) + ": invalid coefficient window");
+                continue;
+            }
+            q.stationarity.emplace(field, *w);
+            const double tolerance = std::max(5e-4, 0.01 * std::abs(w->mean));
+            if (w->shift > tolerance)
+                record(key, "failed", std::string(field) + ": mean shifted between the last two fifths. Check drift.");
+            else if (w->peak > tolerance)
+                record(key, "failed", std::string(field) + ": large excursion about the final mean. Inspect the trace.");
+            else
+                record(key, "passed");
+        }
     }
 
     // Failed evidence takes precedence over missing evidence. An OK verdict needs every

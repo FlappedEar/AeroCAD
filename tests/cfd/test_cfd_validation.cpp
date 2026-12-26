@@ -279,6 +279,7 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
         const double cd = sum.at("cd").get<double>();
         const double cl = sum.at("cl").get<double>();
         const auto& conditions = r.at("conditions");
+        const auto& indicator = sum.at("iterationIndicator");
         if (design) {
             REQUIRE(wall.at("part").at("step") == sum.at("iterations"));
             REQUIRE(wall.at("ground").at("step") == sum.at("iterations"));
@@ -291,6 +292,8 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
                                     {"cost", costs(tmp.path() / id, minutes * 60)}, {"yPlus", wall},
                                     {"summary", sum}, {"quality", q}}.dump()
                   << std::endl;
+        REQUIRE(indicator.at("cd").is_number());
+        REQUIRE(indicator.at("liftN").is_number());
         std::cout << "Ahmed " << slant << " deg, " << level << " mesh: Cd " << cd << ", Cl " << cl << ", drag "
                   << sum.at("dragN").get<double>() << " N, cells " << q.value("cells", nlohmann::json()).dump()
                   << ", quality " << q.at("status").get<std::string>() << ", iterations "
