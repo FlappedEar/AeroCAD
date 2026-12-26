@@ -627,6 +627,13 @@ class ToggleVariant(_Action):
     action: Literal["toggle_variant"]
 
 
+class DeleteVariant(_Action):
+    """One that is not active."""
+
+    action: Literal["delete_variant"]
+    variant: PartId
+
+
 class SetParameter(_Action):
     """Adds a user parameter, or changes the one of this name."""
 
@@ -748,6 +755,7 @@ Action = Annotated[
     | RenameVariant
     | ActivateVariant
     | ToggleVariant
+    | DeleteVariant
     | SetParameter
     | RemoveParameter
     | Undo
@@ -757,7 +765,7 @@ Action = Annotated[
 
 
 def to_command(action: _Action, project: str, store: Store, state: dict) -> tuple[str, dict]:
-    if isinstance(action, (DuplicateVariant, RenameVariant, ActivateVariant, ToggleVariant)):
+    if isinstance(action, (DuplicateVariant, RenameVariant, ActivateVariant, ToggleVariant, DeleteVariant)):
         if state["timeline"]["editing"] is not None:
             raise ApiError(409, "editing_sketch", "Finish editing the sketch first")
         if state["isolation"]:
@@ -771,6 +779,8 @@ def to_command(action: _Action, project: str, store: Store, state: dict) -> tupl
             return "variant.activate", {"variant": action.variant}
         case ToggleVariant():
             return "variant.toggle", {}
+        case DeleteVariant():
+            return "variant.delete", {"variant": action.variant}
         case Import():
             path = store.asset_path(project, action.asset)
             return "document.import", {"path": str(path), "units": action.units}

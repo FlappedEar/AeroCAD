@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { useEffect, useState } from "react";
 import { compareVariants, type Differences, type Project, type VariantCommand } from "./api";
+import { Icon } from "./icons";
 
 export function Variants({ project, disabled, onChange }: {
   project: Project;
@@ -11,7 +12,7 @@ export function Variants({ project, disabled, onChange }: {
   const current = items.find((v) => v.id === active)!;
   const others = items.filter((v) => v.id !== active);
   const [reference, setReference] = useState<number | null>(null);
-  const [mode, setMode] = useState<"rename" | "compare" | null>(null);
+  const [mode, setMode] = useState<"rename" | "compare" | "delete" | null>(null);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const other = others.find((v) => v.id === (reference ?? previous)) ?? others[0];
@@ -35,6 +36,8 @@ export function Variants({ project, disabled, onChange }: {
         </select>
         <button title="Switch to the previous variant" aria-label="Toggle A/B" disabled={locked || (!previous && items.length !== 2)}
           onClick={() => void send({ action: "toggle_variant" })}>A/B</button>
+        <button className="tool" title="Delete a variant" aria-label="Delete a variant" aria-pressed={mode === "delete"}
+          disabled={locked || !other} onClick={() => setMode(mode === "delete" ? null : "delete")}><Icon name="delete" /></button>
       </div>
       <div className="variant-line">
         <button disabled={locked} aria-label="Duplicate variant" title="Copy this design and activate the copy"
@@ -50,6 +53,20 @@ export function Variants({ project, disabled, onChange }: {
             onKeyDown={(e) => { if (e.key === "Escape") setMode(null); }} />
           <div className="variant-line">
             <button type="submit" className="primary" disabled={locked || !name.trim()}>Apply name</button>
+            <button type="button" onClick={() => setMode(null)}>Cancel</button>
+          </div>
+        </form>
+      )}
+      {mode === "delete" && other && (
+        <form aria-label="Delete a variant" onSubmit={(e) => { e.preventDefault(); void send({ action: "delete_variant", variant: other.id }); }}>
+          <label>Variant to delete
+            <select autoFocus value={other.id} onChange={(e) => setReference(Number(e.target.value))}>
+              {others.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+            </select>
+          </label>
+          <p>Its steps and parameters go with it. The variant shown now, imported scans and finished runs stay.</p>
+          <div className="variant-line">
+            <button type="submit" disabled={locked}>Delete “{other.name}”</button>
             <button type="button" onClick={() => setMode(null)}>Cancel</button>
           </div>
         </form>

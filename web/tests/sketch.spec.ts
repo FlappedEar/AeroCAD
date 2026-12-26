@@ -1651,4 +1651,13 @@ test("variants keep what is hidden and named in them, and the comparison tells o
   await chip(app, "Base").click({ button: "right" });
   await app.getByRole("menuitem", { name: "Roll back to here" }).click();
   await expect(variants).toContainText("Timeline marker 2 of 2 steps → 1 of 2 steps");
+
+  await variants.getByRole("button", { name: "Delete a variant" }).click();
+  await variants.getByRole("button", { name: "Delete “A”" }).click();
+  await expect(active.locator("option")).toHaveText(["B"]);
+  await expect(variants.getByRole("button", { name: "Delete a variant" })).toBeDisabled();
+  await app.keyboard.press("ControlOrMeta+z");
+  await expect(active.locator("option")).toHaveText(["A", "B"]);
+  await active.selectOption("1");
+  await expect(part(app)).toHaveText(names);
 });

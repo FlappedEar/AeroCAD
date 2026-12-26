@@ -2176,12 +2176,21 @@ def test_variant_commands_are_scoped_and_undoable(api):
     ):
         assert error(api.command(id, 3, **change)) == (422, "invalid_request")
     assert error(api.command(id, 3, action="activate_variant", variant=9999)) == (422, "command_failed")
+    # Only a variant that is not shown can go, and it comes back as it was.
+    assert error(api.command(id, 3, action="delete_variant", variant=2)) == (422, "command_failed")
+    assert error(api.command(id, 3, action="delete_variant", variant=1, name="A")) == (422, "invalid_request")
     url = f"/api/v1/projects/{id}/variants/compare"
     assert error(api.http.post(url, json={"expectedRevision": 3, "a": 1, "b": 1})) == (422, "same_variant")
     api.ok(add(api, id, 3, "box", size=[5, 6, 7]))
     report = api.ok(api.http.post(url, json={"expectedRevision": 4, "a": 1, "b": 2}))
     assert report["features"][0]["change"] == "only_in_b"
     assert api.get(id)["revision"] == 4
+    api.ok(api.command(id, 4, action="activate_variant", variant=1))
+    gone = api.ok(api.command(id, 5, action="delete_variant", variant=2))["project"]["variants"]
+    assert [v["id"] for v in gone["items"]] == [1] and not gone["previous"]
+    api.ok(api.command(id, 6, action="undo"))
+    back = api.ok(api.command(id, 7, action="activate_variant", variant=2))["project"]
+    assert back["parts"][0]["bounds"]["size"] == [5, 6, 7]
 
     # The second and third designs have one common feature. The comparison must retain its changed size.
     api.ok(api.command(id, 4, action="duplicate_variant"))

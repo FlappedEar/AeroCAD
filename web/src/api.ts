@@ -138,7 +138,8 @@ export type VariantCommand =
   | { action: "duplicate_variant"; name?: string }
   | { action: "rename_variant"; variant: number; name: string }
   | { action: "activate_variant"; variant: number }
-  | { action: "toggle_variant" };
+  | { action: "toggle_variant" }
+  | { action: "delete_variant"; variant: number };
 
 export type Differences = {
   parameters: { name: string; a: string | null; b: string | null }[];
