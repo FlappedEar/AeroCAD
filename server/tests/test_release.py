@@ -399,6 +399,7 @@ init) [ ! -e "$RESTIC_REPOSITORY/key" ] || { echo "config already initialized" >
 cat) opens; cat "$RESTIC_REPOSITORY/config" 2> /dev/null || echo '{"id": "one"}' ;;
 backup) opens; echo '{"message_type":"summary","snapshot_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}' ;;
 snapshots) opens; echo '[{"id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "time": "2026-12-24T08:00:00"}]' ;;
+stats) opens; echo '{"total_size": 1}' ;;
 *) opens ;;
 esac
 """

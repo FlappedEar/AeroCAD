@@ -131,7 +131,8 @@ def export_name(state: dict, part: dict, format: str) -> str:
     too_long = len(file_stem(name, 10_000).encode()) > 220
     # The part can be named independently in each variant. "Lip - Road" in Track and
     # "Lip" in Road - Track have the same joined name. Reserve the numbered form too.
-    ambiguous = many and " - " in file_stem(active["name"])
+    # The space before the variant belongs to the separator: "- Track" can take part in one as well.
+    ambiguous = many and " - " in " " + file_stem(active["name"])
     numbered = re.match(r"(?:v[0-9]+ )?p[0-9]+ - ", folded(name))
     if same_part or same_variant or too_long or ambiguous or numbered:
         # Shortening the part to 120 bytes can erase a difference still present at 220 bytes.

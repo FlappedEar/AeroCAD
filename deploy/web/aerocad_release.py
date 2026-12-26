@@ -19,6 +19,7 @@ import secrets
 import shutil
 import socket
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
@@ -35,6 +36,11 @@ MARKER = ".aerocad-data"
 GB = 10**9
 KEEP_RELEASES = 3
 KEEP_SNAPSHOTS = 3
+RESERVE = 2 * 1024**3  # stays free when a backup is restored
+# A simulation in one of these states is never written again.
+ENDED = ("finished", "failed", "cancelled", "interrupted")
+# The parts of a mesh that each process worked on. OpenFOAM has put them together again in the run itself.
+DECOMPOSED = re.compile(r"processor[0-9]+")
 # What aerocad_server.verify says when a project opens with other parts than were saved.
 PARTS_DIFFER = re.compile(
     r"""project \w+: \{'parts': (\d+), 'triangles': \d+\}, expected \{"parts": (?!\1,)\d"""
@@ -95,7 +101,7 @@ class Staging:
     def __init__(self, root: Path):
         need(root.is_absolute() and root.resolve() == root, f"{root} must be an absolute path without links")
         self.root = root
-        self.data, self.config = root / "data", root / "config"
+        self.data, self.config, self.jobs = root / "data", root / "config", root / "jobs"
         self.container = f"gmk-{PROJECT}"
         self.state_file = root / "state.json"
         self.known = self.state  # what this run decides by; `lock` makes sure that it still holds
@@ -132,7 +138,7 @@ class Staging:
         return Release(self.root / "releases" / commit)
 
     @contextlib.contextmanager
-    def lock(self):
+    def lock(self, restoring=False):
         with (self.root / ".lock").open("w") as f:
             try:
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -140,6 +146,7 @@ class Staging:
                 raise Problem("Another run of this tool is active") from None
             # Versions, address, port and login were read before anybody was kept out.
             need(self.state == self.known, "Another run changed the installation meanwhile. Start this again")
+            need(restoring or "restoring" not in self.state, "A restore was cut off. Run it again first")
             yield
 
     def inspect(self, name="") -> dict | None:
@@ -569,10 +576,11 @@ class Staging:
         for project in parts:
             say(f"Accepted: {name} opens {project}")
         for step in result.get("failing", []):
-            say(f"Warning: a step fails in {name}: {step}")
+            say(f"Warning from {name}: {step}")
         say(
             f"{release.commit[:7]} opened the copy: {result['opened']} saved projects of {result['projects']}, "
             f"{result['files']} files with matching checksums"
+            + (f", {result['runs']} simulations" if "runs" in result else "")
         )
 
     def status(self) -> dict:
@@ -731,8 +739,13 @@ class Staging:
                 for file in files:
                     (draft / file).parent.mkdir(parents=True, exist_ok=True)
                     os.link(self.data / file, draft / file)
+                known = {p["id"] for p in projects}
+                copies = self.link_copies(draft, known)
+                runs = self.link_runs(draft, known)
                 (draft / MARKER).touch()
-                write(draft / "release.json", json.dumps({"commit": self.state["current"]}))
+                choices = {k: self.state.get(k) for k in ("previous", "address", "port", "login", "solver")}
+                about = {"commit": self.state["current"], "settings": choices, "copies": copies} | runs
+                write(draft / "release.json", json.dumps(about))
                 # The files are links and have their owner; an engine that checks the copy reads the rest.
                 for path in [draft, *draft.rglob("*")]:
                     os.chown(path, UID, UID)
@@ -749,8 +762,54 @@ class Staging:
         others = [p for p in sorted((self.root / "snapshots").glob("2*")) if p.name != pinned]
         for old in others[:-KEEP_SNAPSHOTS]:
             shutil.rmtree(old)
-        say(f"Snapshot {folder.name}: {len(files)} files")
+        say(
+            f"Snapshot {folder.name}: {len(files)} files, {copies} copies of unsaved work, {runs['runs']} "
+            f"simulations with {runs['runBytes'] / GB:.2f} GB"
+            + (f", without {len(runs['unfinished'])} that have not ended" if runs["unfinished"] else "")
+        )
         return folder
+
+    def link_copies(self, draft: Path, projects: set) -> int:
+        """Unsaved work, as the server copied it last. It replaces and drops these files at any time;
+        each is complete under its name, so one that has gone is no loss."""
+        (draft / "autosave").mkdir()
+        count = 0
+        for file in (self.data / "autosave").glob("*.aerocad"):
+            if ".tmp-" in file.name or file.name.split(".")[0] not in projects:
+                continue
+            with contextlib.suppress(FileNotFoundError):
+                os.link(file, draft / "autosave" / file.name, follow_symlinks=False)
+                count += 1
+        return count
+
+    def link_runs(self, draft: Path, projects: set) -> dict:
+        """Simulations that have ended, with everything the page shows of them. One that waits or runs is
+        left out: the solver still writes it, and a restored server would start it again."""
+        count = size = 0
+        unfinished = []
+        for request in sorted(self.jobs.glob("*/*/request.json")):
+            source = request.parent
+            if source.is_symlink() or source.parent.is_symlink() or source.parent.name not in projects:
+                continue
+            try:
+                ended = json.loads((source / "solver.json").read_text())["state"] in ENDED
+            except (OSError, ValueError, LookupError, TypeError):
+                ended = False
+            if not ended:
+                unfinished.append(source.name)
+                continue
+            for path, folders, names in os.walk(source):
+                if Path(path) == source:
+                    folders[:] = [f for f in folders if not DECOMPOSED.fullmatch(f)]
+                target = draft / "jobs" / Path(path).relative_to(self.jobs)
+                target.mkdir(parents=True)
+                for name in names:
+                    info = os.lstat(Path(path, name))
+                    if stat.S_ISREG(info.st_mode):  # a link could lead anywhere
+                        os.link(Path(path, name), target / name, follow_symlinks=False)
+                        size += info.st_size
+            count += 1
+        return {"runs": count, "runBytes": size, "unfinished": unfinished}
 
     def configure_backup(self, repository: str, rclone: Path | None):
         """Under the lock: a second key would shut out whoever makes the repository with the first."""
@@ -838,15 +897,78 @@ class Staging:
         """Restore a specified backup or the newest staging backup into a fresh folder."""
         need(snapshot == "latest" or re.fullmatch("[0-9a-f]{64}", snapshot), "Invalid snapshot ID")
         with self.lock(), self.restic() as restic:
-            folder = Path(tempfile.mkdtemp(prefix="restore-", dir=self.root / "checks"))
-            restic("restore", snapshot, "--host", PROJECT, "--tag", PROJECT, "--target", folder, "--verify")
-            for path in [folder, *folder.rglob("*")]:
-                need(not path.is_symlink(), "Unexpected link in backup")
-                os.chown(path, UID, UID, follow_symlinks=False)
-            need((folder / MARKER).is_file(), "Missing data marker")
-            self.need_opened_by(self.release(self.state["current"]), folder)
-            shutil.rmtree(folder)
+            shutil.rmtree(self.fetch(restic, snapshot))
         say(f"Verified restore of {snapshot} backup")
+
+    def fetch(self, restic, snapshot: str) -> Path:
+        """A backup in a fresh folder, after the installed engine opened every project in it."""
+        scope = ("--host", PROJECT, "--tag", PROJECT)
+        size = json.loads(restic("stats", "--json", "--mode", "restore-size", *scope, snapshot))["total_size"]
+        self._space(self.root, size + RESERVE, "the restored backup")
+        folder = Path(tempfile.mkdtemp(prefix="restore-", dir=self.root / "checks"))
+        restic("restore", snapshot, *scope, "--target", folder, "--verify")
+        for path in [folder, *folder.rglob("*")]:
+            need(not path.is_symlink(), "Unexpected link in backup")
+            os.chown(path, UID, UID, follow_symlinks=False)
+        need((folder / MARKER).is_file(), "Missing data marker")
+        self.need_opened_by(self.release(self.state["current"]), folder)
+        return folder
+
+    def restore(self, snapshot: str, repository: str | None = None, rclone: Path | None = None):
+        """Puts a backup in the place of the present projects and simulations. Nothing is deleted: what
+        was there is kept in `replaced`, and comes back when the restored data does not start."""
+        need(re.fullmatch("[0-9a-f]{64}", snapshot), "Name the backup by its full snapshot ID")
+        with self.lock(restoring=True):
+            release = self.release(self.state["current"])
+            if kept := self.state.get("restoring"):
+                say("The last restore was cut off. Putting back what was there before it")
+                self.compose(release, "--profile", "solver", "stop")
+                self.put_back(self.root / "replaced" / kept)
+            if repository:
+                self.configure_backup(repository, rclone)
+            with self.restic() as restic:
+                folder = self.fetch(restic, snapshot)
+            about = json.loads((folder / "release.json").read_text())
+            failed = None
+            with self.no_new_run() as busy:
+                need(not busy, f"The simulation {busy} is running. Restore when it has ended")
+                self.compose(release, "--profile", "solver", "stop")
+                kept = self.root / "replaced" / time.strftime("%Y%m%d-%H%M%S")
+                kept.mkdir(parents=True, mode=0o700)
+                self.write_state(self.state | {"restoring": kept.name})
+                try:
+                    runs = folder / "jobs"
+                    runs.mkdir(mode=0o700, exist_ok=True)
+                    os.chown(runs, UID, UID)
+                    for name, new in (("jobs", runs), ("data", folder)):
+                        (self.root / name).rename(kept / name)
+                        new.rename(self.root / name)
+                    (self.data / "release.json").unlink()
+                    self.start(release)
+                except (Problem, OSError, subprocess.TimeoutExpired) as e:
+                    failed = e
+                    self.show_log()
+                    self.compose(release, "stop")
+                    self.put_back(kept)
+            if failed:
+                try:
+                    self.go_back(release, failed)
+                finally:
+                    self.update_solver(release)
+            self.write_state({k: v for k, v in self.state.items() if k != "restoring"})
+            self.record("restore", release.commit)
+            say(f"Restored {about.get('runs', 0)} simulations and all projects, as {about['commit'][:7]} left them")
+            say(f"What was there before is kept in {kept}")
+            self.update_solver(release)
+
+    def put_back(self, kept: Path):
+        """Undoes a restore, however far it came. The restored data is kept as well."""
+        for name in ("jobs", "data"):
+            if (kept / name).exists():
+                if (self.root / name).exists():
+                    (self.root / name).rename(kept / f"{name}-restored")
+                (kept / name).rename(self.root / name)
+        self.write_state({k: v for k, v in self.state.items() if k != "restoring"})
 
 
 def http_status(url: str) -> int | str:
@@ -887,6 +1009,10 @@ def main() -> int:
     )
     sub = commands.add_parser("restore-check")
     sub.add_argument("--snapshot", default="latest", help="full restic snapshot ID")
+    sub = commands.add_parser("restore", help="replace the present data with a backup")
+    sub.add_argument("--snapshot", required=True, help="full restic snapshot ID")
+    sub.add_argument("--repository", help="on a new server, whose config folder has the restic.key")
+    sub.add_argument("--rclone-config", type=Path)
     for name in ("status", "set-password"):
         commands.add_parser(name)
     args = parser.parse_args()
@@ -918,6 +1044,8 @@ def main() -> int:
             staging.backup(args.repository, args.rclone_config)
         elif args.command == "restore-check":
             staging.restore_check(args.snapshot)
+        elif args.command == "restore":
+            staging.restore(args.snapshot, args.repository, args.rclone_config)
         elif args.command == "rollback":
             staging.rollback(args.accept_parts)
         else:

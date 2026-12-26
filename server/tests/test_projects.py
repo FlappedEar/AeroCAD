@@ -3200,6 +3200,19 @@ def test_variant_and_part_names_cannot_move_the_export_separator(api, variant):
     assert first != second
 
 
+def test_a_variant_that_starts_with_the_separator_keeps_its_export_name(api):
+    id = api.create()["id"]
+    number = api.ok(add(api, id, 0, "box", size=[20, 10, 6]))["project"]["parts"][0]["id"]
+    api.ok(api.command(id, 1, action="rename_variant", variant=1, name="- Track"))
+    api.ok(api.command(id, 2, action="rename", part=number, name="Lip"))
+    api.ok(api.command(id, 3, action="duplicate_variant", name="Track"))
+    api.ok(api.command(id, 4, action="rename", part=number, name="Lip -"))
+    [second] = exported_names(api, id, 5, [number])
+    api.ok(api.command(id, 5, action="toggle_variant"))
+    [first] = exported_names(api, id, 6, [number])
+    assert first != second
+
+
 def test_a_literal_part_name_cannot_impersonate_a_numbered_export(api):
     id = api.create()["id"]
     for i in range(3):

@@ -8,6 +8,10 @@ be in the catalogue and open in the engine with the number of parts and triangle
 Parts made in the project, such as a fitted surface, get new triangles when it is opened, so with such
 parts only their number counts. Where a step fails in this engine its parts are missing: that is told, but
 it is no damage. A project that was never saved has nothing to open and is no problem.
+
+With simulations in `jobs`, each must have ended and belong to a project, and the engine must read what
+the finished ones found. Copies of unsaved work are opened too. One that does not open is told, because
+the saved projects do not depend on it.
 """
 
 import asyncio
@@ -18,6 +22,7 @@ import tempfile
 from pathlib import Path
 
 from .config import Settings
+from .simulations import ENDED
 from .store import FORMAT, file_digest
 from .worker import Worker, WorkerFailed, WorkerLost
 
@@ -52,16 +57,61 @@ async def verify(settings: Settings, root: Path) -> dict:
             )
         else:
             saved.append(row)
+    finished: dict[str, list[str]] = {}
+    known = {r["id"] for r in db.execute("SELECT id FROM projects")}
+    runs = [f for f in sorted((root / "jobs").glob("*/*")) if f.is_dir()]
+    for run in runs:
+        name = run.relative_to(root)
+        try:
+            request, report = (json.loads((run / f).read_text()) for f in ("request.json", "solver.json"))
+            if run.parent.name not in known or request["project"] != run.parent.name:
+                problems.append(f"{name} belongs to no project")
+            elif report["state"] not in ENDED:
+                problems.append(f"{name} has not ended")
+            elif report["state"] == "finished":
+                finished.setdefault(run.parent.name, []).append(run.name)
+        except (OSError, ValueError, LookupError, TypeError) as e:
+            problems.append(f"{name} is incomplete: {e}")
+
+    async def start(project: str, scratch: str) -> Worker:
+        return await Worker.start(
+            settings.worker,
+            Path(scratch) / project,
+            settings.worker_memory,
+            settings.command_timeout,
+            root / "jobs" / project,
+        )
+
+    copies = [c for c in sorted((root / "autosave").glob("*.aerocad")) if ".tmp-" not in c.name]
     with tempfile.TemporaryDirectory() as scratch:
+        for project, names in finished.items():
+            worker = None
+            try:
+                worker = await start(project, scratch)
+                for name in names:
+                    params = {"run": name, "maxPoints": 2}
+                    found = await worker.request("execute", name="simulation.results", params=params)
+                    if not found["finalResults"]["available"]:
+                        failing.append(f"simulation {name} has no final results: {found['finalResults']['reasons']}")
+            except (WorkerFailed, WorkerLost) as e:
+                problems.append(f"simulations of project {project} cannot be read: {e}")
+            finally:
+                if worker:
+                    await worker.stop()
+        for copy in copies:
+            worker = None
+            try:
+                worker = await start(copy.name.split(".")[0], scratch)
+                await worker.execute("project.open", {"path": str(copy), "recover": True})
+            except (WorkerFailed, WorkerLost) as e:
+                failing.append(f"the copy of unsaved work {copy.name} does not open: {e}")
+            finally:
+                if worker:
+                    await worker.stop()
         for row in saved:
             worker = None
             try:
-                worker = await Worker.start(
-                    settings.worker,
-                    Path(scratch) / row["project"],
-                    settings.worker_memory,
-                    settings.command_timeout,
-                )
+                worker = await start(row["project"], scratch)
                 path = root / "projects" / row["project"] / row["file"]
                 await worker.execute("project.open", {"path": str(path)})
                 state = await worker.request("state")
@@ -92,6 +142,8 @@ async def verify(settings: Settings, root: Path) -> dict:
         "projects": projects,
         "opened": len(saved),
         "files": len(files),
+        "runs": len(runs),
+        "copies": len(copies),
         "problems": problems,
     }
 

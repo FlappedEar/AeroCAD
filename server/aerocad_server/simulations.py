@@ -29,6 +29,7 @@ log = logging.getLogger("aerocad.simulations")
 
 MAX_QUEUED = 5
 LOG_BYTES = 64 * 1024
+ENDED = ("finished", "failed", "cancelled", "interrupted")  # a run in one of these is never written again
 _RUN = re.compile(r"[A-Za-z0-9_-]{1,120}")
 
 
