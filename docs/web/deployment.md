@@ -111,6 +111,8 @@ loaded again. What M4 does with a project that was saved by M5:
 - Lips, fins and trims show their saved shape. When only some outlines were chosen (`points`), M4 refuses to edit
   the step, and would use **all** outlines if it has to compute it again, for example after an edit of the
   sketch. Do not edit such steps before M5 is back.
+- Names and visibility that belong to one variant (`display`, CAD-441) mean nothing to M4: it shows those of the
+  active variant. A project that M4 **saves** loses them for the other variants; the parts themselves stay.
 - The file of a saved revision is never changed, so M5 finds it as it was.
 - A lip, fin or trim that lost its outline fails in M5, but M4 builds it from all outlines and finds more
   parts than were saved. The rollback then stops and names the projects. Look at them; repair the step, or

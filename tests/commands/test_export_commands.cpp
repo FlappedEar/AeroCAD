@@ -922,16 +922,19 @@ TEST_CASE("The export check names the facet error, which is limited on a big par
     INFO(check.toJson().dump());
     REQUIRE(check.ok);
     const Json& report = check.data.at("parts")[0];
-    // Of the mesh as made here: how far the middle of a side on the rim is inside the circle.
+    // Of the mesh as made here: how far the middle of a side on the rim is inside the circle. Only of the
+    // round face, because a side across the flat caps is exact.
     const auto mesh = geometry::tessellate(*part.shape, geometry::printTessellation(*part.shape));
     double worst = 0.0;
-    for (const auto& t : mesh.triangles())
+    for (const auto& t : mesh.triangles()) {
+        const double z = mesh.vertices()[t[0]].z;
+        if (std::abs(mesh.vertices()[t[1]].z - z) < 1e-6 && std::abs(mesh.vertices()[t[2]].z - z) < 1e-6)
+            continue;
         for (std::size_t k = 0; k < 3; ++k) {
             const core::Vec3 a = mesh.vertices()[t[k]], b = mesh.vertices()[t[(k + 1) % 3]];
-            const double r = 0.5 * diameter;
-            if (std::hypot(a.x, a.y) > r - 1e-6 && std::hypot(b.x, b.y) > r - 1e-6 && (a - b).length() < 0.5 * r)
-                worst = std::max(worst, r - std::hypot(0.5 * (a.x + b.x), 0.5 * (a.y + b.y)));
+            worst = std::max(worst, 0.5 * diameter - std::hypot(0.5 * (a.x + b.x), 0.5 * (a.y + b.y)));
         }
+    }
     CHECK(worst > 0.0);
     CHECK(worst <= 1.1 * geometry::kMaxPrintDeflection);
     CHECK(report.at("facetError").get<double>() == Approx(worst).margin(0.002));
