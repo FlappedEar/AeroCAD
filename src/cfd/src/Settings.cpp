@@ -45,7 +45,7 @@ std::string partSizeWarning(double length)
     const std::string what = std::string(size) + " long";
     return "The part is " + what +
            ". Check its units: a model saved in metres or inches comes in at the wrong size. Convert it first "
-           "(MESH > Scan Tools > \"This part is in\" > Convert); the simulation runs at the size shown.";
+           "(Scan tools > \"This part is in\" > Convert); the simulation runs at the size shown.";
 }
 
 std::string openPartWarning(std::size_t openEdges)
@@ -55,7 +55,7 @@ std::string openPartWarning(std::size_t openEdges)
     return "The part is not closed (" + std::to_string(openEdges) +
            " open edges: holes, or a scan shell or surface with no inside). The wind tunnel needs a closed "
            "body: around an open shell the mesh makes a layer about one cell thick, so the forces depend on the "
-           "mesh, not on the part. Close it first (MESH > Scan Tools > Repair, with \"Fill holes up to\" at least " +
+           "mesh, not on the part. Close it first (Scan tools > Repair, with \"Fill holes up to\" at least " +
            std::to_string(openEdges) + " edges), or give a surface thickness.";
 }
 
