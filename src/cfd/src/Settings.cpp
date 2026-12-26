@@ -16,7 +16,8 @@ int Settings::effectiveIterations() const
         return iterations;
     switch (mesh) {
     case MeshLevel::Coarse: return 300;
-    case MeshLevel::Medium: return 500;
+    case MeshLevel::Medium:
+    case MeshLevel::Surface: return 500;
     case MeshLevel::Fine: return 800;
     }
     return 300;
@@ -63,6 +64,7 @@ std::string_view meshLevelName(MeshLevel level)
     switch (level) {
     case MeshLevel::Coarse: return "coarse";
     case MeshLevel::Medium: return "medium";
+    case MeshLevel::Surface: return "surface";
     case MeshLevel::Fine: return "fine";
     }
     return "coarse";
@@ -74,6 +76,8 @@ std::optional<MeshLevel> parseMeshLevel(std::string_view name)
         return MeshLevel::Coarse;
     if (name == "medium")
         return MeshLevel::Medium;
+    if (name == "surface")
+        return MeshLevel::Surface;
     if (name == "fine")
         return MeshLevel::Fine;
     return std::nullopt;
@@ -100,6 +104,7 @@ Json toJson(const Settings& s)
         {"viscosityRatio", s.viscosityRatio},
         {"mesh", meshLevelName(s.mesh)},
         {"iterations", s.effectiveIterations()},
+        {"fixedIterations", s.fixedIterations},
         {"ground", s.ground},
         {"groundMoving", s.groundMoving},
         {"rotatingWheels", s.rotatingWheels},
@@ -166,11 +171,13 @@ Settings settingsFromJson(const Json& j)
     if (j.contains("mesh")) {
         const auto level = parseMeshLevel(j.at("mesh").get<std::string>());
         if (!level)
-            throw std::invalid_argument("mesh must be coarse, medium or fine");
+            throw std::invalid_argument("mesh must be coarse, medium, surface or fine");
         s.mesh = *level;
     }
     if (j.contains("iterations"))
         s.iterations = std::clamp(j.at("iterations").get<int>(), 0, 100000);
+    if (j.contains("fixedIterations"))
+        s.fixedIterations = j.at("fixedIterations").get<bool>();
     if (j.contains("ground"))
         s.ground = j.at("ground").get<bool>();
     if (s.ground && s.incidence != 0.0)
@@ -203,36 +210,32 @@ Json settingsSchema()
         {"flowDirection",
          {{"type", "string"},
           {"enum", {"+X", "-X", "+Y", "-Y"}},
-          {"description", "Direction the air flows in, model axes (Z up). Default +Y (air hits the side seen in "
-                          "the Front view)."}}},
+          {"description", "Air travels along this model axis (Z up, default +Y from Front)."}}},
         {"incidence", num("Free-air incidence in degrees, positive for rising flow.")},
         {"domainScale", num("Domain clearance multiplier from 1 to 2.")},
         {"turbulenceModel", {{"type", "string"}, {"enum", {"kOmegaSST", "kOmega"}},
-                             {"description", "Steady RANS closure for the wind tunnel."}}},
-        {"yaw", num("Yaw (crosswind) in degrees, -30..30 (default 0): the air turns this far counter-clockwise, "
-                    "seen from above, from flowDirection. Forces are in wind axes; a moving floor moves along "
-                    "flowDirection at speed * cos(yaw), and rotating wheels roll with it.")},
+                             {"description", "Steady RANS closure."}}},
+        {"yaw", num("Degrees CCW from flowDirection seen from above (-30..30, default 0). Wind-axis forces. "
+                    "Road and tyres follow flowDirection at speed * cos(yaw).")},
         {"mesh",
          {{"type", "string"},
-          {"enum", {"coarse", "medium", "fine"}},
-          {"description", "Mesh resolution. coarse = minutes, fine = much slower but more accurate."}}},
+          {"enum", {"coarse", "medium", "surface", "fine"}},
+          {"description", "Surface refines the body on the medium background grid."}}},
         {"iterations",
          {{"type", "integer"},
           {"minimum", 0},
-          {"description", "Maximum solver iterations (0 = preset default: 300/500/800)."}}},
+          {"description", "Iteration cap (0 uses 300/500/500/800 by mesh)."}}},
+        {"fixedIterations", {{"type", "boolean"}, {"description", "Disable both early stops."}}},
         {"ground", {{"type", "boolean"}, {"description", "Add a floor below the geometry."}}},
         {"groundMoving",
          {{"type", "boolean"},
-          {"description", "The floor moves with the air like a road (default true); false = fixed wind-tunnel "
-                          "floor."}}},
+          {"description", "Moving road (default true) or fixed floor."}}},
         {"groundHeight",
-         num("Floor height in model Z, mm (default: just below the lowest point). Not above the part; context "
-             "parts such as supports may reach below it.")},
+         num("Floor Z in model mm at or below part bottom. Defaults just below. Supports may cross it.")},
         {"rotatingWheels",
          {{"type", "boolean"},
-          {"description", "Turn the wheels with the moving floor: wheels standing on the part's bottom are found, "
-                          "the floor touches the tyres and their surfaces move with it (default false; needs "
-                          "ground and groundMoving)."}}},
+          {"description", "Roll detected tyres at the part bottom with the road. Off by default. "
+                          "Requires ground, groundMoving and automatic height."}}},
         {"referenceArea", num("Reference area for Cd/Cl in m^2 (default: frontal area of the part).")},
         {"referenceLength", num("Reference length in m (default: part length along the flow).")},
         {"kinematicViscosity", num("Kinematic viscosity in m^2/s (default 1.5e-5, air).")},
@@ -261,6 +264,7 @@ std::string describeCondition(const std::string& key, const Json& a, const Json&
         Label{"turbulenceIntensity", "Turbulence intensity", " %", 100.0},
         Label{"viscosityRatio", "Turbulent viscosity ratio", "", 1.0},
         Label{"mesh", "Mesh", "", 1.0},
+        Label{"fixedIterations", "Fixed iterations", "", 1.0},
         Label{"ground", "Floor", "", 1.0},
         Label{"groundMoving", "Floor motion", "", 1.0},
         Label{"groundHeight", "Floor height", " mm", 1.0},
@@ -272,7 +276,7 @@ std::string describeCondition(const std::string& key, const Json& a, const Json&
         return key;
     auto value = [&](const Json& settings) -> std::string {
         const Json v = settings.value(key, Json());
-        if (key == "ground")
+        if (key == "ground" || key == "fixedIterations")
             return v.is_boolean() && v.get<bool>() ? "on" : "off";
         if (key == "groundMoving")
             return v.is_boolean() && !v.get<bool>() ? "fixed" : "moving";
@@ -309,13 +313,14 @@ std::vector<std::string> differingConditions(const Json& a, const Json& b)
                                      "turbulenceIntensity",
                                      "viscosityRatio",
                                      "mesh",
+                                     "fixedIterations",
                                      "ground",
                                      "groundMoving",
                                      "groundHeight",
                                      "rotatingWheels"};
     // Runs written before a setting existed used what is now its default.
     static const Json defaults{
-        {"incidence", 0.0}, {"domainScale", 1.0}, {"turbulenceModel", "kOmegaSST"},
+        {"incidence", 0.0}, {"domainScale", 1.0}, {"turbulenceModel", "kOmegaSST"}, {"fixedIterations", false},
         {"groundMoving", true}, {"groundHeight", nullptr}, {"rotatingWheels", false}, {"yaw", 0.0}};
     std::vector<std::string> diff;
     for (const char* key : keys) {
@@ -331,6 +336,9 @@ std::vector<std::string> differingConditions(const Json& a, const Json& b)
             diff.emplace_back(key);
         }
     }
+    if (a.value("fixedIterations", false) && b.value("fixedIterations", false) &&
+        a.value("iterations", 0) != b.value("iterations", 0))
+        diff.emplace_back("iterations");
     return diff;
 }
 

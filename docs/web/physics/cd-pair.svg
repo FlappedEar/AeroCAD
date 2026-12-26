@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="664" viewBox="0 0 1000 664" role="img" aria-labelledby="name description">
+<title id="name">Ahmed   /   ΔCd   /   26° minus 25°</title><desc id="description">Dot = signed difference. Line = sum of iteration indicators. Native review flags exclude separate y+ alerts.</desc>
+<rect width="100%" height="100%" rx="12" fill="#f7fafc"/>
+<g font-family="DejaVu Sans, sans-serif" fill="#122843">
+<text x="28.0" y="38" font-size="24" font-weight="700" text-anchor="start" fill="#122843">Ahmed   /   ΔCd   /   26° minus 25°</text>
+<text x="28.0" y="69" font-size="15" font-weight="400" text-anchor="start" fill="#425467">Dot = signed difference. Line = sum of iteration indicators. Native review flags exclude separate y+ alerts.</text>
+<rect x="14" y="117" width="970" height="37" fill="#e9f0f7"/>
+<text x="28.0" y="140" font-size="15" font-weight="400" text-anchor="start" fill="#122843">Coarse</text>
+<text x="969.0" y="140" font-size="17" font-weight="700" text-anchor="end" fill="#006b72">0.00381</text>
+<path d="M535.0 135H538.4" stroke="#006b72" stroke-width="4"/>
+<circle cx="536.7" cy="135" r="6" fill="#006b72"/>
+<text x="28.0" y="179" font-size="15" font-weight="400" text-anchor="start" fill="#122843">Medium</text>
+<text x="969.0" y="179" font-size="17" font-weight="700" text-anchor="end" fill="#ae4518">0.00043</text>
+<path d="M332.9 174H511.4" stroke="#ae4518" stroke-width="4"/>
+<circle cx="422.1" cy="174" r="6" fill="#ae4518"/>
+<rect x="14" y="195" width="970" height="37" fill="#e9f0f7"/>
+<text x="28.0" y="218" font-size="15" font-weight="400" text-anchor="start" fill="#122843">Surface</text>
+<text x="969.0" y="218" font-size="17" font-weight="700" text-anchor="end" fill="#ae4518">0.00122</text>
+<path d="M370.3 213H527.1" stroke="#ae4518" stroke-width="4"/>
+<circle cx="448.7" cy="213" r="6" fill="#ae4518"/>
+<text x="28.0" y="257" font-size="15" font-weight="400" text-anchor="start" fill="#122843">Medium repeat</text>
+<text x="969.0" y="257" font-size="17" font-weight="700" text-anchor="end" fill="#ae4518">0.00018</text>
+<path d="M362.0 252H465.1" stroke="#ae4518" stroke-width="4"/>
+<circle cx="413.6" cy="252" r="6" fill="#ae4518"/>
+<rect x="14" y="273" width="970" height="37" fill="#e9f0f7"/>
+<text x="28.0" y="296" font-size="15" font-weight="400" text-anchor="start" fill="#122843">Surface repeat</text>
+<text x="969.0" y="296" font-size="17" font-weight="700" text-anchor="end" fill="#ae4518">0.00121</text>
+<path d="M356.4 291H540.6" stroke="#ae4518" stroke-width="4"/>
+<circle cx="448.5" cy="291" r="6" fill="#ae4518"/>
+<text x="28.0" y="335" font-size="15" font-weight="400" text-anchor="start" fill="#122843">Fine</text>
+<text x="969.0" y="335" font-size="17" font-weight="700" text-anchor="end" fill="#ae4518">0.00429</text>
+<path d="M310.9 330H795.1" stroke="#ae4518" stroke-width="4"/>
+<circle cx="553.0" cy="330" r="6" fill="#ae4518"/>
+<rect x="14" y="351" width="970" height="37" fill="#e9f0f7"/>
+<text x="28.0" y="374" font-size="15" font-weight="400" text-anchor="start" fill="#122843">Medium long</text>
+<text x="969.0" y="374" font-size="17" font-weight="700" text-anchor="end" fill="#ae4518">0.00073</text>
+<path d="M373.5 369H490.5" stroke="#ae4518" stroke-width="4"/>
+<circle cx="432.0" cy="369" r="6" fill="#ae4518"/>
+<text x="28.0" y="413" font-size="15" font-weight="400" text-anchor="start" fill="#122843">Surface long</text>
+<text x="969.0" y="413" font-size="17" font-weight="700" text-anchor="end" fill="#ae4518">0.00138</text>
+<path d="M454.1 408H454.6" stroke="#ae4518" stroke-width="4"/>
+<circle cx="454.4" cy="408" r="6" fill="#ae4518"/>
+<rect x="14" y="429" width="970" height="37" fill="#e9f0f7"/>
+<text x="28.0" y="452" font-size="15" font-weight="400" text-anchor="start" fill="#122843">Medium settle</text>
+<text x="969.0" y="452" font-size="17" font-weight="700" text-anchor="end" fill="#ae4518">0.00276</text>
+<path d="M427.1 447H575.4" stroke="#ae4518" stroke-width="4"/>
+<circle cx="501.2" cy="447" r="6" fill="#ae4518"/>
+<text x="28.0" y="491" font-size="15" font-weight="400" text-anchor="start" fill="#122843">Surface settle</text>
+<text x="969.0" y="491" font-size="17" font-weight="700" text-anchor="end" fill="#006b72">0.00150</text>
+<path d="M450.0 486H466.4" stroke="#006b72" stroke-width="4"/>
+<circle cx="458.2" cy="486" r="6" fill="#006b72"/>
+<rect x="14" y="507" width="970" height="37" fill="#e9f0f7"/>
+<text x="28.0" y="530" font-size="15" font-weight="400" text-anchor="start" fill="#122843">Medium fixed</text>
+<text x="969.0" y="530" font-size="17" font-weight="700" text-anchor="end" fill="#ae4518">0.00182</text>
+<path d="M374.5 525H563.9" stroke="#ae4518" stroke-width="4"/>
+<circle cx="469.2" cy="525" r="6" fill="#ae4518"/>
+<text x="28.0" y="569" font-size="15" font-weight="400" text-anchor="start" fill="#122843">Surface fixed</text>
+<text x="969.0" y="569" font-size="17" font-weight="700" text-anchor="end" fill="#006b72">0.00148</text>
+<path d="M457.4 564H457.8" stroke="#006b72" stroke-width="4"/>
+<circle cx="457.6" cy="564" r="6" fill="#006b72"/>
+<text x="277.0" y="610" font-size="14" font-weight="400" text-anchor="middle" fill="#45566e">-0.00384</text>
+<text x="415.0" y="610" font-size="14" font-weight="400" text-anchor="middle" fill="#45566e">0.00023</text>
+<text x="553.0" y="610" font-size="14" font-weight="400" text-anchor="middle" fill="#45566e">0.00429</text>
+<text x="691.0" y="610" font-size="14" font-weight="400" text-anchor="middle" fill="#45566e">0.00835</text>
+<text x="829.0" y="610" font-size="14" font-weight="400" text-anchor="middle" fill="#45566e">0.01241</text>
+<text x="407.4" y="101" font-size="15" font-weight="700" text-anchor="middle" fill="#593f94">No change</text>
+<path d="M407.4 110V588" stroke="#593f94" stroke-dasharray="4 4" stroke-width="2"/>
+<text x="28.0" y="642" font-size="14" font-weight="400" text-anchor="start" fill="#45566e">AeroCAD Web   /   GMK   /   OpenFOAM v2506</text>
+<text x="970.0" y="642" font-size="14" font-weight="400" text-anchor="end" fill="#ae4518">Orange = numerical review required</text>
+</g>
+</svg>

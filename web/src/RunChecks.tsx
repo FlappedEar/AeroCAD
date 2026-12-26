@@ -2,7 +2,7 @@
 import { useState } from "react";
 import type { Run, RunResults } from "./api";
 
-const fmt = (n: number | null | undefined) => n == null ? "–" : (+n.toPrecision(4)).toString();
+const fmt = (n: number | null | undefined) => n == null || !Number.isFinite(n) ? "–" : (+n.toPrecision(4)).toString();
 const percent = (n: number | null) => n == null ? "–" : fmt(100 * n) + "%";
 
 function ResidualPlot({ data }: { data: NonNullable<RunResults["residuals"]> }) {
@@ -47,14 +47,26 @@ export function RunChecks({ run, results }: { run: Run; results: RunResults }) {
     {q.warnings?.map(w => <p className="warning" key={w}>{w}</p>)}
     <dl>
       <dt>checkMesh</dt><dd>{q.meshOk == null ? "Missing" : q.meshOk ? "Passed" : q.failedMeshChecks + " failed"}</dd>
-      <dt>Stop criterion</dt><dd>{q.solverConverged ? "Residuals" : q.forcesSettled ? "Settled forces" : "Unconfirmed"}</dd>
+      <dt>Stop criterion</dt><dd>{c?.settings.fixedIterations ? "Fixed budget" : q.solverConverged ?
+        "Residuals" : q.forcesSettled ? "Settled forces" : "Unconfirmed"}</dd>
       <dt>Continuity</dt><dd>{fmt(q.continuityError)}</dd>
+      {c && <>
+        <dt>Reference area</dt><dd>{fmt(c.referenceArea)} m²</dd>
+        <dt>Reference length</dt><dd>{fmt(c.referenceLength)} m</dd>
+        <dt>Re (Lref)</dt><dd>{fmt(c.settings.speed * c.referenceLength / c.settings.kinematicViscosity)}</dd>
+        <dt>Dynamic pressure</dt><dd>{fmt(0.5 * c.settings.density * c.settings.speed ** 2)} Pa</dd>
+      </>}
       <dt>Cd band / drift</dt><dd>{percent(q.cdFluctuation)} / {percent(q.cdDrift)}</dd>
+      {Object.entries(q.stationarity ?? {}).map(([axis, w]) => <span key={axis} style={{ display: "contents" }}>
+        <dt>{axis} peak / shift</dt><dd>{fmt(w.peak)} / {fmt(w.shift)}</dd>
+      </span>)}
       {summary && <><dt>Downforce</dt><dd>{fmt(-summary.liftN)} N</dd></>}
       {summary?.momentsNm?.map((n, i) => <span key={i} style={{ display: "contents" }}>
         <dt>{["Roll Mx", "Pitch My", "Yaw Mz"][i]}</dt><dd>{fmt(n)} N·m</dd>
       </span>)}
     </dl>
+    {q.stationarity && <p className="muted">Peak is the largest deviation from the last fifth’s mean.
+      Shift compares the last two fifths. Neither measures mesh error.</p>}
     <p className="muted">Wind axes · +X along flow, +Y left, +Z normal towards model up. Downforce is −lift.
       {c?.frame && " Right-hand moments about model (" + c.frame.origin.map(fmt).join(", ") + ") mm."}</p>
     <details>
@@ -62,7 +74,12 @@ export function RunChecks({ run, results }: { run: Run; results: RunResults }) {
       <p>{run.variant?.name || "Legacy run"} · revision {run.revision}</p>
       {run.members?.map(m => <p key={m.id}>{m.name} · {m.geometry}</p>)}
       {c && <p>{c.settings.speed} m/s · {c.settings.flowDirection} · yaw {c.settings.yaw}° · incidence {c.settings.incidence}°
-        · {c.settings.mesh} · {c.settings.turbulenceModel} · {c.settings.density} kg/m³ · {c.settings.kinematicViscosity} m²/s</p>}
+        · {c.settings.mesh} · {c.settings.turbulenceModel} · {c.settings.density} kg/m³ · {c.settings.kinematicViscosity} m²/s
+        · intensity {percent(c.settings.turbulenceIntensity)} · νt/ν {fmt(c.settings.viscosityRatio)}</p>}
+      {Object.entries(q.yPlus ?? {}).map(([patch, y]) =>
+        <p key={patch}>{patch} y+ · min {fmt(y.min)} · mean {fmt(y.mean)} · max {fmt(y.max)}</p>)}
+      {Object.entries(q.prismLayers ?? {}).map(([patch, l]) =>
+        <p key={patch}>{patch} · {fmt(l.mean)} mean prism layers · {l.requested} requested · {l.faces} faces</p>)}
       <dl>{Object.entries(q.checks ?? {}).map(([key, value]) => <span key={key} style={{ display: "contents" }}>
         <dt>{key}</dt><dd>{value}</dd></span>)}</dl>
       {!!q.meshLog?.length && <pre>{q.meshLog.join("\n")}</pre>}

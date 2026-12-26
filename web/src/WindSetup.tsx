@@ -17,6 +17,7 @@ export function readSettings(form: FormData): RunSettings {
     flowDirection: (form.get("flow") || "+Y") as RunSettings["flowDirection"],
     mesh: (form.get("mesh") || "coarse") as RunSettings["mesh"],
     iterations: num("iterations"),
+    fixedIterations: form.has("fixedIterations"),
     yaw: num("yaw"), incidence: num("incidence"),
     ground: !!floor && floor !== "air", groundMoving: floor !== "fixed",
     groundHeight: optional("groundHeight"), rotatingWheels: form.has("wheels"),
@@ -105,11 +106,14 @@ export function WindSetup({ project, part, runs, solver, build }: {
       {floor === "road" && <label className="wide check"><input name="wheels" type="checkbox" checked={wheels}
         onChange={e => setWheels(e.target.checked)} />Rotate detected wheels</label>}
       <label className="wide">Mesh<select name="mesh" value={mesh} onChange={e => setMesh(e.target.value)}>
-        <option value="coarse">Coarse, for a first look</option><option value="medium">Medium</option><option value="fine">Fine</option>
+        <option value="coarse">Coarse, for a first look</option><option value="medium">Medium</option>
+        <option value="surface">Surface</option><option value="fine">Fine</option>
       </select></label>
       <label>Iterations<input name="iterations" type="number" min="1" max="5000" step="1"
-        placeholder={mesh === "fine" ? "800" : mesh === "medium" ? "500" : "300"} /></label>
+        placeholder={mesh === "fine" ? "800" : mesh === "coarse" ? "300" : "500"} /></label>
       <label>Domain scale<input name="scale" type="number" min="1" max="2" step="any" defaultValue="1" required /></label>
+      <label className="check wide"><input type="checkbox" name="fixedIterations" />Use all iterations</label>
+      <p className="wide muted">For a drift check, disable early stopping. Allow more time and inspect the final residuals.</p>
       <details className="wide"><summary>Air, turbulence and references</summary>
         <div className="wind-grid">
           <label>ρ (kg/m³)<input type="number" name="density" min="0.1" max="5" step="any" defaultValue="1.205" required /></label>
@@ -118,13 +122,16 @@ export function WindSetup({ project, part, runs, solver, build }: {
             <option value="kOmega">Standard k–ω</option></select></label>
           <label>Intensity (%)<input type="number" name="intensity" min="0.0001" max="50" step="any" defaultValue="1" required /></label>
           <label>νt / ν<input type="number" name="ratio" min="0.0001" max="1000" step="any" defaultValue="10" required /></label>
+          <p className="wide muted">A stable force trace can depend on the turbulence model. Check k–ω results against SST.</p>
           <label>Area (m²)<input name="area" type="number" min="1e-10" max="10000" step="any" placeholder="Frontal" /></label>
           <label>Length (m)<input name="length" type="number" min="1e-8" max="1000" step="any" placeholder="Along flow" /></label>
         </div>
       </details>
       <p className="wide muted">Domain scale multiplies the clearances of 3 L upstream, 8 L downstream and 2.5 L on free sides.</p>
       <p className="wide muted">GMK solver limit · 8 GB RAM · 12 hours. {mesh === "fine" ?
-        "Fine can exceed a million cells. Check resources first." : "Refinement cost depends on curvature and gaps."}</p>
+        "Fine can exceed a million cells. Check resources first." : mesh === "surface" ?
+        "Surface halves the target spacing on the body while keeping the Medium tunnel, wake and layer count." :
+        "Refinement cost depends on curvature and gaps."}</p>
     </fieldset>
     <label className="wide">Label<input name="label" maxLength={80} /></label>
   </>;

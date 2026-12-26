@@ -1,0 +1,1321 @@
+{
+  "job": "20261226T093543-5393b4a04d",
+  "commit": "0b50676fb52367f2c9e27a48ecf6e032b27b309f",
+  "controller": "02cd691f6059a7189ec567a3c2cd8e285fbc2be9dc1a1c5c7a64402027b1e739",
+  "series": "ahmed-aligned",
+  "tests": {
+    "checkout": "passed",
+    "openfoam-ahmed": "passed"
+  },
+  "status": "passed",
+  "resources": {
+    "peakMemoryBytes": 14550913024,
+    "peakCores": 4.12,
+    "peakDiskGrowth": 224071680,
+    "cpuSeconds": 556.48,
+    "activeSeconds": 163.84
+  },
+  "seconds": {
+    "checkout": 4.16,
+    "openfoam-ahmed": 159.66
+  },
+  "GMK-AHMED": [
+    {
+      "conditions": {
+        "axes": "drag = along the flow, lift = +Z (model up), side = 90 degrees left of the flow",
+        "baseCellSize": 0.34800000000000003,
+        "characteristicLength": 1.044,
+        "contextHash": "0",
+        "domain": {
+          "max": [
+            8.874,
+            2.958,
+            2.938
+          ],
+          "min": [
+            -3.654,
+            -2.958,
+            -0.194
+          ]
+        },
+        "engine": "v2506",
+        "engineTarget": "v2506",
+        "frame": {
+          "incidence": 0,
+          "origin": [
+            522,
+            0,
+            194
+          ],
+          "quarterTurns": 0,
+          "scale": 0.001,
+          "yaw": 0
+        },
+        "geometryHash": "14471234828485903162",
+        "openfoam": "v2506",
+        "referenceArea": 0.112,
+        "referenceLength": 1.044,
+        "settings": {
+          "density": 1.205,
+          "domainScale": 1,
+          "fixedIterations": false,
+          "flowDirection": "+X",
+          "ground": true,
+          "groundHeight": 0,
+          "groundMoving": false,
+          "incidence": 0,
+          "iterations": 500,
+          "kinematicViscosity": 0.000015,
+          "mesh": "medium",
+          "preset": "external-flow-v1",
+          "processes": 4,
+          "referenceArea": 0.112,
+          "referenceLength": null,
+          "rotatingWheels": false,
+          "speed": 40,
+          "turbulenceIntensity": 0.01,
+          "turbulenceModel": "kOmegaSST",
+          "viscosityRatio": 10,
+          "yaw": 0
+        },
+        "wheels": []
+      },
+      "cost": {
+        "cpu": 46.764168999999995,
+        "diskBytes": 62297088,
+        "elapsed": 15.011711325,
+        "memoryPeakBytes": 272650240
+      },
+      "domain": {
+        "max": [
+          8.874,
+          2.958,
+          2.938
+        ],
+        "min": [
+          -3.654,
+          -2.958,
+          -0.194
+        ]
+      },
+      "domainScale": 1,
+      "layerRows": [
+        "patch faces    layers avg thickness[m]",
+        "                     near-wall overall",
+        "part 6626     2      0.00585   0.0118  ",
+        "Extruding 6614 out of 6626 faces (99.818895%). Removed extrusion at 4 faces.",
+        "Extruding 6614 out of 6626 faces (99.818895%). Removed extrusion at 0 faces.",
+        "patch faces        layers        overall thickness",
+        "              target   mesh     [m]       [%]",
+        "part 6626     2        1.84     0.00945   76.8    "
+      ],
+      "level": "medium",
+      "probe": "centred",
+      "quality": {
+        "cdDrift": 0.00036564395062032917,
+        "cdFluctuation": 0.0007124976298903765,
+        "cells": 67596,
+        "checks": {
+          "convergence": "passed",
+          "forceStability": "passed",
+          "massBalance": "passed",
+          "mesh": "passed",
+          "residual.Ux": "passed",
+          "residual.Uy": "passed",
+          "residual.Uz": "passed",
+          "residual.k": "passed",
+          "residual.omega": "passed",
+          "residual.p": "passed",
+          "stationarity.Cd": "passed",
+          "stationarity.Cl": "passed",
+          "stationarity.Cs": "passed"
+        },
+        "continuityError": 6.8810018e-7,
+        "failedMeshChecks": 0,
+        "finalResiduals": {
+          "Ux": 0.0000076061436,
+          "Uy": 0.000064990748,
+          "Uz": 0.000052865077,
+          "k": 0.0000022509745,
+          "omega": 1.1351321e-7,
+          "p": 0.000011982493
+        },
+        "forcesSettled": true,
+        "iterations": 163,
+        "meshOk": true,
+        "solverConverged": false,
+        "stationarity": {
+          "Cd": {
+            "indicator": 0.0001694338437499554,
+            "mean": 0.32247405515625005,
+            "peak": 0.0001362168437499256,
+            "previous": 0.322643489,
+            "shift": 0.0001694338437499554
+          },
+          "Cl": {
+            "indicator": 0.0007794079375000318,
+            "mean": 0.27044180806249996,
+            "peak": 0.0005450409375000187,
+            "previous": 0.271221216,
+            "shift": 0.0007794079375000318
+          },
+          "Cs": {
+            "indicator": 0.00007018255565625,
+            "mean": 0.00019675833909375002,
+            "peak": 0.000027569705093750008,
+            "previous": 0.00012657578343750001,
+            "shift": 0.00007018255565625
+          }
+        },
+        "status": "ok",
+        "warnings": []
+      },
+      "slant": 25,
+      "summary": {
+        "averaging": "mean over the last 20 % of the iterations",
+        "cd": 0.32247405515625005,
+        "cl": 0.27044180806249996,
+        "cs": 0.00019675833909375002,
+        "dragN": 34.816878790625005,
+        "frontLiftN": null,
+        "frontShare": null,
+        "iterationIndicator": {
+          "cd": 0.0001694338437499554,
+          "cl": 0.0007794079375000318,
+          "cs": 0.00007018255565625,
+          "dragN": 0.018293421874986393,
+          "liftN": 0.08415111874999681,
+          "momentsNm": [
+            0.0008413423821874984,
+            0.015618237499998244,
+            0.0006311100169374998
+          ],
+          "pressureDragN": 0.016260684374994838,
+          "sideN": 0.007577470171875,
+          "viscousDragN": 0.0020327393749983713
+        },
+        "iterations": 163,
+        "liftN": 29.199061124999997,
+        "momentsNm": [
+          -0.0023037342006250005,
+          -12.553852862500001,
+          0.0010353607821249999
+        ],
+        "pressureDragN": 31.448241696875005,
+        "rearLiftN": null,
+        "sideN": 0.02124360435625,
+        "spread": {
+          "cd": 0.00011488099999998336,
+          "cl": 0.00046230999999999356,
+          "cs": 0.0000212829,
+          "dragN": 0.012403500000001344,
+          "frontLiftN": null,
+          "liftN": 0.049914650000001615,
+          "rearLiftN": null,
+          "sideN": 0.0022978721999999986,
+          "wheelDragN": null,
+          "wheelLiftN": null
+        },
+        "viscousDragN": 3.368637096875001,
+        "wheelDragN": null,
+        "wheelLiftN": null
+      },
+      "yPlus": {
+        "ground": {
+          "max": 11989.9923,
+          "mean": 2968.59384,
+          "min": 511.46579,
+          "step": 163
+        },
+        "part": {
+          "max": 564.679605,
+          "mean": 214.067161,
+          "min": 17.3372403,
+          "step": 163
+        }
+      }
+    },
+    {
+      "conditions": {
+        "axes": "drag = along the flow, lift = +Z (model up), side = 90 degrees left of the flow",
+        "baseCellSize": 0.34800000000000003,
+        "characteristicLength": 1.044,
+        "contextHash": "0",
+        "domain": {
+          "max": [
+            13.05,
+            4.5035,
+            4.33
+          ],
+          "min": [
+            -5.394,
+            -4.1965,
+            -0.194
+          ]
+        },
+        "engine": "v2506",
+        "engineTarget": "v2506",
+        "frame": {
+          "incidence": 0,
+          "origin": [
+            522,
+            0,
+            194
+          ],
+          "quarterTurns": 0,
+          "scale": 0.001,
+          "yaw": 0
+        },
+        "geometryHash": "14471234828485903162",
+        "openfoam": "v2506",
+        "referenceArea": 0.112,
+        "referenceLength": 1.044,
+        "settings": {
+          "density": 1.205,
+          "domainScale": 1.5,
+          "fixedIterations": false,
+          "flowDirection": "+X",
+          "ground": true,
+          "groundHeight": 0,
+          "groundMoving": false,
+          "incidence": 0,
+          "iterations": 500,
+          "kinematicViscosity": 0.000015,
+          "mesh": "medium",
+          "preset": "external-flow-v1",
+          "processes": 4,
+          "referenceArea": 0.112,
+          "referenceLength": null,
+          "rotatingWheels": false,
+          "speed": 40,
+          "turbulenceIntensity": 0.01,
+          "turbulenceModel": "kOmegaSST",
+          "viscosityRatio": 10,
+          "yaw": 0
+        },
+        "wheels": []
+      },
+      "cost": {
+        "cpu": 55.785297,
+        "diskBytes": 70049525,
+        "elapsed": 17.012258627,
+        "memoryPeakBytes": 308015104
+      },
+      "domain": {
+        "max": [
+          13.05,
+          4.5035,
+          4.33
+        ],
+        "min": [
+          -5.394,
+          -4.1965,
+          -0.194
+        ]
+      },
+      "domainScale": 1.5,
+      "layerRows": [
+        "patch faces    layers avg thickness[m]",
+        "                     near-wall overall",
+        "part 6555     2      0.00587   0.0118  ",
+        "Extruding 6548 out of 6555 faces (99.893211%). Removed extrusion at 3 faces.",
+        "Extruding 6548 out of 6555 faces (99.893211%). Removed extrusion at 0 faces.",
+        "patch faces        layers        overall thickness",
+        "              target   mesh     [m]       [%]",
+        "part 6555     2        1.84     0.00949   76.7    "
+      ],
+      "level": "medium",
+      "probe": "aligned",
+      "quality": {
+        "cdDrift": 0.0007608885759834187,
+        "cdFluctuation": 0.0013838771851883735,
+        "cells": 77571,
+        "checks": {
+          "convergence": "passed",
+          "forceStability": "passed",
+          "massBalance": "passed",
+          "mesh": "passed",
+          "residual.Ux": "passed",
+          "residual.Uy": "passed",
+          "residual.Uz": "passed",
+          "residual.k": "passed",
+          "residual.omega": "passed",
+          "residual.p": "passed",
+          "stationarity.Cd": "passed",
+          "stationarity.Cl": "passed",
+          "stationarity.Cs": "passed"
+        },
+        "continuityError": 5.0649682e-7,
+        "failedMeshChecks": 0,
+        "finalResiduals": {
+          "Ux": 0.0000063071293,
+          "Uy": 0.0001191844,
+          "Uz": 0.000081536835,
+          "k": 0.0000021379215,
+          "omega": 9.5435477e-8,
+          "p": 0.000014277774
+        },
+        "forcesSettled": true,
+        "iterations": 177,
+        "meshOk": true,
+        "solverConverged": false,
+        "stationarity": {
+          "Cd": {
+            "indicator": 0.00037395345714291706,
+            "mean": 0.3197624794571429,
+            "peak": 0.0002466194571429381,
+            "previous": 0.319388526,
+            "shift": 0.00037395345714291706
+          },
+          "Cl": {
+            "indicator": 0.001251488600000017,
+            "mean": 0.2619208176,
+            "peak": 0.001251488600000017,
+            "previous": 0.2610354588571429,
+            "shift": 0.0008853587428571119
+          },
+          "Cs": {
+            "indicator": 0.00003402599100000019,
+            "mean": 0.0006591167732285715,
+            "peak": 0.00001024060522857148,
+            "previous": 0.0006250907822285713,
+            "shift": 0.00003402599100000019
+          }
+        },
+        "status": "ok",
+        "warnings": []
+      },
+      "slant": 25,
+      "summary": {
+        "averaging": "mean over the last 20 % of the iterations",
+        "cd": 0.3197624794571429,
+        "cl": 0.2619208176,
+        "cs": 0.0006591167732285715,
+        "dragN": 34.52411538285715,
+        "frontLiftN": null,
+        "frontShare": null,
+        "iterationIndicator": {
+          "cd": 0.00037395345714291706,
+          "cl": 0.001251488600000017,
+          "cs": 0.00003402599100000019,
+          "dragN": 0.04037500857142362,
+          "liftN": 0.13512071714285767,
+          "momentsNm": [
+            0.00009272922314285635,
+            0.04043256571428344,
+            0.0006493219771428541
+          ],
+          "pressureDragN": 0.03990447999999702,
+          "sideN": 0.0036737182028571402,
+          "viscousDragN": 0.0006157137142857039
+        },
+        "iterations": 177,
+        "liftN": 28.27906681714286,
+        "momentsNm": [
+          -0.009312406294857143,
+          -12.271449365714284,
+          0.04298704178571429
+        ],
+        "pressureDragN": 31.114647514285707,
+        "rearLiftN": null,
+        "sideN": 0.07116351977142857,
+        "spread": {
+          "cd": 0.000221256000000003,
+          "cl": 0.0011909404999999873,
+          "cs": 0.000007870306999999957,
+          "dragN": 0.023888649999999956,
+          "frontLiftN": null,
+          "liftN": 0.12858344999999893,
+          "rearLiftN": null,
+          "sideN": 0.0008497412999999981,
+          "wheelDragN": null,
+          "wheelLiftN": null
+        },
+        "viscousDragN": 3.4094678737142856,
+        "wheelDragN": null,
+        "wheelLiftN": null
+      },
+      "yPlus": {
+        "ground": {
+          "max": 12467.3406,
+          "mean": 4390.42497,
+          "min": 530.838885,
+          "step": 177
+        },
+        "part": {
+          "max": 608.152892,
+          "mean": 216.61281,
+          "min": 16.8807058,
+          "step": 177
+        }
+      }
+    },
+    {
+      "conditions": {
+        "axes": "drag = along the flow, lift = +Z (model up), side = 90 degrees left of the flow",
+        "baseCellSize": 0.34800000000000003,
+        "characteristicLength": 1.044,
+        "contextHash": "0",
+        "domain": {
+          "max": [
+            17.226,
+            5.8955,
+            5.722
+          ],
+          "min": [
+            -6.786,
+            -5.588500000000001,
+            -0.194
+          ]
+        },
+        "engine": "v2506",
+        "engineTarget": "v2506",
+        "frame": {
+          "incidence": 0,
+          "origin": [
+            522,
+            0,
+            194
+          ],
+          "quarterTurns": 0,
+          "scale": 0.001,
+          "yaw": 0
+        },
+        "geometryHash": "14471234828485903162",
+        "openfoam": "v2506",
+        "referenceArea": 0.112,
+        "referenceLength": 1.044,
+        "settings": {
+          "density": 1.205,
+          "domainScale": 2,
+          "fixedIterations": false,
+          "flowDirection": "+X",
+          "ground": true,
+          "groundHeight": 0,
+          "groundMoving": false,
+          "incidence": 0,
+          "iterations": 500,
+          "kinematicViscosity": 0.000015,
+          "mesh": "medium",
+          "preset": "external-flow-v1",
+          "processes": 4,
+          "referenceArea": 0.112,
+          "referenceLength": null,
+          "rotatingWheels": false,
+          "speed": 40,
+          "turbulenceIntensity": 0.01,
+          "turbulenceModel": "kOmegaSST",
+          "viscosityRatio": 10,
+          "yaw": 0
+        },
+        "wheels": []
+      },
+      "cost": {
+        "cpu": 69.475217,
+        "diskBytes": 80596282,
+        "elapsed": 21.011925617,
+        "memoryPeakBytes": 349528064
+      },
+      "domain": {
+        "max": [
+          17.226,
+          5.8955,
+          5.722
+        ],
+        "min": [
+          -6.786,
+          -5.588500000000001,
+          -0.194
+        ]
+      },
+      "domainScale": 2,
+      "layerRows": [
+        "patch faces    layers avg thickness[m]",
+        "                     near-wall overall",
+        "part 6555     2      0.00587   0.0118  ",
+        "Extruding 6548 out of 6555 faces (99.893211%). Removed extrusion at 3 faces.",
+        "Extruding 6548 out of 6555 faces (99.893211%). Removed extrusion at 0 faces.",
+        "patch faces        layers        overall thickness",
+        "              target   mesh     [m]       [%]",
+        "part 6555     2        1.84     0.00949   76.7    "
+      ],
+      "level": "medium",
+      "probe": "aligned",
+      "quality": {
+        "cdDrift": 0.0007261377898238393,
+        "cdFluctuation": 0.0013480100909955672,
+        "cells": 99076,
+        "checks": {
+          "convergence": "passed",
+          "forceStability": "passed",
+          "massBalance": "passed",
+          "mesh": "passed",
+          "residual.Ux": "passed",
+          "residual.Uy": "passed",
+          "residual.Uz": "passed",
+          "residual.k": "passed",
+          "residual.omega": "passed",
+          "residual.p": "passed",
+          "stationarity.Cd": "passed",
+          "stationarity.Cl": "passed",
+          "stationarity.Cs": "passed"
+        },
+        "continuityError": 2.3111014e-7,
+        "failedMeshChecks": 0,
+        "finalResiduals": {
+          "Ux": 0.0000036918697,
+          "Uy": 0.00010749849,
+          "Uz": 0.000058424951,
+          "k": 0.0000013767089,
+          "omega": 6.0969196e-8,
+          "p": 0.000010721934
+        },
+        "forcesSettled": true,
+        "iterations": 174,
+        "meshOk": true,
+        "solverConverged": false,
+        "stationarity": {
+          "Cd": {
+            "indicator": 0.00036847405882356465,
+            "mean": 0.31947461141176475,
+            "peak": 0.00024004841176472613,
+            "previous": 0.3191061373529412,
+            "shift": 0.00036847405882356465
+          },
+          "Cl": {
+            "indicator": 0.0011696630294117938,
+            "mean": 0.2636435400294118,
+            "peak": 0.0011696630294117938,
+            "previous": 0.26270597685294117,
+            "shift": 0.000937563176470646
+          },
+          "Cs": {
+            "indicator": 0.000013884570500000137,
+            "mean": 0.0005908689862058824,
+            "peak": 0.000007974710205882387,
+            "previous": 0.0005769844157058823,
+            "shift": 0.000013884570500000137
+          }
+        },
+        "status": "ok",
+        "warnings": []
+      },
+      "slant": 25,
+      "summary": {
+        "averaging": "mean over the last 20 % of the iterations",
+        "cd": 0.31947461141176475,
+        "cl": 0.2636435400294118,
+        "cs": 0.0005908689862058824,
+        "dragN": 34.49303484705882,
+        "frontLiftN": null,
+        "frontShare": null,
+        "iterationIndicator": {
+          "cd": 0.00036847405882356465,
+          "cl": 0.0011696630294117938,
+          "cs": 0.000013884570500000137,
+          "dragN": 0.03978341176470224,
+          "liftN": 0.12628611764706577,
+          "momentsNm": [
+            0.0000816397797058846,
+            0.037670326470589544,
+            0.00034881243529411715
+          ],
+          "pressureDragN": 0.03927366764706264,
+          "sideN": 0.0014990893088235382,
+          "viscousDragN": 0.0006186911764696212
+        },
+        "iterations": 174,
+        "liftN": 28.465065717647065,
+        "momentsNm": [
+          -0.010064633723529413,
+          -12.25094032647059,
+          0.04198611549705883
+        ],
+        "pressureDragN": 31.04388127352941,
+        "rearLiftN": null,
+        "sideN": 0.06379494270000001,
+        "spread": {
+          "cd": 0.00021532749999997325,
+          "cl": 0.001082161499999984,
+          "cs": 0.000005854788500000009,
+          "dragN": 0.02324845000000053,
+          "frontLiftN": null,
+          "liftN": 0.11683880000000002,
+          "rearLiftN": null,
+          "sideN": 0.0006321297999999989,
+          "wheelDragN": null,
+          "wheelLiftN": null
+        },
+        "viscousDragN": 3.4491535711764696,
+        "wheelDragN": null,
+        "wheelLiftN": null
+      },
+      "yPlus": {
+        "ground": {
+          "max": 12880.4473,
+          "mean": 5723.69295,
+          "min": 547.349848,
+          "step": 174
+        },
+        "part": {
+          "max": 629.700573,
+          "mean": 217.911242,
+          "min": 16.8256495,
+          "step": 174
+        }
+      }
+    },
+    {
+      "conditions": {
+        "axes": "drag = along the flow, lift = +Z (model up), side = 90 degrees left of the flow",
+        "baseCellSize": 0.34800000000000003,
+        "characteristicLength": 1.044,
+        "contextHash": "0",
+        "domain": {
+          "max": [
+            8.874,
+            2.958,
+            2.938
+          ],
+          "min": [
+            -3.654,
+            -2.958,
+            -0.194
+          ]
+        },
+        "engine": "v2506",
+        "engineTarget": "v2506",
+        "frame": {
+          "incidence": 0,
+          "origin": [
+            522,
+            0,
+            194
+          ],
+          "quarterTurns": 0,
+          "scale": 0.001,
+          "yaw": 0
+        },
+        "geometryHash": "14471234828485903162",
+        "openfoam": "v2506",
+        "referenceArea": 0.112,
+        "referenceLength": 1.044,
+        "settings": {
+          "density": 1.205,
+          "domainScale": 1,
+          "fixedIterations": false,
+          "flowDirection": "+X",
+          "ground": true,
+          "groundHeight": 0,
+          "groundMoving": false,
+          "incidence": 0,
+          "iterations": 500,
+          "kinematicViscosity": 0.000015,
+          "mesh": "surface",
+          "preset": "external-flow-v1",
+          "processes": 4,
+          "referenceArea": 0.112,
+          "referenceLength": null,
+          "rotatingWheels": false,
+          "speed": 40,
+          "turbulenceIntensity": 0.01,
+          "turbulenceModel": "kOmegaSST",
+          "viscosityRatio": 10,
+          "yaw": 0
+        },
+        "wheels": []
+      },
+      "cost": {
+        "cpu": 104.768701,
+        "diskBytes": 120961477,
+        "elapsed": 29.014303366,
+        "memoryPeakBytes": 488931328
+      },
+      "domain": {
+        "max": [
+          8.874,
+          2.958,
+          2.938
+        ],
+        "min": [
+          -3.654,
+          -2.958,
+          -0.194
+        ]
+      },
+      "domainScale": 1,
+      "layerRows": [
+        "patch faces    layers avg thickness[m]",
+        "                     near-wall overall",
+        "part 20068    2      0.0034    0.00711 ",
+        "Extruding 20056 out of 20068 faces (99.940203%). Removed extrusion at 0 faces.",
+        "patch faces        layers        overall thickness",
+        "              target   mesh     [m]       [%]",
+        "part 20068    2        1.9      0.00653   86.2    "
+      ],
+      "level": "surface",
+      "probe": "centred",
+      "quality": {
+        "cdDrift": 0.00018394049780245253,
+        "cdFluctuation": 0.000554427383539331,
+        "cells": 161860,
+        "checks": {
+          "convergence": "passed",
+          "forceStability": "passed",
+          "massBalance": "passed",
+          "mesh": "passed",
+          "residual.Ux": "passed",
+          "residual.Uy": "passed",
+          "residual.Uz": "passed",
+          "residual.k": "passed",
+          "residual.omega": "passed",
+          "residual.p": "passed",
+          "stationarity.Cd": "passed",
+          "stationarity.Cl": "passed",
+          "stationarity.Cs": "passed"
+        },
+        "continuityError": 8.1280537e-7,
+        "failedMeshChecks": 0,
+        "finalResiduals": {
+          "Ux": 0.0000074118063,
+          "Uy": 0.000074153978,
+          "Uz": 0.000075748218,
+          "k": 0.0000012226099,
+          "omega": 5.0984929e-8,
+          "p": 0.000010778622
+        },
+        "forcesSettled": true,
+        "iterations": 169,
+        "meshOk": true,
+        "solverConverged": false,
+        "stationarity": {
+          "Cd": {
+            "indicator": 0.0005719513636363582,
+            "mean": 0.2985657002424243,
+            "peak": 0.00012602175757570055,
+            "previous": 0.29913765160606065,
+            "shift": 0.0005719513636363582
+          },
+          "Cl": {
+            "indicator": 0.0011626002121210566,
+            "mean": 0.2936556685454546,
+            "peak": 0.0005305384545453706,
+            "previous": 0.29481826875757566,
+            "shift": 0.0011626002121210566
+          },
+          "Cs": {
+            "indicator": 0.0002178462131145455,
+            "mean": 0.0003246931225757576,
+            "peak": 0.000037695243575757624,
+            "previous": 0.00010684690946121214,
+            "shift": 0.0002178462131145455
+          }
+        },
+        "status": "ok",
+        "warnings": []
+      },
+      "slant": 25,
+      "summary": {
+        "averaging": "mean over the last 20 % of the iterations",
+        "cd": 0.2985657002424243,
+        "cl": 0.2936556685454546,
+        "cs": 0.0003246931225757576,
+        "dragN": 32.23554152727272,
+        "frontLiftN": null,
+        "frontShare": null,
+        "iterationIndicator": {
+          "cd": 0.0005719513636363582,
+          "cl": 0.0011626002121210566,
+          "cs": 0.0002178462131145455,
+          "dragN": 0.061752436363640584,
+          "liftN": 0.12552361515151134,
+          "momentsNm": [
+            0.00036404865718181825,
+            0.03359859393939146,
+            0.004099201685545454
+          ],
+          "pressureDragN": 0.06118912424241785,
+          "sideN": 0.02352041993145454,
+          "viscousDragN": 0.0005633203030295242
+        },
+        "iterations": 169,
+        "liftN": 31.70541521818182,
+        "momentsNm": [
+          0.0005091385908181817,
+          -13.093625803030303,
+          0.0072214348475757575
+        ],
+        "pressureDragN": 28.376835245454544,
+        "rearLiftN": null,
+        "sideN": 0.03505646705151515,
+        "spread": {
+          "cd": 0.00008276649999999774,
+          "cl": 0.00037226799999998117,
+          "cs": 0.00003093050650000001,
+          "dragN": 0.008936100000003222,
+          "frontLiftN": null,
+          "liftN": 0.040193049999999175,
+          "rearLiftN": null,
+          "sideN": 0.0033395049500000006,
+          "wheelDragN": null,
+          "wheelLiftN": null
+        },
+        "viscousDragN": 3.8587062818181823,
+        "wheelDragN": null,
+        "wheelLiftN": null
+      },
+      "yPlus": {
+        "ground": {
+          "max": 11929.2585,
+          "mean": 2346.60194,
+          "min": 365.437809,
+          "step": 169
+        },
+        "part": {
+          "max": 381.776756,
+          "mean": 150.80036,
+          "min": 8.58876121,
+          "step": 169
+        }
+      }
+    },
+    {
+      "conditions": {
+        "axes": "drag = along the flow, lift = +Z (model up), side = 90 degrees left of the flow",
+        "baseCellSize": 0.34800000000000003,
+        "characteristicLength": 1.044,
+        "contextHash": "0",
+        "domain": {
+          "max": [
+            13.05,
+            4.5035,
+            4.33
+          ],
+          "min": [
+            -5.394,
+            -4.1965,
+            -0.194
+          ]
+        },
+        "engine": "v2506",
+        "engineTarget": "v2506",
+        "frame": {
+          "incidence": 0,
+          "origin": [
+            522,
+            0,
+            194
+          ],
+          "quarterTurns": 0,
+          "scale": 0.001,
+          "yaw": 0
+        },
+        "geometryHash": "14471234828485903162",
+        "openfoam": "v2506",
+        "referenceArea": 0.112,
+        "referenceLength": 1.044,
+        "settings": {
+          "density": 1.205,
+          "domainScale": 1.5,
+          "fixedIterations": false,
+          "flowDirection": "+X",
+          "ground": true,
+          "groundHeight": 0,
+          "groundMoving": false,
+          "incidence": 0,
+          "iterations": 500,
+          "kinematicViscosity": 0.000015,
+          "mesh": "surface",
+          "preset": "external-flow-v1",
+          "processes": 4,
+          "referenceArea": 0.112,
+          "referenceLength": null,
+          "rotatingWheels": false,
+          "speed": 40,
+          "turbulenceIntensity": 0.01,
+          "turbulenceModel": "kOmegaSST",
+          "viscosityRatio": 10,
+          "yaw": 0
+        },
+        "wheels": []
+      },
+      "cost": {
+        "cpu": 129.271179,
+        "diskBytes": 128892806,
+        "elapsed": 36.013688133,
+        "memoryPeakBytes": 520904704
+      },
+      "domain": {
+        "max": [
+          13.05,
+          4.5035,
+          4.33
+        ],
+        "min": [
+          -5.394,
+          -4.1965,
+          -0.194
+        ]
+      },
+      "domainScale": 1.5,
+      "layerRows": [
+        "patch faces    layers avg thickness[m]",
+        "                     near-wall overall",
+        "part 20062    2      0.0034    0.00711 ",
+        "Extruding 20039 out of 20062 faces (99.885355%). Removed extrusion at 5 faces.",
+        "Extruding 20028 out of 20062 faces (99.830525%). Removed extrusion at 3 faces.",
+        "Extruding 20025 out of 20062 faces (99.815572%). Removed extrusion at 1 faces.",
+        "Extruding 20025 out of 20062 faces (99.815572%). Removed extrusion at 0 faces.",
+        "patch faces        layers        overall thickness",
+        "              target   mesh     [m]       [%]",
+        "part 20062    2        1.89     0.00651   85.7    "
+      ],
+      "level": "surface",
+      "probe": "aligned",
+      "quality": {
+        "cdDrift": 0.0003735140366755584,
+        "cdFluctuation": 0.0007629579247949496,
+        "cells": 171653,
+        "checks": {
+          "convergence": "passed",
+          "forceStability": "passed",
+          "massBalance": "passed",
+          "mesh": "passed",
+          "residual.Ux": "passed",
+          "residual.Uy": "passed",
+          "residual.Uz": "passed",
+          "residual.k": "passed",
+          "residual.omega": "passed",
+          "residual.p": "passed",
+          "stationarity.Cd": "passed",
+          "stationarity.Cl": "passed",
+          "stationarity.Cs": "failed"
+        },
+        "continuityError": 2.2495313e-7,
+        "failedMeshChecks": 0,
+        "finalResiduals": {
+          "Ux": 0.0000025482939,
+          "Uy": 0.000057735446,
+          "Uz": 0.000058414977,
+          "k": 4.6080466e-7,
+          "omega": 2.011613e-8,
+          "p": 0.0000048484026
+        },
+        "forcesSettled": true,
+        "iterations": 185,
+        "meshOk": true,
+        "solverConverged": false,
+        "stationarity": {
+          "Cd": {
+            "indicator": 0.0005118293243243088,
+            "mean": 0.29750133345945945,
+            "peak": 0.00016604054054053519,
+            "previous": 0.29801316278378376,
+            "shift": 0.0005118293243243088
+          },
+          "Cl": {
+            "indicator": 0.001113353972973019,
+            "mean": 0.29064619789189183,
+            "peak": 0.0003149891081081768,
+            "previous": 0.29175955186486485,
+            "shift": 0.001113353972973019
+          },
+          "Cs": {
+            "indicator": 0.0005828949204864863,
+            "mean": 0.0017334293905405405,
+            "peak": 0.00004341458945945941,
+            "previous": 0.0011505344700540542,
+            "shift": 0.0005828949204864863
+          }
+        },
+        "status": "warning",
+        "warnings": [
+          "Cs: mean shifted between the last two fifths. Check drift."
+        ]
+      },
+      "slant": 25,
+      "summary": {
+        "averaging": "mean over the last 20 % of the iterations",
+        "cd": 0.29750133345945945,
+        "cl": 0.29064619789189183,
+        "cs": 0.0017334293905405405,
+        "dragN": 32.12062397567568,
+        "frontLiftN": null,
+        "frontShare": null,
+        "iterationIndicator": {
+          "cd": 0.0005118293243243088,
+          "cl": 0.001113353972973019,
+          "cs": 0.0005828949204864863,
+          "dragN": 0.05526118918918854,
+          "liftN": 0.12020660540542494,
+          "momentsNm": [
+            0.0003777308097297292,
+            0.02454789459459228,
+            0.012482514445945954
+          ],
+          "pressureDragN": 0.055536067567580005,
+          "sideN": 0.06293399882702704,
+          "viscousDragN": 0.0002748800000000884
+        },
+        "iterations": 185,
+        "liftN": 31.38048869999999,
+        "momentsNm": [
+          -0.0044259841297297296,
+          -12.982541151351352,
+          0.05258189703243244
+        ],
+        "pressureDragN": 28.206150651351344,
+        "rearLiftN": null,
+        "sideN": 0.18715490454054057,
+        "spread": {
+          "cd": 0.00011349049999997973,
+          "cl": 0.00022974500000000342,
+          "cs": 0.000036092580000000006,
+          "dragN": 0.012253350000001717,
+          "frontLiftN": null,
+          "liftN": 0.02480515000000061,
+          "rearLiftN": null,
+          "sideN": 0.0038968439999999965,
+          "wheelDragN": null,
+          "wheelLiftN": null
+        },
+        "viscousDragN": 3.914473323243243,
+        "wheelDragN": null,
+        "wheelLiftN": null
+      },
+      "yPlus": {
+        "ground": {
+          "max": 12436.9482,
+          "mean": 3557.59729,
+          "min": 380.852927,
+          "step": 185
+        },
+        "part": {
+          "max": 517.88223,
+          "mean": 151.942327,
+          "min": 7.97019676,
+          "step": 185
+        }
+      }
+    },
+    {
+      "conditions": {
+        "axes": "drag = along the flow, lift = +Z (model up), side = 90 degrees left of the flow",
+        "baseCellSize": 0.34800000000000003,
+        "characteristicLength": 1.044,
+        "contextHash": "0",
+        "domain": {
+          "max": [
+            17.226,
+            5.8955,
+            5.722
+          ],
+          "min": [
+            -6.786,
+            -5.588500000000001,
+            -0.194
+          ]
+        },
+        "engine": "v2506",
+        "engineTarget": "v2506",
+        "frame": {
+          "incidence": 0,
+          "origin": [
+            522,
+            0,
+            194
+          ],
+          "quarterTurns": 0,
+          "scale": 0.001,
+          "yaw": 0
+        },
+        "geometryHash": "14471234828485903162",
+        "openfoam": "v2506",
+        "referenceArea": 0.112,
+        "referenceLength": 1.044,
+        "settings": {
+          "density": 1.205,
+          "domainScale": 2,
+          "fixedIterations": false,
+          "flowDirection": "+X",
+          "ground": true,
+          "groundHeight": 0,
+          "groundMoving": false,
+          "incidence": 0,
+          "iterations": 500,
+          "kinematicViscosity": 0.000015,
+          "mesh": "surface",
+          "preset": "external-flow-v1",
+          "processes": 4,
+          "referenceArea": 0.112,
+          "referenceLength": null,
+          "rotatingWheels": false,
+          "speed": 40,
+          "turbulenceIntensity": 0.01,
+          "turbulenceModel": "kOmegaSST",
+          "viscosityRatio": 10,
+          "yaw": 0
+        },
+        "wheels": []
+      },
+      "cost": {
+        "cpu": 147.475855,
+        "diskBytes": 138709025,
+        "elapsed": 40.01422985,
+        "memoryPeakBytes": 555442176
+      },
+      "domain": {
+        "max": [
+          17.226,
+          5.8955,
+          5.722
+        ],
+        "min": [
+          -6.786,
+          -5.588500000000001,
+          -0.194
+        ]
+      },
+      "domainScale": 2,
+      "layerRows": [
+        "patch faces    layers avg thickness[m]",
+        "                     near-wall overall",
+        "part 20062    2      0.0034    0.00711 ",
+        "Extruding 20039 out of 20062 faces (99.885355%). Removed extrusion at 5 faces.",
+        "Extruding 20028 out of 20062 faces (99.830525%). Removed extrusion at 3 faces.",
+        "Extruding 20025 out of 20062 faces (99.815572%). Removed extrusion at 1 faces.",
+        "Extruding 20025 out of 20062 faces (99.815572%). Removed extrusion at 0 faces.",
+        "patch faces        layers        overall thickness",
+        "              target   mesh     [m]       [%]",
+        "part 20062    2        1.89     0.00651   85.7    "
+      ],
+      "level": "surface",
+      "probe": "aligned",
+      "quality": {
+        "cdDrift": 0.00010848447091870632,
+        "cdFluctuation": 0.00037315054952995674,
+        "cells": 193172,
+        "checks": {
+          "convergence": "passed",
+          "forceStability": "passed",
+          "massBalance": "passed",
+          "mesh": "passed",
+          "residual.Ux": "passed",
+          "residual.Uy": "passed",
+          "residual.Uz": "passed",
+          "residual.k": "passed",
+          "residual.omega": "passed",
+          "residual.p": "passed",
+          "stationarity.Cd": "passed",
+          "stationarity.Cl": "passed",
+          "stationarity.Cs": "failed"
+        },
+        "continuityError": 2.6862423e-7,
+        "failedMeshChecks": 0,
+        "finalResiduals": {
+          "Ux": 0.0000013201698,
+          "Uy": 0.000057565974,
+          "Uz": 0.000053993104,
+          "k": 4.6299917e-7,
+          "omega": 1.0674236e-8,
+          "p": 0.0000032529474
+        },
+        "forcesSettled": true,
+        "iterations": 184,
+        "meshOk": true,
+        "solverConverged": false,
+        "stationarity": {
+          "Cd": {
+            "indicator": 0.0005647287499999654,
+            "mean": 0.2971562018055556,
+            "peak": 0.00008455619444441842,
+            "previous": 0.29772093055555554,
+            "shift": 0.0005647287499999654
+          },
+          "Cl": {
+            "indicator": 0.0014595531111111226,
+            "mean": 0.2915547024444444,
+            "peak": 0.00006345055555556645,
+            "previous": 0.29301425555555555,
+            "shift": 0.0014595531111111226
+          },
+          "Cs": {
+            "indicator": 0.000707666452888889,
+            "mean": 0.0016942598047222225,
+            "peak": 0.000052218424722222595,
+            "previous": 0.0009865933518333335,
+            "shift": 0.000707666452888889
+          }
+        },
+        "status": "warning",
+        "warnings": [
+          "Cs: mean shifted between the last two fifths. Check drift."
+        ]
+      },
+      "slant": 25,
+      "summary": {
+        "averaging": "mean over the last 20 % of the iterations",
+        "cd": 0.2971562018055556,
+        "cl": 0.2915547024444444,
+        "cs": 0.0016942598047222225,
+        "dragN": 32.08336080555556,
+        "frontLiftN": null,
+        "frontShare": null,
+        "iterationIndicator": {
+          "cd": 0.0005647287499999654,
+          "cl": 0.0014595531111111226,
+          "cs": 0.000707666452888889,
+          "dragN": 0.060972619444449094,
+          "liftN": 0.15758503611111863,
+          "momentsNm": [
+            0.0008456867416666656,
+            0.03371076666666539,
+            0.015195537180555552
+          ],
+          "pressureDragN": 0.06152353055554727,
+          "sideN": 0.07640533153055556,
+          "viscousDragN": 0.000550897222221014
+        },
+        "iterations": 184,
+        "liftN": 31.478578111111105,
+        "momentsNm": [
+          -0.0039937487816666655,
+          -12.943417136111114,
+          0.051068317349999996
+        ],
+        "pressureDragN": 28.132111441666673,
+        "rearLiftN": null,
+        "sideN": 0.18292584258333333,
+        "spread": {
+          "cd": 0.00005544199999998889,
+          "cl": 0.00005505549999998416,
+          "cs": 0.000035682800000000044,
+          "dragN": 0.0059859499999994625,
+          "frontLiftN": null,
+          "liftN": 0.005944200000000066,
+          "rearLiftN": null,
+          "sideN": 0.0038525999999999977,
+          "wheelDragN": null,
+          "wheelLiftN": null
+        },
+        "viscousDragN": 3.9512493527777774,
+        "wheelDragN": null,
+        "wheelLiftN": null
+      },
+      "yPlus": {
+        "ground": {
+          "max": 12857.1689,
+          "mean": 4799.01585,
+          "min": 392.03841,
+          "step": 184
+        },
+        "part": {
+          "max": 537.616573,
+          "mean": 152.712561,
+          "min": 7.97335275,
+          "step": 184
+        }
+      }
+    }
+  ]
+}

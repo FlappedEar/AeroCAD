@@ -110,9 +110,9 @@ test("wind tunnel bounds, provenance, report ownership and context lifetime", as
   await expect(report).toContainText("A · Stock");
   await expect(report).toContainText("Review mesh resolution");
   const body = report.locator("tbody");
-  await expect(body.locator("tr").nth(1).locator("td")).toHaveText(["-1", "-2", "-1", "-100"]);
-  await expect(body.locator("tr").nth(3).locator("td").last()).toHaveText("–");
-  await expect(body.locator("tr").nth(6).locator("td")).toHaveText(["–", "–", "–", "–"]);
+  await expect(body.locator("tr").nth(1).locator("td")).toHaveText(["-1", "-2", "-1", "-100", "Insufficient evidence"]);
+  await expect(body.locator("tr").nth(3).locator("td").nth(3)).toHaveText("–");
+  await expect(body.locator("tr").nth(6).locator("td")).toHaveText(["–", "–", "–", "–", "Unavailable"]);
   const download = app.waitForEvent("download");
   await button("Download CSV").click();
   const csv = readFileSync(await (await download).path(), "utf8");
@@ -121,6 +121,146 @@ test("wind tunnel bounds, provenance, report ownership and context lifetime", as
   expect(csv).not.toMatch(/NaN|Infinity|undefined/);
   await report.getByRole("button", { name: "Close", exact: true }).click();
   await expect(app.getByRole("combobox", { name: "Run B", exact: true })).toBeEnabled();
+});
+
+test("Surface keeps the Medium tunnel when previewed on a real model", async ({ app, server }) => {
+  test.skip(!!server.external, "Public local catalogue only");
+  await createWithScan(app, "Mesh control");
+  await part(app).click();
+  await app.getByRole("button", { name: "Wind tunnel", exact: true }).click();
+  await app.getByText("Air, turbulence and references").click();
+  await app.locator("input[name=length]").fill("1.044");
+  await app.locator("input[name=speed]").fill("40");
+  const mesh = app.locator("select[name=mesh]");
+  for (const level of ["medium", "surface"]) {
+    await mesh.selectOption(level);
+    await app.getByLabel("Use all iterations").setChecked(level === "surface");
+    await expect(app.locator("input[name=iterations]")).toHaveAttribute("placeholder", "500");
+    if (level === "surface") await expect(app.getByText(/Surface halves/)).toBeVisible();
+    await app.getByRole("button", { name: "Preview domain" }).click();
+    const dialog = app.getByRole("dialog", { name: "Computational domain" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText("Re (Lref) 2784000");
+    await expect(dialog).toContainText("Dynamic pressure 964 Pa");
+    await expect(dialog).toContainText(level === "surface" ? "fixed budget of 500 iterations" : "up to 500 iterations");
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  }
+});
+
+test("A/B reports show iteration and refinement sensitivity and exclude a changed control", async ({ app, server }) => {
+  test.skip(!!server.external, "Controlled histories in the temporary catalogue");
+  await createWithScan(app, "Sensitivity");
+  await save(app);
+  await part(app).click();
+  const build = (await (await app.request.get("/api/ready")).json()).build;
+  const settings = { speed: 20, flowDirection: "+Y", yaw: 0, incidence: 0, density: 1.205,
+    kinematicViscosity: 0.000015, turbulenceModel: "kOmegaSST", turbulenceIntensity: 0.01,
+    viscosityRatio: 10, domainScale: 1, ground: false, groundMoving: true, rotatingWheels: false, iterations: 500 };
+  const runs = [2, 1, 4, 3].map(i => {
+    const design = i % 2 ? "A" : "B";
+    const body = { id: 1, name: "Body", geometry: design };
+    const dragN = [0, 10, 10.02, 10, 9.95][i]!;
+    const liftN = [0, 1, 1.1, 1, 1.015][i]!;
+    return { id: "run-" + i, match: i % 2 ? undefined : "run-" + (i - 1), state: "finished",
+      label: design, part: body, revision: i, variant: { id: i % 2 ? 1 : 2, name: design }, members: [body],
+      settings: { ...settings, mesh: i <= 2 ? "medium" : "surface" }, build, openfoam: "v2506", processes: 4,
+      final: { dragN, liftN, sideN: 0.001, cd: dragN / 10, cl: liftN / 10, cs: 0.0001 } };
+  });
+  let changed = false, fixed = false;
+  await app.route("**/simulations", route => route.fulfill({ json: {
+    solver: { available: true, openfoam: "v2506", processes: 4 }, runs,
+  }}));
+  for (const run of runs) await app.route("**/simulations/" + run.id, route => route.fulfill({ json: {
+    run, results: {
+      summary: { ...run.final, iterationIndicator: { dragN: 0.01, liftN: 0.01, sideN: 0.002, cd: 0.001, cl: 0.001, cs: 0.0002 } },
+      conditions: { settings: { ...run.settings, fixedIterations: fixed && run.id === "run-2" },
+        referenceArea: 1, referenceLength: 1, frame: { origin: [0, 0, 0] },
+        domain: { min: [-1, -1, -1], max: [1, 1, 1] }, baseCellSize: 0.1, engine: "2506",
+        contextHash: "0", geometryHash: changed && run.id === "run-3" ? "changed" : run.part.geometry, wheels: [] },
+      quality: { status: "ok", meshOk: true, warnings: [] }, finalResults: { available: true, reasons: [] },
+    },
+  }}));
+  const button = (name: string) => app.getByRole("button", { name, exact: true });
+  await button("Wind tunnel").click();
+  const report = app.getByRole("dialog", { name: "Aerodynamic comparison" });
+  await app.getByLabel("Control pair (optional)").selectOption("run-4");
+  await button("Compare runs").click();
+  const rows = report.locator("tbody tr");
+  await expect(rows.nth(0)).toContainText("Sign reversal");
+  await expect(rows.nth(1)).toContainText("Unresolved");
+  await expect(rows.nth(3).locator("td").nth(3)).toHaveText("–");
+  await app.screenshot({ path: test.info().outputPath("sensitivity.png") });
+  for (const action of ["Download CSV", "Save report", "Save results"]) {
+    const file = app.waitForEvent("download");
+    await button(action).click();
+    const text = readFileSync(await (await file).path(), "utf8");
+    expect(text).toContain("Sign reversal");
+    expect(text).toContain("Unresolved");
+    expect(text).toContain("run-4");
+    if (action === "Save results") {
+      const { rows } = JSON.parse(text);
+      expect(rows[1].shift).toBeCloseTo(0.085, 10);
+      expect(rows[1].indicator).toBeCloseTo(0.105, 10);
+    }
+  }
+  await report.getByRole("button", { name: "Close", exact: true }).click();
+  changed = true;
+  await button("Compare runs").click();
+  await expect(report).toContainText("Control excluded");
+  await expect(report).not.toContainText("Sign reversal");
+  await report.getByRole("button", { name: "Close", exact: true }).click();
+  changed = false;
+  fixed = true;
+  await button("Compare runs").click();
+  await expect(report).toContainText("Incompatible conditions · stop policy");
+  await expect(button("Download CSV")).toBeDisabled();
+});
+
+test("the GMK Ahmed reductions reverse lift and leave drag unresolved in both repeats", async ({ app, server }) => {
+  test.skip(!!server.external, "Replay measured summaries with temporary run identities");
+  const record = JSON.parse(readFileSync("../docs/web/physics/ahmed-pair.json", "utf8"));
+  await createWithScan(app, "Ahmed playback");
+  await save(app);
+  await part(app).click();
+  const runs: object[] = [];
+  for (const [index, measured] of record["GMK-AHMED"].slice(2).entries()) {
+    const body = { id: 1, name: "Ahmed", geometry: measured.conditions.geometryHash };
+    const id = "case-" + index;
+    const run = { id, match: index % 2 ? "case-" + (index - 1) : undefined, state: "finished",
+      label: measured.level, part: body, revision: 1 + index % 2, variant: { id: 1 + index % 2,
+        name: "Ahmed " + measured.slant + "°" }, members: [body], settings: measured.conditions.settings,
+      build: { commit: record.commit }, openfoam: "v2506", processes: 4, final: measured.summary };
+    runs.push(run);
+    await app.route("**/simulations/" + id, route => route.fulfill({ json: {
+      run, results: { ...measured, finalResults: { available: true, reasons: [] } },
+    } }));
+  }
+  await app.route("**/simulations", route => route.fulfill({ json: {
+    solver: { available: true, openfoam: "v2506", processes: 4 }, runs,
+  } }));
+  await app.getByRole("button", { name: "Wind tunnel", exact: true }).click();
+  const report = app.getByRole("dialog", { name: "Aerodynamic comparison" });
+  for (const first of [0, 4]) {
+    await app.getByRole("combobox", { name: "Run A", exact: true }).selectOption("case-" + first);
+    await app.getByRole("combobox", { name: "Run B", exact: true }).selectOption("case-" + (first + 1));
+    await app.getByRole("combobox", { name: "Control pair (optional)" }).selectOption("case-" + (first + 3));
+    await app.getByRole("button", { name: "Compare runs" }).click();
+    await expect(report).toContainText("review warnings");
+    const rows = report.locator("tbody tr");
+    await expect(rows.nth(4)).toContainText("Unresolved");
+    await expect(rows.nth(5)).toContainText("Sign reversal");
+    // Let the whole report scroll. A nested 165px viewport used to hide
+    // warning details while most of this column remained empty.
+    const checks = report.locator("details");
+    await expect(checks).toContainText("Control B · Solver checks");
+    expect(await checks.evaluate(node => node.scrollHeight - node.clientHeight)).toBeLessThanOrEqual(1);
+    await expect(report.getByText(/Solid A · dashed B/)).toHaveCount(0);
+    if (first === 0) {
+      await expect(rows.nth(4)).toContainText("0.0034102");
+      await app.screenshot({ path: test.info().outputPath("ahmed.png") });
+    }
+    await report.getByRole("button", { name: "Close", exact: true }).click();
+  }
 });
 
 test("matching requires an identified compatible build, design and solver", () => {

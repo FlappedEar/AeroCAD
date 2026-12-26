@@ -119,6 +119,7 @@ class Job:
             jobs=args.jobs,
             compileOcct=args.compile_occt,
             mode=args.command,
+            series=getattr(args, "series", None),
             previous=args.previous,
             controller=SELF.name,
             status="queued",
@@ -617,6 +618,14 @@ def cli():
         cmd.add_argument("commit")
         cmd.add_argument("--jobs", type=int, choices=range(1, 9), default=5)
         cmd.add_argument("--previous")
+        if name == "study":
+            cmd.add_argument("--series", choices=("baseline", "naca-axis", "naca-wake", "naca-grid",
+                                                  "naca-fine", "naca-model", "naca-chord", "naca-domain",
+                                                  "naca-fields", "naca-closure", "naca-budget", "naca-confirm",
+                                                  "physics-report", "ahmed-domain",
+                                                  "ahmed-aligned", "ahmed-fixed", "ahmed-floor",
+                                                  "ahmed-pair", "ahmed-fine", "ahmed-model", "ahmed-stop", "load-checks"),
+                             default="baseline")
         cmd.add_argument(
             "--compile-occt", action="store_true", help="rebuild pinned OCCT from Ubuntu sources"
         )
@@ -633,7 +642,7 @@ def cli():
         "--view", default="result",
         choices=("result", "tunnel", "tracks", "pressure", "velocity", "comparison", "loads", "residuals",
                  "legacy", "stale", "assembly", "restored", "scale", "narrow", "history", "refusal",
-                 "limits", "records", "loading", "outline"),
+                 "limits", "records", "loading", "outline", "sensitivity", "ahmed", "refinement"),
     )
     logs.add_argument("-f", "--follow", action="store_true")
     logs.add_argument("--browser-errors", action="store_true", help="read retained Playwright failure context")

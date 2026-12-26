@@ -466,6 +466,50 @@ TEST_CASE("writeCase turns the wheels with the moving floor", "[cfd][wheels]")
     CHECK_THROWS_WITH(cfd::writeCase(other.path(), plain, s), Catch::Matchers::ContainsSubstring("No wheels"));
 }
 
+TEST_CASE("Surface isolates refinement with a fixed medium background (CAD-452)", "[cfd][quality]")
+{
+    TempDir first, second;
+    cfd::CaseGeometry g;
+    g.part = box({0, 0, 0}, {1044, 389, 288});
+    const auto medium = cfd::settingsFromJson({{"mesh", "medium"}});
+    const auto surface = cfd::settingsFromJson({{"mesh", "surface"}});
+    CHECK(surface.effectiveIterations() == medium.effectiveIterations());
+    const auto a = cfd::writeCase(first.path(), g, medium);
+    const auto b = cfd::writeCase(second.path(), g, surface);
+    CHECK(cfd::surfaceCellSize(b) == Approx(cfd::surfaceCellSize(a) / 2));
+    CHECK(cfd::CaseInfo::fromJson(nlohmann::json::parse(slurp(second.path() / "case.json"))).settings.mesh ==
+          cfd::MeshLevel::Surface);
+    for (const char* file : {"blockMeshDict", "fvSolution", "fvSchemes", "controlDict"})
+        CHECK(slurp(first.path() / "system" / file) == slurp(second.path() / "system" / file));
+    const auto snappy = slurp(second.path() / "system/snappyHexMeshDict");
+    CHECK(snappy.find("part { level (5 6)") != std::string::npos);
+    CHECK(snappy.find("part.eMesh\"; level 6") != std::string::npos);
+    CHECK(snappy.find("nSurfaceLayers 2") != std::string::npos);
+}
+
+TEST_CASE("Fixed budgets remove both early stops and preserve the historical default", "[cfd][quality]")
+{
+    TempDir tmp;
+    cfd::CaseGeometry g;
+    g.part = box({0, 0, 0}, {1044, 389, 288});
+    const auto fixed = cfd::settingsFromJson({{"fixedIterations", true}, {"iterations", 263}});
+    const auto info = cfd::writeCase(tmp.path(), g, fixed);
+    CHECK(info.settings.fixedIterations);
+    CHECK(cfd::CaseInfo::fromJson(nlohmann::json::parse(slurp(tmp.path() / "case.json"))).settings.fixedIterations);
+    const auto dict = slurp(tmp.path() / "system/controlDict");
+    CHECK(dict.find("endTime         263;") != std::string::npos);
+    CHECK(dict.find("forcesSettled") == std::string::npos);
+    CHECK(dict.find("solverInfo") != std::string::npos);
+    CHECK(slurp(tmp.path() / "system/fvSolution").find("residualControl") == std::string::npos);
+    auto legacy = cfd::toJson(fixed);
+    legacy.erase("fixedIterations");
+    CHECK_FALSE(cfd::settingsFromJson(legacy).fixedIterations);
+    CHECK(cfd::differingConditions(legacy, cfd::toJson(fixed)) == std::vector<std::string>{"fixedIterations"});
+    legacy["fixedIterations"] = true;
+    legacy["iterations"] = 300;
+    CHECK(cfd::differingConditions(legacy, cfd::toJson(fixed)) == std::vector<std::string>{"iterations"});
+}
+
 TEST_CASE("writeCase writes a complete OpenFOAM case in SI units", "[cfd]")
 {
     TempDir tmp;
@@ -1022,7 +1066,8 @@ TEST_CASE("Quality report accepts complete current evidence", "[cfd][quality]")
     const auto q = cfd::assessQuality(tmp.path());
     CHECK(q.status == "ok");
     CHECK(q.warnings.empty());
-    REQUIRE(q.checks.size() == 10);
+    REQUIRE(q.checks.size() == 13);
+    REQUIRE(q.stationarity.size() == 3);
     for (const auto& [name, state] : q.checks) {
         INFO(name);
         CHECK(state == "passed");
@@ -2830,6 +2875,34 @@ TEST_CASE("The status of a finished run carries its final result, as in Results 
         std::ofstream(tmp.path() / id / "postProcessing" / "forces" / "0" / "force.dat", std::ios::app) << "101 1.0";
     }
     CHECK(runs.status(id)->toJson().at("final").is_null());
+}
+
+TEST_CASE("Strong drift can precede a perfectly flat final fifth on any load axis (CAD-449)", "[cfd][quality]")
+{
+    TempDir tmp;
+    fakeFinishedRun(tmp.path(), 0.8, 1.0);
+    for (const std::string axis : {"Cd", "Cl", "Cs", "quiet"}) {
+        CAPTURE(axis);
+        std::ostringstream trace;
+        trace << "# Time Cd Cl Cs\n";
+        for (int i = 1; i <= 100; ++i) {
+            const double step = i <= 80 ? 0.05 : 0;
+            trace << i << ' ' << 0.25 + (axis == "Cd" ? step : 0) << ' '
+                  << 0.1 + (axis == "Cl" ? step : 0) << ' ' << (axis == "Cs" ? step : 1e-8 * (i % 2)) << '\n';
+        }
+        write(tmp.path() / "postProcessing/forceCoeffs/0/coefficient.dat", trace.str());
+        const auto report = cfd::assessQuality(tmp.path());
+        if (axis == "quiet") {
+            CHECK(report.status == "ok");
+        } else {
+            CHECK(report.status == "warning");
+            const auto json = report.toJson();
+            REQUIRE(json.contains("stationarity"));
+            CHECK(json.at("stationarity").at(axis).at("shift").get<double>() == Approx(0.05));
+            CHECK(json.at("stationarity").at(axis).at("peak").get<double>() == Approx(0.0).margin(1e-12));
+            CHECK(report.checks.at("stationarity." + axis) == "failed");
+        }
+    }
 }
 
 TEST_CASE("Web numerical checks use the original residual windows (CAD-396)", "[cfd][quality]")

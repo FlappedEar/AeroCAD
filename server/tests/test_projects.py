@@ -3186,12 +3186,21 @@ def test_direct_downloads_of_two_variants_have_names_of_their_own(api, part, one
         assert not set(name) & set('/\\:*?"<>|')
 
 
-def test_two_parts_of_one_name_get_files_of_their_own(api):
+@pytest.mark.parametrize(
+    "pair",
+    [
+        ("Fin", "fin"),
+        # Different after byte 120, but before byte 220. Both require shortening.
+        tuple("Ż" * 75 + side + "x" * 74 for side in ("L", "R")),
+    ],
+    ids=["case-folded", "truncated"],
+)
+def test_two_parts_with_colliding_export_names_get_files_of_their_own(api, pair):
     id = api.create()["id"]
     api.ok(add(api, id, 0, "box", size=[20, 10, 6]))
     parts = api.ok(add(api, id, 1, "box", corner=[50, 0, 0], size=[20, 10, 6]))["project"]["parts"]
     numbers = [p["id"] for p in parts]
-    for i, name in enumerate(("Fin", "fin")):
+    for i, name in enumerate(pair):
         api.ok(api.command(id, 2 + i, action="rename", part=numbers[i], name=name))
     names = exported_names(api, id, 4, numbers)
     assert len({n.casefold() for n in names}) == 2, names

@@ -1,5 +1,8 @@
 # AeroCAD Web M5 and M6 integration review
 
+The [subsequent physics audit](m6-physics.md) evaluates aerodynamic accuracy independently.
+Its solver and reporting changes are outside the RC1 archive reviewed here.
+
 **25 December 2026 · GO for an operator-controlled staging trial on GMK.** The incoming `59e7efc` is superseded. The recommendation covers the specific tested release and the M4 baseline below. Staging remains on M4. This review does not authorize deployment, production use or aerodynamic sign-off.
 
 ## Release receipt

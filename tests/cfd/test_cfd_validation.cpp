@@ -12,12 +12,14 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <random>
 #include <sstream>
 #include <string>
@@ -41,7 +43,7 @@ constexpr double kPi = 3.14159265358979323846;
 
 /// The 25 degree Ahmed body in mm: front at x = 0 (air flows along +X), centred on y = 0,
 /// underside kClearance above z = 0 (the floor). No stilts (see docs/cfd-validation.md).
-geometry::Shape ahmedBody()
+geometry::Shape ahmedBody(double slant = kSlantDegrees)
 {
     geometry::Shape body =
         geometry::translated(geometry::makeBox(kLength, kWidth, kHeight), {0.0, -kWidth / 2, kClearance});
@@ -54,21 +56,41 @@ geometry::Shape ahmedBody()
     body = geometry::fillet(body, front, kFrontRadius);
     // Slant: cut away everything above a plane through the rear top edge, dropping at
     // 25 degrees towards the rear over a slant face of kSlantLength.
-    const double a = kSlantDegrees * kPi / 180.0;
+    const double a = slant * kPi / 180.0;
     const double top = kClearance + kHeight;
     const core::Vec3 start{kLength - kSlantLength * std::cos(a), 0.0, top};
     geometry::Shape cutter = geometry::makeBox(2 * kSlantLength, 2 * kWidth, kHeight);
-    cutter = geometry::rotated(cutter, {0, 0, 0}, {0, 1, 0}, kSlantDegrees); // +X -> (cos a, 0, -sin a)
+    cutter = geometry::rotated(cutter, {0, 0, 0}, {0, 1, 0}, slant); // +X -> (cos a, 0, -sin a)
     cutter = geometry::translated(cutter, {start.x, -kWidth, start.z});
     return geometry::boolean(body, cutter, geometry::BooleanOp::Cut);
 }
 
-core::TriangleMesh ahmedMesh()
+core::TriangleMesh ahmedMesh(double slant = kSlantDegrees)
 {
     geometry::TessellationParams p;
     p.relativeLinearDeflection = 0.0002; // About 0.2 mm on the 1.1 m body.
     p.angularDeflection = 0.15;
-    return geometry::tessellate(ahmedBody(), p);
+    return geometry::tessellate(ahmedBody(slant), p);
+}
+
+// Single-case runs use a fresh, CPU-limited container in the GMK study.
+// Include MPI children and cache. Absence of cgroup v2 is not a zero reading.
+nlohmann::json costs(const fs::path& dir, double seconds)
+{
+    nlohmann::json result{{"elapsed", seconds}};
+    std::uintmax_t bytes = 0;
+    for (const auto& entry : fs::recursive_directory_iterator(dir))
+        if (entry.is_regular_file())
+            bytes += entry.file_size();
+    result["diskBytes"] = bytes;
+    std::uint64_t value = 0;
+    if (std::ifstream("/sys/fs/cgroup/memory.peak") >> value)
+        result["memoryPeakBytes"] = value;
+    std::ifstream cpu("/sys/fs/cgroup/cpu.stat");
+    for (std::string label; cpu >> label >> value;)
+        if (label == "usage_usec")
+            result["cpu"] = static_cast<double>(value) * 1e-6;
+    return result;
 }
 
 // Case directories are mounted into the engine's container. On macOS the engine's Linux VM
@@ -104,6 +126,37 @@ public:
 private:
     fs::path m_path;
 };
+
+/// Read cell samples without point interpolation. Adjacent equal velocities
+/// help expose how few independent cells represent a vertical profile.
+nlohmann::json floorProfile(const fs::path& dir, const std::string& line, std::size_t count)
+{
+    const auto folder = dir / "postProcessing/floorProbes/500";
+    REQUIRE(fs::is_directory(folder));
+    fs::path path;
+    for (const auto& entry : fs::directory_iterator(folder)) {
+        std::cout << "GMK-PROFILE " << entry.path().filename() << std::endl;
+        if (entry.path().stem() == line + "_U")
+            path = entry.path();
+    }
+    INFO(path);
+    std::ifstream raw(path);
+    REQUIRE(raw.good());
+    auto samples = nlohmann::json::array();
+    for (std::string row; std::getline(raw, row);) {
+        std::replace(row.begin(), row.end(), '(', ' ');
+        std::replace(row.begin(), row.end(), ')', ' ');
+        std::istringstream input(row);
+        double z, u, v, w;
+        if (input >> z >> u >> v >> w) {
+            REQUIRE(std::isfinite(u));
+            samples.push_back({{"heightMm", (z + 0.194) * 1000}, {"ux", u}});
+        } else if (!row.empty() && row.front() != '#')
+            std::cout << "Unexpected profile row " << row << std::endl;
+    }
+    REQUIRE(samples.size() == count);
+    return samples;
+}
 
 } // namespace
 
@@ -151,7 +204,10 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
     TempDir tmp;
     cfd::RunManager runs(tmp.path(), cfd::RunManager::Mode::WebWorker);
     cfd::CaseGeometry g;
-    g.part = ahmedMesh();
+    const char* design = std::getenv("AEROCAD_VALIDATION_SLANT");
+    const double slant = design ? std::stod(design) : kSlantDegrees;
+    REQUIRE((slant == 25.0 || slant == 26.0));
+    g.part = ahmedMesh(slant);
 
     for (const std::string& level : levels) {
         cfd::Settings s = cfd::settingsFromJson({{"speed", 40.0},
@@ -164,14 +220,51 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
         if (const char* scale = std::getenv("AEROCAD_VALIDATION_DOMAIN"))
             s.domainScale = std::stod(scale);
         cfd::RunSource source;
-        source.partName = "ahmed-25";
+        source.partName = slant == 25 ? "ahmed-25" : "ahmed-26";
         source.label = level;
         const auto started = std::chrono::steady_clock::now();
         // Vary surface spacing and clearance refinement independently. Keep the
         // application preset and its acceptance run untouched.
         const char* probe = std::getenv("AEROCAD_VALIDATION_PROBE");
-        const std::string id = probe ? runs.prepare(g, s, source) : runs.start(g, s, source);
-        if (probe) {
+        if (design)
+            s.processes = 4;
+        const std::string variant = probe ? probe : "preset";
+        const bool floorStudy = variant == "profile" || variant == "floor" || variant == "passage" || variant == "combined";
+        if (variant == "fixed" || floorStudy)
+            s.fixedIterations = true;
+        if (variant == "omega")
+            s.turbulenceModel = "kOmega";
+        if (variant == "road")
+            s.groundMoving = true;
+        g.baseline.reset();
+        if (variant == "aligned" || variant == "centred") {
+            // A change in the negative tunnel bounds also shifts the lattice
+            // relative to the body. Separate that phase from clearance.
+            auto original = s;
+            original.domainScale = 1.0;
+            auto ref = std::make_shared<cfd::CaseInfo>(cfd::planCase(g, original));
+            auto& box = ref->domain;
+            if (variant == "aligned") {
+                const double h = ref->baseCellSize;
+                const double pad = ref->characteristicLength * (s.domainScale - 1);
+                const auto extra = [h, pad](double factor) {
+                    return h * std::ceil(factor * pad / h - 1e-9);
+                };
+                box.min.x -= extra(3);
+                box.max.x += extra(8);
+                box.min.y -= extra(2.5);
+                box.max.y += extra(2.5);
+                box.max.z += extra(2.5);
+            } else {
+                const double offset = box.center().y;
+                box.min.y -= offset;
+                box.max.y -= offset;
+            }
+            g.baseline = ref;
+        }
+        const bool rewrite = probe && variant != "fixed";
+        const std::string id = rewrite ? runs.prepare(g, s, source) : runs.start(g, s, source);
+        if (rewrite) {
             REQUIRE(*env.recommended == cfd::Backend::Local);
             const auto dir = tmp.path() / id;
             auto replace = [&](const char* file, const std::string& before, const std::string& after) {
@@ -187,6 +280,36 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
                 REQUIRE(level == "medium");
                 replace("snappyHexMeshDict", "part { level (4 5)", "part { level (5 6)");
                 replace("snappyHexMeshDict", "part.eMesh\"; level 5", "part.eMesh\"; level 6");
+            } else if (floorStudy) {
+                REQUIRE(level == "surface");
+                // x = -1.444 m from the base, then just off the midplane
+                // under the flat floor. Stay clear of cell/processor seams.
+                replace("controlDict", "    solverInfo\n", R"(    floorProbes
+    {
+        type sets;
+        libs (sampling);
+        writeControl writeTime;
+        setFormat raw;
+        interpolationScheme cell;
+        fields (U);
+        sets
+        {
+            approach { type uniform; axis z; start (-0.922 0.0001 -0.193); end (-0.922 0.0001 -0.093); nPoints 21; }
+            gap { type uniform; axis z; start (0.0001 0.0001 -0.193); end (0.0001 0.0001 -0.145); nPoints 25; }
+        }
+    }
+    solverInfo
+)");
+                if (variant == "floor" || variant == "combined")
+                    replace("snappyHexMeshDict", "part { nSurfaceLayers 2; }",
+                            "part { nSurfaceLayers 2; }\n        ground { nSurfaceLayers 4; }");
+                if (variant == "passage" || variant == "combined") {
+                    replace("snappyHexMeshDict", "    near { type box;",
+                            "    passage { type box; min (-1.35 -0.35 -0.21); max (0.8 0.35 -0.136); }\n"
+                            "    near { type box;");
+                    replace("snappyHexMeshDict", "        near { mode inside;",
+                            "        passage { mode inside; levels ((1e15 5)); }\n        near { mode inside;");
+                }
             } else if (std::string_view(probe) == "gap") {
                 REQUIRE(level == "medium");
                 // This benchmark alone has a fixed ground at z=-0.194 and a 50 mm
@@ -196,7 +319,17 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
                         "    near { type box;");
                 replace("snappyHexMeshDict", "        near { mode inside;",
                         "        gap { mode inside; levels ((1e15 5)); }\n        near { mode inside;");
-            } else {
+            } else if (variant == "layers") {
+                REQUIRE(level == "surface");
+                replace("snappyHexMeshDict", "part { nSurfaceLayers 2", "part { nSurfaceLayers 4");
+            } else if (variant == "settle") {
+                replace("controlDict", "fields (Cd Cl);", "fields (Cd Cl Cs);");
+                replace("controlDict", "fields (CdMean ClMean);", "fields (CdMean ClMean CsMean);");
+                replace("controlDict", "nIterStartUp 100;", "nIterStartUp 250;");
+            } else if (variant == "long") {
+                replace("controlDict", "satisfiedAction end;", "satisfiedAction end;\n        enabled false;");
+                replace("fvSolution", "residualControl {", "disabledControl {");
+            } else if (variant != "omega" && variant != "road" && !g.baseline) {
                 FAIL("Unknown lab mesh probe");
             }
             auto proc = cfd::Process::start({"/bin/bash", "-c", "rc=$1; shift; . \"$rc\" && exec ./Allrun", "probe",
@@ -217,19 +350,45 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
         auto st = runs.status(id);
         while (st->state == cfd::RunState::Running &&
                std::chrono::steady_clock::now() - started < std::chrono::hours(6)) {
-            std::this_thread::sleep_for(std::chrono::seconds(10));
+            std::this_thread::sleep_for(std::chrono::seconds(design ? 1 : 10));
             st = runs.status(id);
         }
         INFO(level << ": " << st->message);
         REQUIRE(st->state == cfd::RunState::Finished);
         std::ifstream yPlus(tmp.path() / id / "postProcessing/yPlus/0/yPlus.dat");
+        auto wall = nlohmann::json::object();
         bool measuredWall = false;
         for (std::string line; std::getline(yPlus, line);)
             if (line.find("part") != std::string::npos || line.find("ground") != std::string::npos) {
                 measuredWall = measuredWall || line.find("part") != std::string::npos;
+                std::istringstream row(line);
+                std::string patch;
+                double step, low, high, mean;
+                if (row >> step >> patch >> low >> high >> mean)
+                    wall[patch] = {{"step", step}, {"min", low}, {"max", high}, {"mean", mean}};
                 std::cout << "GMK-WALL " << level << " " << (probe ? probe : "preset") << " " << line << std::endl;
             }
         CHECK(measuredWall);
+        // Keep the requested layers separate from the achieved average in
+        // snappyHexMesh's patch summary. Its thickness fraction is not coverage.
+        std::ifstream meshLog(tmp.path() / id / "log.snappyHexMesh");
+        auto layerRows = nlohmann::json::array();
+        int headerLines = 0;
+        for (std::string line; std::getline(meshLog, line);) {
+            if (line.find("patch") != std::string::npos && line.find("thickness") != std::string::npos)
+                headerLines = 2;
+            if (headerLines > 0) {
+                layerRows.push_back(line);
+                --headerLines;
+            }
+            std::istringstream row(line);
+            std::string patch;
+            double faces, layers;
+            if (row >> patch >> faces >> layers && (patch == "part" || patch == "ground") && !headerLines)
+                layerRows.push_back(line);
+            if (line.find("Extruding ") != std::string::npos && line.find("faces") != std::string::npos)
+                layerRows.push_back(line);
+        }
         const auto minutes =
             std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count() / 60.0;
         const auto r = runs.results(id);
@@ -239,17 +398,40 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
         REQUIRE(r.at("finalResults").at("available").get<bool>());
         const double cd = sum.at("cd").get<double>();
         const double cl = sum.at("cl").get<double>();
-        std::cout << "GMK-AHMED " << nlohmann::json{{"probe", probe ? probe : "preset"}, {"domainScale", s.domainScale}, {"level", level},
-                         {"domain", r.at("conditions").at("domain")}, {"summary", sum}, {"quality", q}}.dump()
+        const auto& conditions = r.at("conditions");
+        const auto& indicator = sum.at("iterationIndicator");
+        nlohmann::json profiles;
+        if (s.fixedIterations) {
+            REQUIRE(conditions.at("settings").at("fixedIterations").get<bool>());
+            REQUIRE(q.at("checks").at("iterationBudget") == "passed");
+            REQUIRE(sum.at("iterations") == 500);
+            if (floorStudy) {
+                profiles["approach"] = floorProfile(tmp.path() / id, "approach", 21);
+                profiles["gap"] = floorProfile(tmp.path() / id, "gap", 25);
+            }
+        }
+        if (design) {
+            REQUIRE(wall.at("part").at("step") == sum.at("iterations"));
+            REQUIRE(wall.at("ground").at("step") == sum.at("iterations"));
+            CHECK(conditions.at("referenceArea") == 0.112);
+            CHECK(conditions.at("settings").at("processes") == 4);
+        }
+        std::cout << "GMK-AHMED "
+                  << nlohmann::json{{"probe", variant}, {"domainScale", s.domainScale}, {"level", level},
+                                    {"domain", conditions.at("domain")}, {"conditions", conditions}, {"slant", slant},
+                                    {"cost", costs(tmp.path() / id, minutes * 60)}, {"yPlus", wall},
+                                    {"layerRows", layerRows}, {"profiles", profiles}, {"summary", sum}, {"quality", q}}.dump()
                   << std::endl;
-        std::cout << "Ahmed 25 deg, " << level << " mesh: Cd " << cd << ", Cl " << cl << ", drag "
+        REQUIRE(indicator.at("cd").is_number());
+        REQUIRE(indicator.at("liftN").is_number());
+        std::cout << "Ahmed " << slant << " deg, " << level << " mesh: Cd " << cd << ", Cl " << cl << ", drag "
                   << sum.at("dragN").get<double>() << " N, cells " << q.value("cells", nlohmann::json()).dump()
                   << ", quality " << q.at("status").get<std::string>() << ", iterations "
                   << sum.value("iterations", 0) << ", " << minutes << " min, run " << tmp.path() / id << "\n"
                   << "  quality: " << q.dump() << "\n";
 
         // Acceptance criteria (docs/cfd-validation.md), medium mesh only.
-        if (level == "medium" && s.domainScale == 1.0 && !probe) {
+        if (level == "medium" && s.domainScale == 1.0 && !probe && slant == kSlantDegrees) {
             CHECK(cd >= 0.251);
             CHECK(cd <= 0.339);
             CHECK(q.at("status").get<std::string>() == "ok");

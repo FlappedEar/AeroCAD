@@ -162,7 +162,24 @@ The inlet fixes velocity, the outlet fixes zero gauge pressure and the far field
 Air inputs are SI, with intensity entered as a percentage. Use the incompressible preset
 below Mach 0.3. SST and standard k–ω are steady RANS choices.
 
+Use **Coarse** to check setup. Start the sensitivity study on **Medium**. For **Surface**,
+keep the Medium background spacing, near and wake boxes, two requested layers and
+iteration budget. Only the body and feature refinement levels increase by one. **Fine**
+changes background and wake spacing, layers and the default iteration budget too.
+Compare both designs on every mesh. A body refinement can reverse a lift ranking.
+Inspect the [GMK accuracy study](m6-physics.md) before choosing a profile.
+
 Check residuals, mesh, mass balance and Cd stability separately from process exit.
+**Use all iterations** disables both residual and force stopping. Use this on both
+designs to diagnose drift. Increasing the cap alone leaves early stopping active.
+Fixed runs require the exact final step. Reaching it does not certify convergence.
+The independent residual and load checks remain active. A matched run inherits the
+setting. Mixed stopping policies prevent differences. Historical runs default to
+automatic stopping. If the solver stops on settled forces, the native residual
+screen uses 0.001 for every field. The Web alerts identify any fields still at or
+above the separate residual targets of 0.0001 for pressure and 0.00001 for velocity
+or turbulence. The fixed-budget check uses those stricter targets.
+
 The native reader screens every committed initial residual before reducing the plot
 to at most 200 points. A negative, non-finite or extreme (≥1000) residual, or a
 greater than 100-fold rise between the reference and final windows of the last 12
@@ -170,11 +187,22 @@ steps triggers review. A spike alone does not establish divergence. A Cd range
 above 10% of the mean also triggers review. See the [numerical audit](m6-numerics.md)
 for the distinction between residual stopping and load stability.
 
+With at least 20 samples, check both numbers for Cd, Cl and Cs. Peak is the largest
+absolute departure from the mean of the last fifth. Shift is the absolute change from
+the preceding fifth. The app warns if either exceeds the greater of 0.0005 and 1% of the
+absolute mean. A reported final local continuity error above 0.001 or an invalid
+value prevents a final result. Missing evidence triggers review. Where pressure
+and viscous components were saved, their sums must match the measured loads.
+
 The final y+ statistics come from the solver for each wall patch. Review missing
 measurements, means outside 30–300 and maxima above 300. This approximate
 log-layer screen is separate from mesh topology and solver checks. Local variation,
 the ground footprint, boundary-layer resolution and the wall law still need inspection.
 An aggregate cannot establish the fraction of resolved wall area.
+For refined meshes, open **Inputs and solver evidence** to compare the requested and
+mean achieved prism layer counts, the wall y+ extrema and the inlet turbulence settings.
+Missing layer statistics or fewer than one layer on average warrant inspection.
+Review the resolved Reynolds number and dynamic pressure before and after the solve.
 
 Wind X follows the flow, Y points left and Z is their cross product. Downforce equals
 negative lift. The reader translates solver moments to the saved frame origin in model
@@ -221,6 +249,25 @@ differences, CSV and paired pressure maps for that pair. A match only establishe
 inputs. Review warnings, swings and mesh sensitivity.
 Use the same pressure range and camera for both maps. Export a signed-difference CSV,
 a Markdown report or JSON with the two histories and case evidence. Percentages use
-the magnitude of A as denominator. For |A| ≤ 10⁻¹² the percentage is omitted. The CSV keeps
-the five table columns first and adds both run IDs and a warning flag. Its values and the
-JSON retain full precision. The screen and Markdown report show five significant digits.
+the magnitude of A as denominator. The app omits the percentage when |A| ≤ 10⁻¹²
+or A is within its own observed iteration variation. The CSV keeps the five quantities
+first, followed by both run IDs, a warning flag, the sensitivity data and any control IDs.
+CSV and JSON retain full precision. The screen and Markdown use five significant digits.
+
+### Check a small difference
+
+1. Save a matched pair on Medium. Repeat A on Surface with the same settings, including
+   explicit references if needed. Match the second B to that Surface A. Keep the same
+   two variants, geometry, frame, background, tunnel, process count and solver build.
+2. Select the Medium runs and choose the Surface B under **Control pair (optional)**.
+   The app loads its A too. A second pair on the same mesh checks repeatability.
+   A changed design, different background or overlapping run is excluded.
+3. Check all four runs for warnings. **Sign reversal** means the two differences point
+   in opposite directions. **Unresolved** means the difference fits within observed
+   variation. **One pair only** leaves discretization untested. Missing evidence
+   prevents an estimate. Even **Above observed variation** requires checking the
+   domain, wall treatment, convergence and physical assumptions.
+
+For each quantity, add the larger of peak and shift for A to the same measure for B.
+With a control use the larger pair sum plus the absolute change in B − A. This is a
+sensitivity screen without a confidence level or a bound on model error.

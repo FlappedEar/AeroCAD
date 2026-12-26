@@ -158,6 +158,11 @@ def test_plan_and_case_share_the_resolved_tunnel(server, jobs):
     plan = api.ok(api.http.post(base + "/plan", json=body))
     assert plan["backgroundCells"] > 0 and len(plan["domainCorners"]) == 8
     assert plan["flowModel"][2] == pytest.approx(0.1391731)
+    medium, surface = [api.ok(api.http.post(base + "/plan", json=body | {"settings": settings | {"mesh": level}}))
+                       for level in ("medium", "surface")]
+    assert surface["settings"]["mesh"] == "surface"
+    for key in ("domainCorners", "baseCellSize", "backgroundCells", "referenceArea", "referenceLength", "flowModel"):
+        assert medium[key] == surface[key]
     assert not runs(api, state)
     for wrong in ({"ground": True, "incidence": 1}, {"domainScale": 3}, {"include": [part]},
                   {"turbulenceModel": "other"}, {"rotatingWheels": True}, {"density": -1}):
@@ -544,13 +549,14 @@ def test_no_run_is_taken_while_the_solver_is_replaced(server, jobs, solver):
     wait(lambda: state_of(api, state, run)["state"] == "finished")
 
 
-def finished_box(server, jobs, last):
+def finished_box(server, jobs, last, mesh="coarse", fixed=False):
     api = server()
     project = api.create()
     state = api.ok(api.command(project["id"], project["revision"], action="add_feature",
                                feature={"type": "box", "params": {"size": [1000, 1000, 1000]}}))["project"]
     solver_answers(jobs)
-    run = api.ok(simulate(api, state, iterations=500, referenceArea=1.0, speed=10.0, density=1.2))
+    run = api.ok(simulate(api, state, iterations=500, referenceArea=1.0, speed=10.0, density=1.2,
+                          mesh=mesh, fixedIterations=fixed))
     case = jobs / state["id"] / run["id"]
     (case / "solver.json").write_text('{"state":"finished","openfoam":"v2506"}')
     (case / "aerocad.status").write_text("finished\n")
@@ -574,6 +580,101 @@ def finished_box(server, jobs, last):
     wall.parent.mkdir(parents=True)
     wall.write_text(f"# Time patch min max average\n{last} part 35 175 100\n")
     return api, state, case, f"/api/v1/projects/{state['id']}/simulations"
+
+
+@pytest.mark.parametrize("last", [300, 500, 501])
+def test_fixed_budget_requires_exact_coverage_without_claiming_convergence(server, jobs, last):
+    api, state, case, url = finished_box(server, jobs, last, fixed=True)
+    log = case / "log.simpleFoam"
+    log.write_text(log.read_text().replace(f"SIMPLE solution converged in {last} iterations\n", ""))
+    result = api.ok(api.http.get(url + "/" + case.name))["results"]
+    assert result["conditions"]["settings"]["fixedIterations"] is True
+    assert result["quality"]["solverConverged"] is False
+    assert result["quality"]["forcesSettled"] is False
+    assert (result["summary"] is not None) == (last == 500)
+    assert (runs(api, state)[0]["final"] is not None) == (last == 500)
+    if last != 500:
+        assert "fixed iteration budget" in " ".join(result["finalResults"]["reasons"])
+    else:
+        assert result["quality"]["checks"]["iterationBudget"] == "passed"
+        assert result["quality"]["status"] == "ok"
+
+
+@pytest.mark.parametrize("step, continuity", [(172, "0.0019210413"), (177, "0.0014040732")])
+def test_invalid_final_physics_after_force_stop(server, jobs, step, continuity):
+    # CAD-455 comment 14028. Replay only the observed stop and balance,
+    # without any private project geometry or fabricated experimental loads.
+    api, state, case, url = finished_box(server, jobs, step)
+    (case / "log.simpleFoam").write_text(
+        f"Time = {step}\ntime step continuity errors : sum local = {continuity}, global = 1e-8\n"
+        "average: forces condition satisfied\nStopping calculation\nWriting fields\nEnd\n"
+    )
+    result = api.ok(api.http.get(url + "/" + case.name))["results"]
+    q = result["quality"]
+    assert q["forcesSettled"] and not q["solverConverged"]
+    assert q["checks"]["convergence"] == "passed" and q["checks"]["massBalance"] == "failed"
+    assert result["current"] and result["summary"] is None
+    assert runs(api, state)[0]["final"] is None
+
+
+def test_force_stop_separates_residual_control_from_the_looser_screen(server, jobs):
+    api, _, case, url = finished_box(server, jobs, 300)
+    (case / "log.simpleFoam").write_text(
+        "Time = 300\ntime step continuity errors : sum local = 1e-6, global = 1e-8\n"
+        "average: forces condition satisfied\nStopping calculation\nWriting fields\nEnd\n"
+    )
+    path = case / "postProcessing/solverInfo/0/solverInfo.dat"
+    data = path.read_text().splitlines()
+    # GMK moving-road control, a72ca1a6. Uy and p both pass 1e-3.
+    for row, fields in [
+        ("300 1e-6 7.7337545e-4 1e-6 1e-6 1e-6 1.587571e-4", "Uy, p"),
+        ("300 1e-5 1e-6 1e-6 1e-5 1e-6 1e-4", "Ux, k, p"),
+        ("300 9e-6 9e-6 9e-6 9e-6 9e-6 9e-5", ""),
+    ]:
+        path.write_text("\n".join(data[:-1] + [row]) + "\n")
+        result = api.ok(api.http.get(url + "/" + case.name))["results"]
+        quality = result["quality"]
+        assert quality["forcesSettled"] and quality["status"] == "ok" and result["summary"]
+        if fields:
+            assert len(quality["alerts"]) == 1
+            assert "residual targets were met for " + fields + "." in quality["alerts"][0]
+        else:
+            assert not quality["alerts"]
+
+
+@pytest.mark.parametrize("reason", ["continuity", "lift", "side"])
+def test_invalid_final_physics_excludes_list_and_report_but_keeps_history(server, jobs, reason):
+    api, state, case, url = finished_box(server, jobs, 300)
+    if reason == "continuity":
+        log = case / "log.simpleFoam"
+        log.write_text(log.read_text().replace("sum local = 1e-6", "sum local = 0.1"))
+    else:
+        path = case / "postProcessing/forces/0/force.dat"
+        data = path.read_text().splitlines()
+        data[0] += " pressure_y viscous_y pressure_z viscous_z"
+        for i in range(1, len(data)):
+            data[i] += " 0 0 5 1" if i != 264 else (" 0 0 4 1" if reason == "lift" else " 1 0 5 1")
+        path.write_text("\n".join(data) + "\n")
+    result = api.ok(api.http.get(url + "/" + case.name))["results"]
+    assert runs(api, state)[0]["final"] is None
+    assert result["summary"] is None and not result["finalResults"]["available"]
+    assert reason in " ".join(result["finalResults"]["reasons"]).lower()
+    assert result["current"] and result["history"]["cd"]
+
+
+def test_iteration_indicator_uses_previous_full_window_even_after_an_early_stop(server, jobs):
+    api, state, case, url = finished_box(server, jobs, 300)
+    for name, file, before, after in (
+        ("forceCoeffs", "coefficient", "0.5 0 0.1", "0.5 0 0.08"),
+        ("forces", "force", "30 0 6", "30 0 4.8"),
+    ):
+        path = case / f"postProcessing/{name}/0/{file}.dat"
+        path.write_text(path.read_text().replace(before, after, 240))
+    result = api.ok(api.http.get(url + "/" + case.name))["results"]
+    assert result["quality"]["checks"]["stationarity.Cl"] == "failed"
+    assert result["summary"]["iterationIndicator"]["liftN"] == pytest.approx(1.2)
+    assert result["summary"]["iterationIndicator"]["cl"] == pytest.approx(0.02)
+    assert result["summary"]["spread"]["cl"] == 0
 
 
 def test_final_loads_require_actual_solver_tail(server, jobs):
@@ -698,6 +799,20 @@ def test_field_time_and_acf1_units(server, jobs):
     assert struct.unpack_from("<3f", data, 64) == pytest.approx((-2, 10, 3))
     assert struct.unpack_from("<3I", data, 100) == (0, 1, 2)
 
+    # Even a complete, correctly timestamped write can come from a divergent
+    # solution. Exercise the measured CAD-451 decay-control failure directly.
+    log = case / "log.simpleFoam"
+    original = log.read_text()
+    for bad in ("895658804.1", "nan", "-0.01", "0.001001"):
+        log.write_text(original.replace("sum local = 1e-6", f"sum local = {bad}"))
+        results = api.ok(api.http.get(endpoint))["results"]
+        assert results["summary"] is None and results["current"]
+        assert not results["fields"]["surface"] and not results["fields"]["streamlines"]
+        for name in ("surface", "streamlines"):
+            assert code(field(name)) == (422, "no_field")
+    log.write_text(original.replace("sum local = 1e-6", "sum local = 0.001"))
+    assert field("surface").content == data
+
 
 @pytest.mark.parametrize("row, reason", [
     ("-30 0 6 -29 -1", "inconsistent"),
@@ -713,6 +828,32 @@ def test_load_integrity_at_unsampled_steps(server, jobs, row, reason):
     assert result["summary"] is None and runs(api, state)[0]["final"] is None
     assert result["current"] and not result["finalResults"]["available"]
     assert any(reason in message and "398" in message for message in result["finalResults"]["reasons"])
+
+
+def test_prism_layers_use_actual_mean_and_reject_partial_log(server, jobs):
+    api, _, case, url = finished_box(server, jobs, 300, mesh="medium")
+    path = case / "log.snappyHexMesh"
+
+    def quality():
+        return api.ok(api.http.get(url + "/" + case.name))["results"]["quality"]
+
+    # GMK v2506, case 20261226T084802-6e06322f26. The first table contains
+    # requested values only. The final percentage measures thickness.
+    before = "part 6555     2      0.00587   0.0118  \n"
+    header = "patch faces        layers        overall thickness\n              target   mesh     [m]       [%]\n"
+    actual = header + "part 6555     2        1.84     0.00949   76.7    \n"
+    for bad in (before + "End\n", before + actual, actual.replace("1.84", "nan") + "End\n",
+                actual.replace(header, "") + "End\n"):
+        path.write_text(bad)
+        q = quality()
+        assert q["prismLayers"] == {}
+        assert "Missing final prism layer" in " ".join(q["alerts"])
+    path.write_text(before + actual + "End\n\nFinalising parallel run\n")
+    q = quality()
+    assert q["prismLayers"]["part"] == {"faces": 6555, "requested": 2, "mean": 1.84}
+    assert not q["alerts"]
+    path.write_text(actual.replace("1.84", "0.9") + "End\n")
+    assert "fewer than one" in " ".join(quality()["alerts"])
 
 
 def test_y_plus_is_separate_from_mesh_and_load_integrity(server, jobs):

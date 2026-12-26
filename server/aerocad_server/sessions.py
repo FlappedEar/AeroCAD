@@ -130,11 +130,12 @@ def export_name(state: dict, part: dict, format: str) -> str:
     name = f"{part['name']} - {active['name']}" if many else part["name"]
     too_long = len(file_stem(name, 10_000).encode()) > 220
     if same_part or same_variant or too_long:
-        numbers = (f"v{active['id']} " if many else "") + (f"p{part['id']} " if same_part else "")
+        # Shortening the part to 120 bytes can erase a difference still present at 220 bytes.
+        numbers = (f"v{active['id']} " if many else "") + f"p{part['id']}"
         name = file_stem(part["name"], 120)
         if many:
             name += " - " + file_stem(active["name"], 60)
-        name = f"{numbers}- {name}" if numbers else name
+        name = f"{numbers} - {name}"
     return f"{file_stem(name)}.{format}"
 
 

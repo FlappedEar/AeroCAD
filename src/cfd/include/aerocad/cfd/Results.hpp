@@ -76,6 +76,17 @@ void appendPolyData(PolyData& data, const PolyData& other);
 [[nodiscard]] std::vector<std::filesystem::path> timeDirectories(const std::filesystem::path& functionObjectDir,
                                                                std::optional<int> expectedStep = {});
 
+/// Adjacent final fifths of the original series. The indicator describes
+/// observed iteration sensitivity, never discretisation or model error.
+struct IterationWindow {
+    double mean = 0;
+    double previous = 0;
+    double peak = 0;      ///< Largest excursion from the final mean.
+    double shift = 0;     ///< Change of mean since the previous fifth.
+    double indicator = 0; ///< Greater of peak and shift.
+};
+[[nodiscard]] std::optional<IterationWindow> iterationWindow(const std::vector<double>* series);
+
 /// Quality checks of a run (CAD-53).
 struct QualityReport {
     std::optional<bool> meshOk;          ///< checkMesh verdict, empty when not run yet.
@@ -93,6 +104,7 @@ struct QualityReport {
     /// Change of the mean of Cd between the halves of that window, relative to its mean
     /// (CAD-168): small while Cd only oscillates around a steady mean.
     std::optional<double> cdDrift;
+    std::map<std::string, IterationWindow> stationarity;
     std::vector<std::string> warnings;
     /// Required evidence: "passed", "failed" or "missing" for each check.
     std::map<std::string, std::string> checks;
@@ -103,9 +115,10 @@ struct QualityReport {
 };
 
 /// Reads the logs and function object output of a case and assesses the run.
-[[nodiscard]] QualityReport assessQuality(const std::filesystem::path& caseDir);
+[[nodiscard]] QualityReport assessQuality(const std::filesystem::path& caseDir, int fixedBudget = 0);
 
-/// Last logged solver iteration, or 0 without an intact, completed log.simpleFoam.
-[[nodiscard]] int lastSolverIteration(const std::filesystem::path& caseDir);
+/// Last completed solver step, or 0 for an incomplete log or explicit failure of
+/// final mass balance. A rejected solution must not serve final fields either.
+[[nodiscard]] int lastSolverIteration(const std::filesystem::path& caseDir, std::string* rejection = nullptr);
 
 } // namespace aerocad::cfd

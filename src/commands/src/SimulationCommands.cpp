@@ -426,7 +426,7 @@ void registerSimulationCommands(CommandRegistry& r, bool webWorker)
            objectSchema({{"run", runIdParam()},
                          {"mesh",
                           {{"type", "string"},
-                           {"enum", {"coarse", "medium", "fine"}},
+                           {"enum", {"coarse", "medium", "surface", "fine"}},
                            {"description", "Mesh level (default: the next finer one)."}}},
                          {"prepareOnly", {{"type", "boolean"}, {"description", "Only write the OpenFOAM case."}}}},
                         {"run"})},
@@ -439,11 +439,9 @@ void registerSimulationCommands(CommandRegistry& r, bool webWorker)
               if (!sourceInDocument(ctx, status->source))
                   throw CommandError("The part of run '" + id + "' is not in the open document (or has changed)");
               Json settings = cfd::toJson(info->settings);
-              const auto current = static_cast<int>(info->settings.mesh);
               const std::string mesh = params.contains("mesh")
                                            ? params.at("mesh").get<std::string>()
-                                           : std::string(cfd::meshLevelName(
-                                                 static_cast<cfd::MeshLevel>(std::min(current + 1, 2))));
+                                           : (info->settings.mesh == cfd::MeshLevel::Coarse ? "medium" : "fine");
               if (mesh == settings.at("mesh").get<std::string>())
                   throw CommandError("Run '" + id + "' already uses the " + mesh + " mesh");
               settings["mesh"] = mesh;
