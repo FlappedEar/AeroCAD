@@ -621,7 +621,8 @@ def cli():
         if name == "study":
             cmd.add_argument("--series", choices=("baseline", "naca-axis", "naca-wake", "naca-grid",
                                                   "naca-fine", "naca-model", "naca-chord", "naca-domain",
-                                                  "naca-fields", "naca-closure", "naca-budget", "physics-report", "ahmed-domain",
+                                                  "naca-fields", "naca-closure", "naca-budget", "naca-confirm",
+                                                  "physics-report", "ahmed-domain",
                                                   "ahmed-aligned", "ahmed-fixed", "ahmed-floor",
                                                   "ahmed-pair", "ahmed-fine", "ahmed-model", "ahmed-stop", "load-checks"),
                              default="baseline")

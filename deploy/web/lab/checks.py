@@ -652,7 +652,7 @@ def naca_study(job, src, series):
         require(len(data) < 256 * 1024**2, "Unexpected NASA archive size")
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             sizes = ["113-33", "225-65", "449-129"]
-            if series in ("naca-grid", "naca-chord", "naca-domain", "naca-closure"):
+            if series in ("naca-grid", "naca-chord", "naca-domain", "naca-closure", "naca-confirm"):
                 sizes.append("897-257")
             for size in sizes:
                 name = "n0012_" + size + ".p2dfmt"
@@ -740,12 +740,19 @@ ENTRYPOINT ["/bin/bash","-c"]
             cases = [(grid, 10.12, fixed) for grid in ("449-129", "225-65", "113-33")]
             cases += [("449-129", 10.12, fixed + " --wake --stride-j 2"),
                       ("225-65", 10.12, fixed + " --wake")]
-        concurrent_runs = series in ("naca-chord", "naca-domain", "naca-closure", "naca-budget")
-        memory = "2g" if series == "naca-domain" else "3g"
+        if series == "naca-confirm":
+            fixed = "--fixed-steps --steps 9600 --wake --stride-j 2"
+            cases = [("897-257", 10.12, fixed + option) for option in
+                     ("", " --reynolds 5950000", " --trim 16", " --low-re --model sa")]
+        four_cases = series in ("naca-domain", "naca-confirm")
+        concurrent_runs = four_cases or series in ("naca-chord", "naca-closure", "naca-budget")
+        memory = "2g" if four_cases else "3g"
 
         def execute(case):
             size, angle, options = case
-            timeout = 5000 if "--steps 6400" in options else 2800 if size == "897-257" else 1300
+            timeout = 2800 if size == "897-257" else 1300
+            if "--steps 6400" in options or "--steps 9600" in options:
+                timeout = 6800 if "--steps 9600" in options else 5000
             path = job.work / ("n0012_" + size + ".p2dfmt")
             proc = sp.run(["docker", "run", "--rm", "--label", "aerolab=" + job.key, "--network", "none",
                            "--cpus", "1" if concurrent_runs else "2", "--memory", memory, "--pids-limit", "384",
@@ -759,7 +766,7 @@ ENTRYPOINT ["/bin/bash","-c"]
         # All C-grid solves are serial. Keep one queue slot. For the larger
         # family cap aggregate resources at four CPUs and nine GiB. Serialize
         # complete log records, even if a neighbouring case fails.
-        workers = min(4 if series == "naca-domain" else 3, job.state["jobs"]) if concurrent_runs else 1
+        workers = min(4 if four_cases else 3, job.state["jobs"]) if concurrent_runs else 1
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
             requests = {pool.submit(execute, case): case for case in cases}
             failures = []

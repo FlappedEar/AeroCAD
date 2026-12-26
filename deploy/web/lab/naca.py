@@ -350,7 +350,10 @@ def solve(path, angle, steps, fixed_steps, low_re, reynolds, trim, stride_j, red
         print("GMK-MESH", json.dumps(dict(geometry=geometry, locations=locations, warnings=defects,
               checks=[s.strip() for s in check.splitlines() if re.search("non-orthog|aspect ratio|skewness", s, re.I)])))
         return
-    log = execute("simpleFoam", timeout=4800 if steps > 4800 else 2700 if geometry["ni"] > 800 else 1200)
+    limit = 2700 if geometry["ni"] > 800 else 1200
+    if steps > 4800:
+        limit = 6600 if steps > 6400 else 4800
+    log = execute("simpleFoam", timeout=limit)
     # Use the first pressure correction at the last iteration.
     residuals = {}
     last = re.split(r"(?m)^Time = \d+\s*$", log)[-1]
@@ -411,10 +414,11 @@ def solve(path, angle, steps, fixed_steps, low_re, reynolds, trim, stride_j, red
         result[field]["last"] = data[-1][header.index(field)]
         result[field]["previousMean"] = statistics.mean(
             row[header.index(field)] for row in data[-2*len(tail):-len(tail)])
-        if last_time == 6400:
-            result[field]["meanAt3200"] = statistics.mean(
-                row[header.index(field)] for row in data[2560:3200])
-            result[field]["lastAt3200"] = data[3199][header.index(field)]
+        for checkpoint in (3200, 6400):
+            if last_time > checkpoint:
+                result[field][f"meanAt{checkpoint}"] = statistics.mean(
+                    row[header.index(field)] for row in data[checkpoint*4//5:checkpoint])
+                result[field][f"lastAt{checkpoint}"] = data[checkpoint-1][header.index(field)]
     wall = Path("postProcessing/yPlus/0/yPlus.dat").read_text()
     result["yPlus"] = list(map(float, next(row.split()[-3:] for row in reversed(wall.splitlines())
                                           if "foil" in row)))
