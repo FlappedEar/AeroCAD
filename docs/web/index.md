@@ -11,9 +11,9 @@ The full plan with milestones M0 to M8 is [PLAN.md](https://github.com/FlappedEa
 
 ## Status
 
-For the current candidate see the [M5 and M6 RC2 review](m5-m6-rc2.md).
-Normal Chrome download over HTTP remains blocked. Staging is still on [RC1](m5-m6-rc1.md).
-The RC2 review includes the tested application SHA, GMK receipts, screenshots and operator checks.
+The current candidate is [RC3](m5-m6-rc3.md), with the tested commit, GMK receipts, measurements and operator steps.
+Staging runs [RC2](m5-m6-rc2.md) until the operator installs it. Chrome holds back downloads over plain HTTP;
+[HTTPS](https.md) solves that and comes with the same package.
 The [completion of M5](m5-completion.md) describes the earlier modelling, variant and export fixes.
 
 | Part | State | Issue |

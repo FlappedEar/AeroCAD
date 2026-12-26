@@ -1,0 +1,211 @@
+{
+ "release": "09a06cb81019743669c92d51754e08b0e791c47f",
+ "tree": "a17db1c019b2d22dbc3ac5eb7288ae8844b338f4",
+ "baseline": "b5192ffb94d5e2ed449b676a3124dbcbaafe3c86",
+ "package": {
+  "sums": "e4eb512bd1ffe38dec0efebb2ca18b08f1c2708a7e377beca16d9814415ace7d",
+  "archive": "eecf77074850c1d8c3c5e5ffc8e427c9e1c2b0642cb6d66572bf4bf85318bc3a",
+  "bytes": 212388916,
+  "receipt": "5b41dd272a30a88c28572a2af493ed2795b3512f0d749171e88042d8ca128216"
+ },
+ "note": "Sanitised GMK receipts. Use only the full build for promotion. Backup records refer to disposable repositories.",
+ "jobs": [
+  {
+   "job": "20261226T225530-7c2c372f5c",
+   "commit": "09a06cb81019743669c92d51754e08b0e791c47f",
+   "mode": "build",
+   "previous": "b5192ffb94d5e2ed449b676a3124dbcbaafe3c86",
+   "jobs": 4,
+   "controller": "b2c9208f73f7ad4615fa5f58b25ca16942bfd8350af87ef741547ff54c3c10a5",
+   "status": "passed",
+   "tests": {
+    "checkout": "passed",
+    "release-09a06cb810": "passed",
+    "cpp-worker-integration": "passed",
+    "openfoam-box": "passed",
+    "openfoam-ahmed": "passed",
+    "chromium": "passed",
+    "release-b5192ffb94": "passed",
+    "install": "passed",
+    "upgrade": "passed",
+    "openfoam": "passed",
+    "backup-restore": "passed",
+    "rollback": "passed",
+    "restore": "passed",
+    "https": "passed",
+    "interrupted-update": "passed",
+    "gateway": "passed"
+   },
+   "seconds": {
+    "checkout": 4.33,
+    "release-09a06cb810": 7.83,
+    "cpp-worker-integration": 64.72,
+    "openfoam-box": 21.64,
+    "openfoam-ahmed": 30.24,
+    "chromium": 222.05,
+    "release-b5192ffb94": 7.1,
+    "install": 15.56,
+    "upgrade": 76.97,
+    "openfoam": 203.91,
+    "backup-restore": 8.76,
+    "rollback": 8.03,
+    "restore": 29.75,
+    "https": 14.42,
+    "interrupted-update": 20.43,
+    "gateway": 319.33
+   },
+   "results": {
+    "cpp-worker-integration": [
+     "All tests passed (1959 assertions in 47 test cases)",
+     "100% tests passed, 0 tests failed out of 626"
+    ],
+    "openfoam-box": [
+     "All tests passed (95 assertions in 2 test cases)"
+    ],
+    "openfoam-ahmed": [
+     "Ahmed 25 deg, coarse mesh: Cd 0.462098, Cl 0.294214, drag 49.8918 N, cells 10339, quality ok, iterations 115, 0.166795 min",
+     "Ahmed 25 deg, medium mesh: Cd 0.321143, Cl 0.260552, drag 34.6732 N, cells 65854, quality ok, iterations 181, 0.333499 min",
+     "All tests passed (16 assertions in 1 test case)"
+    ],
+    "chromium": [
+     "2 skipped",
+     "155 passed (3.7m)"
+    ],
+    "openfoam": [
+     "2 passed (3.4m)"
+    ],
+    "gateway": [
+     "276 passed, 1 warning in 317.91s (0:05:17)"
+    ]
+   },
+   "resources": {
+    "peakMemoryBytes": 15026057216,
+    "peakCores": 6.01,
+    "peakDiskGrowth": 2627637248,
+    "cpuSeconds": 2394.27,
+    "activeSeconds": 1059.05
+   },
+   "duration": 1059.87,
+   "imageId": "sha256:f84dbe4d11324fceea586b2a3b19af0ad39f9a5a920f5cd42759010ab011b809",
+   "manifest": "65b7f383920b209aa19622813c17a37c22eb48ef2bde2e77c5a2417a690a4caf"
+  },
+  {
+   "job": "20261226T225531-c50e0230f2",
+   "commit": "09a06cb81019743669c92d51754e08b0e791c47f",
+   "mode": "migration",
+   "previous": "4ed31f87c5cb7c08b9a4ac7da654e91d894b55e4",
+   "jobs": 4,
+   "controller": "b2c9208f73f7ad4615fa5f58b25ca16942bfd8350af87ef741547ff54c3c10a5",
+   "status": "passed",
+   "tests": {
+    "checkout": "passed",
+    "release-09a06cb810": "passed",
+    "migration-browser": "passed",
+    "release-4ed31f87c5": "passed",
+    "install": "passed",
+    "upgrade": "passed",
+    "openfoam": "passed",
+    "backup-restore": "passed",
+    "rollback": "passed",
+    "restore": "passed",
+    "https": "passed"
+   },
+   "seconds": {
+    "checkout": 4.78,
+    "release-09a06cb810": 8.05,
+    "migration-browser": 15.25,
+    "release-4ed31f87c5": 6.97,
+    "install": 19.32,
+    "upgrade": 19.12,
+    "openfoam": 41.82,
+    "backup-restore": 6.8,
+    "rollback": 18.08,
+    "restore": 27.39,
+    "https": 14.43
+   },
+   "results": {
+    "migration-browser": [
+     "1 skipped",
+     "13 passed (14.5s)"
+    ],
+    "install": [
+     "1 passed (10.3s)"
+    ],
+    "openfoam": [
+     "1 passed (14.3s)",
+     "1 passed (25.9s)"
+    ],
+    "rollback": [
+     "1 passed (2.0s)",
+     "1 passed (2.5s)"
+    ]
+   },
+   "resources": {
+    "peakMemoryBytes": 13581340672,
+    "peakCores": 6.03,
+    "peakDiskGrowth": 1147535360,
+    "cpuSeconds": 250.48,
+    "activeSeconds": 184.92
+   },
+   "duration": 1244.39,
+   "imageId": "sha256:f84dbe4d11324fceea586b2a3b19af0ad39f9a5a920f5cd42759010ab011b809",
+   "manifest": "e652b9f5fc8490fc5500d7aab543fe243903a03e0203bc0d63379cd70c279696"
+  },
+  {
+   "job": "20261226T225532-c70b907c7c",
+   "commit": "09a06cb81019743669c92d51754e08b0e791c47f",
+   "mode": "study",
+   "series": "load-checks",
+   "jobs": 5,
+   "controller": "b2c9208f73f7ad4615fa5f58b25ca16942bfd8350af87ef741547ff54c3c10a5",
+   "status": "passed",
+   "tests": {
+    "checkout": "passed",
+    "load-checks": "passed"
+   },
+   "seconds": {
+    "checkout": 4.38,
+    "load-checks": 5.98
+   },
+   "results": {
+    "load-checks": [
+     "All tests passed (257 assertions in 12 test cases)",
+     "18 passed, 22 deselected, 1 warning in 4.07s"
+    ]
+   },
+   "resources": {
+    "peakMemoryBytes": 12618375168,
+    "peakCores": 1.1,
+    "peakDiskGrowth": 258904064,
+    "cpuSeconds": 7.03,
+    "activeSeconds": 10.38
+   },
+   "duration": 1253.9
+  },
+  {
+   "job": "20261226T231701-28b5540724",
+   "commit": "09a06cb81019743669c92d51754e08b0e791c47f",
+   "mode": "study",
+   "series": "physics-report",
+   "jobs": 5,
+   "controller": "b2c9208f73f7ad4615fa5f58b25ca16942bfd8350af87ef741547ff54c3c10a5",
+   "status": "passed",
+   "tests": {
+    "checkout": "passed",
+    "physics-report": "passed"
+   },
+   "seconds": {
+    "checkout": 4.31,
+    "physics-report": 0.46
+   },
+   "resources": {
+    "peakMemoryBytes": 12280479744,
+    "peakCores": 0.41,
+    "peakDiskGrowth": 42762240,
+    "cpuSeconds": 1.54,
+    "activeSeconds": 4.79
+   },
+   "duration": 4.97
+  }
+ ]
+}

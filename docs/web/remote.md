@@ -188,8 +188,8 @@ may display different identifiers for the same archive. Keep the original job re
 
 For a durable operator handoff, add `--prepare` to the verification command above.
 It copies the image on GMK and takes the deployment files from trusted Git objects.
-The private directory contains the tested bundle, receipt and a script with pinned
-checksums. Preparation runs only `install --verify`. See the [operator procedure](deployment.md#prepared-m5-and-m6-update)
+The private directory contains the tested bundle, the HTTPS and backup installers, the receipt and
+a script with checksums of all of them. Preparation runs only `install --verify`. See the [operator procedure](deployment.md#prepared-m5-and-m6-update)
 before using the printed command. Preparation does not use sudo on staging and cannot
 be combined with `ship --apply`.
 

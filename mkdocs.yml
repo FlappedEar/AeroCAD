@@ -86,6 +86,7 @@ nav:
       - Gateway API: web/api.md
       - Browser client: web/client.md
       - Solver: web/solver.md
+      - M5 and M6 RC3 acceptance: web/m5-m6-rc3.md
       - M5 and M6 RC2 acceptance: web/m5-m6-rc2.md
       - M5 and M6 RC1 integration review: web/m5-m6-rc1.md
       - M6 wind tunnel report: web/m6.md
