@@ -321,6 +321,70 @@ def verify_lip(port, fixture, *, legacy=False, baseline=None):
     print(f"Verified A/B/A for {active['name']}, saved revision {active['revision']}", flush=True)
 
 
+def rc1_history(port, before=None, *, phase):
+    """Keep one closed disposable solid and its RC1 solver files through the image cycle."""
+    if before is None:
+        path = "/" + project_request(port, "", {"name": "RC1 load control"})["id"]
+        made = project_request(port, path + "/commands", {
+            "expectedRevision": 0, "requestId": str(uuid.uuid4()),
+            "command": {"action": "add_feature", "feature": {"type": "box", "params": {"size": [480, 200, 125]}}},
+        })["project"]
+        project_request(port, path + "/save", {"expectedRevision": made["revision"]})
+    else:
+        path = "/" + before["project"]["id"]
+    project = lip_state(port, project_request(port, path))
+    require(not project["dirty"] and not project.get("recovery"), "Unsaved RC1 fixture")
+    saved = {k: project[k] for k in ("id", "parts", "timeline", "variants", "savedRevision")}
+    if before:
+        require(before["project"] == saved, "RC1 model or metadata changed")
+    base = path + "/simulations"
+    records = dict(before["runs"]) if before else {}
+    if phase in ("original", "upgrade"):
+        for _ in range(60):
+            if project_request(port, base)["solver"]["available"]:
+                break
+            time.sleep(1)
+        fixed = phase == "upgrade"
+        request = {"expectedRevision": project["revision"], "part": project["parts"][0]["id"],
+                   "requestId": str(uuid.uuid4()), "settings": {
+                       "speed": 20, "flowDirection": "+X", "iterations": 300, "label": phase,
+                       "mesh": "surface" if fixed else "coarse",
+                       **({"fixedIterations": True} if fixed else {})}}
+        started = project_request(port, base, request)
+        for _ in range(300):
+            history = project_request(port, base)["runs"]
+            state = next(r["state"] for r in history if r["id"] == started["id"])
+            if state not in ("queued", "running"):
+                break
+            time.sleep(1)
+        require(state == "finished", f"RC1 fixture did not finish: {state}")
+        records[phase] = {"id": started["id"], "request": request}
+    for label, item in records.items():
+        # A previous image cannot interpret the newly introduced Surface
+        # profile. Only inspect the old solution on the old binary.
+        if phase == "rollback" and label != "original":
+            continue
+        detail = project_request(port, base + "/" + item["id"])
+        r = detail["results"]
+        require(r["finalResults"]["available"], f"Unusable {label} control in {phase}: {r['finalResults']}")
+        signature = {key: r["summary"][key] for key in ("cd", "cl", "cs", "dragN", "sideN", "liftN", "iterations")}
+        signature.update({k: r["conditions"][k] for k in ("geometryHash", "frame", "domain", "referenceArea")})
+        require(signature == item.setdefault("signature", signature), "Changed solver history")
+        if label == "upgrade":
+            require(signature["iterations"] == 300 and r["quality"]["checks"]["iterationBudget"] == "passed",
+                    "Incomplete fixed control")
+            require(r["quality"]["prismLayers"].get("part", {}).get("requested") == 2, "Missing final layers")
+        elif phase == "upgrade":
+            # Replaying a pre-extension request with no new defaults must
+            # recover the old id without starting a second case.
+            require(project_request(port, base, item["request"])["id"] == item["id"], "RC1 request replay changed")
+        print("GMK-COMPAT", json.dumps(dict(phase=phase, label=label, signature=signature,
+              quality=r["quality"]["status"], layers=r["quality"].get("prismLayers"))), flush=True)
+    if phase != "rollback":
+        require(len(project_request(port, base)["runs"]) == len(records), "Unexpected solver case count")
+    return {"project": saved, "runs": records}
+
+
 def rehearse(job, src):
     bundle = job.out / "bundle"
     old = job.work / "previous"
@@ -369,23 +433,29 @@ def rehearse(job, src):
 
     migrate = (previous == "4ed31f87c5cb7c08b9a4ac7da654e91d894b55e4"
                and (src / "web/tests/migration.spec.ts").is_file())
+    rc1 = (previous == "fb476d145ad4a0891d3fac7b049063f85ae6267d"
+           and "fixedIterations" in (src / "server/aerocad_server/simulations.py").read_text())
     focused = job.state["mode"] == "migration"
     require(not focused or migrate, "Migration requires the deployed M4 SHA and the Web migration suite")
     with job.step("install"):
-        release("deploy-staging", old, "--login", "none", *(["--solver", "on"] if migrate else []))
+        release("deploy-staging", old, "--login", "none", *(["--solver", "on"] if migrate or rc1 else []))
         verify(old)
         seed(src, port)
         if migrate:
             exercise_solver(job, port, "seed")
+        if rc1:
+            fixture = rc1_history(port, phase="original")
     with job.step("upgrade"):
-        if migrate:
+        if migrate or rc1:
             # Configure the disposable repository first, then run the same guarded update
-            # as the operator. It must restore its own M4 backup before changing the image.
+            # as the operator. Restore the verified backup before changing the image.
             release("backup", "--repository", job.data / "restic")
             release("update", bundle, "--previous", previous)
         else:
             release("deploy-staging", bundle, "--solver", "on")
         verify(bundle)
+        if rc1:
+            fixture = rc1_history(port, fixture, phase="upgrade")
         lips = seed(src, port, with_variants=True)
     with job.step("openfoam"):
         if migrate:
@@ -430,11 +500,15 @@ def rehearse(job, src):
         else:
             require(not migrate, "M4 rollback unexpectedly accepted the lost outline without a refusal")
         verify(old)
+        if rc1:
+            rc1_history(port, fixture, phase="rollback")
         if migrate:
             exercise_solver(job, port, "rollback")
             verify_lip(port, lips, legacy=True, baseline=saved_lip)
         release("rollback", tool=installed)
         verify(bundle)
+        if rc1:
+            rc1_history(port, fixture, phase="return")
         if migrate:
             exercise_solver(job, port, "return")
             verify_lip(port, lips, baseline=saved_lip)
