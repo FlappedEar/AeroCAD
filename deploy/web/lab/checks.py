@@ -652,7 +652,8 @@ ENTRYPOINT ["/bin/bash","-c"]
                            "-v", f"{path}:/tmp/{path.name}:ro", tag,
                            "source /usr/lib/openfoam/openfoam2506/etc/bashrc > /dev/null && "
                            f"python3 naca.py {path.name} --angle {angle} {options}"],
-                          timeout=1300, stdout=sp.PIPE, stderr=sp.STDOUT, text=True)
+                          timeout=2800 if size == "897-257" else 1300,
+                          stdout=sp.PIPE, stderr=sp.STDOUT, text=True)
             return proc
 
         # All C-grid solves are serial. Keep one queue slot. For the larger

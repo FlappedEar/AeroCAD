@@ -320,9 +320,9 @@ boundaryField
 }}""", "volVectorField" if field == "U" else "volScalarField")
 
 
-def execute(binary):
+def execute(binary, timeout=1200):
     with open("log." + binary, "w") as log:
-        proc = subprocess.run([binary], stdout=log, stderr=subprocess.STDOUT, timeout=1200)
+        proc = subprocess.run([binary], stdout=log, stderr=subprocess.STDOUT, timeout=timeout)
     output = Path("log." + binary).read_text()
     if proc.returncode or not re.search(r"(?m)^End\s*$", output):
         raise RuntimeError(output[-1600:])
@@ -350,7 +350,7 @@ def solve(path, angle, steps, fixed_steps, low_re, reynolds, trim, stride_j, red
         print("GMK-MESH", json.dumps(dict(geometry=geometry, locations=locations, warnings=defects,
               checks=[s.strip() for s in check.splitlines() if re.search("non-orthog|aspect ratio|skewness", s, re.I)])))
         return
-    log = execute("simpleFoam")
+    log = execute("simpleFoam", timeout=2700 if geometry["ni"] > 800 else 1200)
     # Use the first pressure correction at the last iteration.
     residuals = {}
     last = re.split(r"(?m)^Time = \d+\s*$", log)[-1]
