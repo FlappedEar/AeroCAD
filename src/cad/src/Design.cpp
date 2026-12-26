@@ -536,14 +536,16 @@ struct Eval {
 /// References carry the picked point and, when picked through the UI or commands, the
 /// point relative to the body's bounding box plus the edge direction / face normal and
 /// type. The relative point follows the body when dimensions change (a box grows: the
-/// picked corner edge moves with it); direction and type break ties between neighbours.
+/// picked corner edge moves with it); direction and type break ties between neighbours. The
+/// picked point itself decides when only it still meets such an edge or face exactly.
 std::optional<std::size_t> matchTopology(const geometry::Shape& shape, const Json& ref, bool edgesWanted,
                                          const Eval& ev)
 {
     core::Vec3 point{};
     const auto box = shape.bounds();
     const core::Vec3 size = box.size();
-    if (ref.contains("relative")) {
+    const bool follows = ref.contains("relative");
+    if (follows) {
         const core::Vec3 rel = ev.vec3(ref.at("relative"));
         point = {box.min.x + rel.x * size.x, box.min.y + rel.y * size.y, box.min.z + rel.z * size.z};
     } else {
@@ -554,39 +556,44 @@ std::optional<std::size_t> matchTopology(const geometry::Shape& shape, const Jso
         return edgesWanted ? geometry::nearestEdge(shape, point) : geometry::nearestFace(shape, point);
     const double diag = std::max(1e-9, size.length());
     const std::string kind = ref.value("kind", std::string());
-    std::optional<std::size_t> best;
-    double bestScore = 0.0;
-    auto consider = [&](std::size_t i, double dist, const std::string& type, double alignment) {
-        if (!std::isfinite(dist))
-            return;
-        double score = dist + 0.5 * diag * (1.0 - alignment);
-        if (!kind.empty() && type != kind)
-            score += 0.25 * diag;
-        if (!best || score < bestScore - 1e-9) {
-            best = i;
-            bestScore = score;
-        }
-    };
-    if (edgesWanted) {
-        const auto info = geometry::edges(shape);
-        const auto dist = geometry::edgeDistances(shape, point);
-        const core::Vec3 want = ref.contains("direction") ? ev.vec3(ref.at("direction")).normalized() : core::Vec3{};
-        for (std::size_t i = 0; i < info.size() && i < dist.size(); ++i) {
+    const core::Vec3 want = edgesWanted
+                                ? (ref.contains("direction") ? ev.vec3(ref.at("direction")).normalized() : core::Vec3{})
+                                : (ref.contains("normal") ? ev.vec3(ref.at("normal")).normalized() : core::Vec3{});
+    const auto edges = edgesWanted ? geometry::edges(shape) : decltype(geometry::edges(shape)){};
+    const auto faces = edgesWanted ? decltype(geometry::faces(shape)){} : geometry::faces(shape);
+    // The best one for a place, and how far it is from being exactly what was picked.
+    const auto search = [&](const core::Vec3& at) {
+        std::optional<std::pair<std::size_t, double>> best;
+        auto consider = [&](std::size_t i, double dist, const std::string& type, double alignment) {
+            if (!std::isfinite(dist))
+                return;
+            double score = dist + 0.5 * diag * (1.0 - alignment);
+            if (!kind.empty() && type != kind)
+                score += 0.25 * diag;
+            if (!best || score < best->second - 1e-9)
+                best = {i, score};
+        };
+        const auto dist = edgesWanted ? geometry::edgeDistances(shape, at) : geometry::faceDistances(shape, at);
+        for (std::size_t i = 0; i < edges.size() && i < dist.size(); ++i) {
             double alignment = 1.0;
-            if (ref.contains("direction") && info[i].type == "line")
-                alignment = std::abs((info[i].end - info[i].start).normalized().dot(want));
-            consider(i, dist[i], info[i].type, alignment);
+            if (ref.contains("direction") && edges[i].type == "line")
+                alignment = std::abs((edges[i].end - edges[i].start).normalized().dot(want));
+            consider(i, dist[i], edges[i].type, alignment);
         }
-    } else {
-        const auto info = geometry::faces(shape);
-        const auto dist = geometry::faceDistances(shape, point);
-        const core::Vec3 want = ref.contains("normal") ? ev.vec3(ref.at("normal")).normalized() : core::Vec3{};
-        for (std::size_t i = 0; i < info.size() && i < dist.size(); ++i) {
-            const double alignment = ref.contains("normal") ? (info[i].normal.dot(want) + 1.0) / 2.0 : 1.0;
-            consider(i, dist[i], info[i].type, alignment);
+        for (std::size_t i = 0; i < faces.size() && i < dist.size(); ++i) {
+            const double alignment = ref.contains("normal") ? (faces[i].normal.dot(want) + 1.0) / 2.0 : 1.0;
+            consider(i, dist[i], faces[i].type, alignment);
         }
-    }
-    return best;
+        return best;
+    };
+    auto best = search(point);
+    // When the body grew somewhere else, the relative point left a face or edge that did not move and
+    // may be closer to another one. Then what still lies exactly where it was picked is the one meant.
+    constexpr double kExact = 1e-3;
+    if (follows && ref.contains("point") && (!best || best->second > kExact))
+        if (const auto still = search(ev.vec3(ref.at("point"))); still && still->second <= kExact)
+            best = still;
+    return best ? std::optional(best->first) : std::nullopt;
 }
 
 } // namespace

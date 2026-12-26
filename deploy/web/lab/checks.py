@@ -654,6 +654,9 @@ def exercise_https(job, src, root, port):
     shutil.copytree(src / "deploy/web/https", broken)
     (broken / "Caddyfile").write_text("{\n nonsense\n}\n")
     require(tool(broken, "install").returncode == 1 and served() == "200", "A failed update took HTTPS away")
+    require(tool(broken, "install", "--new-ca").returncode == 1 and served() == "200", "The page is gone with its CA")
+    (broken / "compose.yaml").write_text("nonsense: [")
+    require(tool(broken, "install", "--new-ca").returncode == 1 and served() == "200", "No way back from a bad file")
     require((folder / "root.crt").read_bytes() == ca, "The CA changed without need")
     run("docker", "restart", "gmk-" + job.project, timeout=55)
     for _ in range(60):

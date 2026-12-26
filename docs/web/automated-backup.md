@@ -118,7 +118,7 @@ This package does not send notifications.
 | `release_busy` | An update, rollback or another run holds the release lock, or the installed state changed while starting. Wait for it. Never break the lock. |
 | `configuration_failed` | Check ownership, paths, key, configured repository ID, installation and data marker. Never reinitialise a missing target. |
 | `repository_failed`, `timeout` or `upload_failed` | Check NAS reachability, authentication, ID, locks, quota and logs. A repository open failure or timeout and a busy release return 75. The scheduled command makes up to three attempts with a 15-minute pause between them. The release lock is free during each pause. Manual commands run once. |
-| `insufficient_space` | Check free space and inodes on staging, temporary storage and NAS. Local checks reserve 2 GiB beyond the catalogue or estimated restore size. Concurrent writes, WAL growth and cache use can still exhaust space. Inspect failed drills before making room. |
+| `insufficient_space` | Check free space and inodes on staging, temporary storage and NAS. Local checks reserve 2 GiB beyond the catalogue, and 6 GiB beyond the estimated restore size, because the solver takes no run below 5 GiB. Concurrent writes, WAL growth and cache use can still exhaust space. Inspect failed drills before making room. |
 | `repository_check_failed` | An uploaded snapshot may exist. It earns no successful backup receipt. Investigate with a read-only check before relying on it. |
 | `restore_failed`, `image_failed` or `verification_failed` | Compare the release image and manifest, then examine the isolated `checks/weekly-*` directory if created. Record the failure and try a known good ID in another empty directory. Never point a drill at live data. |
 
@@ -152,13 +152,16 @@ The release tool puts a backup in the place of the present data. It needs a full
 sudo python3 -I ./aerocad_release.py restore --snapshot '<full snapshot ID>'
 ```
 
-1. It checks that the disk has room, restores into a new folder with `--verify`, and lets the installed engine open
-   every project, every copy of unsaved work and every simulation result. Nothing has changed up to here.
-2. It refuses while a simulation runs. Cancel it or wait.
+1. It refuses while a simulation runs. Cancel it or wait.
+2. It checks that the disk has room for the backup and 6 GiB more, restores into a new folder with `--verify`, and lets
+   the installed engine open every project, every copy of unsaved work and every simulation result. The page works
+   meanwhile, and nothing has changed up to here.
 3. It stops the application and the solver, moves the present `data/` and `jobs/` to `replaced/<time>/`, puts the
    restored folders in their place, and starts again.
-4. If that does not start, or the command is cut off, the data from before comes back. After a cut-off run every other
-   command stops with a message until `restore` has been repeated.
+4. If that does not start, the data from before comes back at once. When the command is cut off, repeat it: it first puts
+   the data from before back and starts the page. Until then every other command stops with a message.
+
+A backup made before simulations were part of it replaces only `data/`. The present simulations stay.
 
 Nothing is deleted and backups are never merged: what was made after the backup is only in `replaced/<time>/`. Remove
 that folder by hand when nobody misses anything. The folder takes no part in backups.
@@ -168,8 +171,9 @@ that folder by hand when nobody misses anything. The folder takes no part in bac
 1. Install the same release or a newer one with `deploy-staging` ([deployment](deployment.md)), with its address, login
    and solver choice. `release.json` in the backup names the commit and those settings.
 2. Copy the escrowed key to `/srv/apps/aerocad-staging/config/restic.key`, owned by root with mode 0600.
-3. Run `restore` with the repository as well. It compares nothing with an earlier ID, because there is none here: check
-   the printed repository against the escrowed one.
+3. Run `restore` with the repository as well. It never makes a repository or a key: a mistyped path or a missing key
+   stops it. It compares nothing with an earlier ID, because there is none here: check the printed ID against the
+   escrowed one.
 
 ```bash
 sudo python3 -I ./aerocad_release.py restore --snapshot '<full snapshot ID>' \

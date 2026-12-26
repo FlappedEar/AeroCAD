@@ -6275,6 +6275,35 @@ TEST_CASE("Design commands: a hole stays on the face that was picked when that f
             CHECK_FALSE(f.params.contains("on"));
 }
 
+TEST_CASE("Design commands: a hole and a sketch stay on their face when the body grows elsewhere", "[commands][cad][hole]")
+{
+    // Three steps: A at z = 10, B at z = 15 and a tower that gets higher.
+    commands::Session s;
+    run(s, "parameter.set", {{"name", "h"}, {"expression", "20"}});
+    const auto body = run(s, "feature.box", {{"size", {20, 20, 10}}}).at("id").get<std::uint64_t>();
+    const auto add = [&](double x, const Json& height) {
+        const auto tool = run(s, "feature.box", {{"corner", {x, 0, 0}}, {"size", {10, 20, height}}}).at("id");
+        run(s, "feature.combine", {{"target", body}, {"tools", Json::array({tool})}, {"operation", "join"}});
+    };
+    add(20, 15);
+    add(30, "h");
+    run(s, "feature.hole", {{"body", body}, {"point", {15, 10, 10}}, {"diameter", 4}, {"depth", 4}});
+    run(s, "sketch.create", {{"face", {{"body", body}, {"point", {15, 4, 10}}}},
+                             {"curves", Json::array({{{"type", "circle"}, {"center", {0, 0}}, {"radius", 1}}})}});
+    const auto sketchHeight = [&] { return s.design().sketches().rbegin()->second.plane.origin.z; };
+    const auto floorAt = [&](double z) {
+        return std::ranges::any_of(geometry::faces(s.design().bodies().at(body).shape), [&](const auto& f) {
+            return f.type == "plane" && std::abs(f.area - std::numbers::pi * 4) < 1e-6 && std::abs(f.center.z - z) < 1e-6;
+        });
+    };
+    CHECK(floorAt(6));
+    CHECK(sketchHeight() == Approx(10));
+    // Half the height of the body is now z = 20, which is closer to B.
+    run(s, "parameter.set", {{"name", "h"}, {"expression", "40"}});
+    CHECK(floorAt(6));
+    CHECK(sketchHeight() == Approx(10));
+}
+
 TEST_CASE("Design commands: an edge added to an earlier fillet is found on the body of that step", "[commands][cad]")
 {
     commands::Session s;

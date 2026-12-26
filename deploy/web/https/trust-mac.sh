@@ -19,10 +19,10 @@ text=$(openssl x509 -in "$file" -noout -text)
 print=$(openssl x509 -in "$file" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g')
 name=$(openssl x509 -in "$file" -noout -subject | sed 's/.*CN *= *//')
 address=$(echo "$text" | sed -n 's|.*IP:\([0-9.]*\)/255.255.255.255.*|\1|p' | head -1)
-# Never trust a CA that could vouch for anything else.
-echo "$text" | grep -q 'Name Constraints: critical' && [ -n "$address" ] \
-  && [ "$(echo "$text" | grep -c 'IP:')" = 1 ] && [ "$(echo "$text" | grep -c 'DNS:')" = 1 ] \
-  && echo "$text" | grep -q 'DNS:none.invalid' \
+# Never trust a CA that could vouch for anything else: its whole list of names has to be this one.
+limits=$(echo "$text" | sed 's/^ *//; s/ *$//' | awk '/^X509v3 Name Constraints:/ {on=1} on && /^(X509v3|Signature)/ && !/Name Constraints:/ {on=0} on')
+only=$(printf 'X509v3 Name Constraints: critical\nPermitted:\nIP:%s/255.255.255.255\nDNS:none.invalid' "$address")
+[ -n "$address" ] && [ "$limits" = "$only" ] \
   || { echo "This CA is not limited to one address. Nothing was changed" >&2; exit 1; }
 
 echo "CA:       $name"

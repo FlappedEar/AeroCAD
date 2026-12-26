@@ -120,7 +120,8 @@ class Https:
         """A CA that can vouch for this one address and nothing else. A browser that trusts it refuses
         every certificate it could make for a web site or for another machine."""
         if (self.root / "root.crt").is_file() and (self.ca / "root.key").is_file():
-            fits = self.address in self.certificate("-ext", "nameConstraints").replace("/", "\n").split(":")[-2]
+            allowed = re.findall(r"IP:([0-9.]+)/255\.255\.255\.255\b", self.certificate("-ext", "nameConstraints"))
+            fits = allowed == [self.address]
             if fits and not new:
                 return
             say("The address has changed" if not fits else "A new CA was asked for")
@@ -150,13 +151,26 @@ class Https:
             os.chown(fresh, UID, UID)
             for name in ("root.crt", "root.key"):
                 (draft / name).rename(fresh / name)
-            # Certificates of the CA before are of no use any more.
-            for old in (self.ca, self.root / "data"):
-                if old.exists():
-                    shutil.rmtree(old)
+            # Computers trust the CA before until this one has served the page, so it can come back.
+            aside = self.root / ".before"
+            aside.mkdir(mode=0o700)
+            for name in ("root.crt", "data", "ca"):
+                if (self.root / name).exists():
+                    (self.root / name).rename(aside / name)
             fresh.rename(self.ca)
             (draft / "public.crt").replace(self.root / "root.crt")
         say("New CA. Every computer that opens the page has to trust it once: trust-mac.sh")
+
+    def old_ca_back(self):
+        """After an install that failed or was cut off."""
+        aside = self.root / ".before"
+        for name in ("ca", "data", "root.crt"):
+            if (aside / name).exists():
+                there = self.root / name
+                if there.is_dir():
+                    shutil.rmtree(there)
+                (aside / name).rename(there)
+        shutil.rmtree(aside, ignore_errors=True)
 
     # --- commands ------------------------------------------------------------------------
 
@@ -176,21 +190,25 @@ class Https:
                     except OSError as e:
                         raise Problem(f"Port {self.port} on {self.address} cannot be used: {e.strerror}") from e
             run("docker", "network", "inspect", f"{STAGING}_aerocad")
-            self.ensure_ca(new_ca)
-            data = self.root / "data"
-            data.mkdir(mode=0o700, exist_ok=True)
-            os.chown(data, UID, UID)
-            for name in FILES:
-                self.write(name, (source / name).read_text())
-            self.write("settings.json", json.dumps({"port": self.port}))
-            self.write("aerocad_https.py", Path(__file__).read_text())
+            self.old_ca_back()
             try:
+                self.ensure_ca(new_ca)
+                data = self.root / "data"
+                data.mkdir(mode=0o700, exist_ok=True)
+                os.chown(data, UID, UID)
+                for name in FILES:
+                    self.write(name, (source / name).read_text())
+                self.write("settings.json", json.dumps({"port": self.port}))
+                self.write("aerocad_https.py", Path(__file__).read_text())
                 self.compose("pull", "--quiet", timeout=900)
                 self.compose("up", "-d", "--force-recreate", "--wait", "--wait-timeout", "60")
                 self.check()
             except (Problem, OSError, subprocess.TimeoutExpired) as e:
                 print(self.log(), file=sys.stderr)
-                self.compose("down")
+                # Not with `compose down`: the new compose.yaml can be what is wrong.
+                if self.inspect():
+                    run("docker", "rm", "--force", self.container)
+                self.old_ca_back()
                 if "compose.yaml" in before:
                     for name, text in before.items():
                         self.write(name, text)
@@ -198,6 +216,10 @@ class Https:
                     self.compose("up", "-d", "--wait", "--wait-timeout", "60")
                     raise Problem(f"{e}. The HTTPS configuration from before runs again") from e
                 raise Problem(f"{e}. HTTPS was taken down again. The page works over HTTP as before") from e
+            if (self.root / ".before").exists():  # under another name first: a rest of it is never put back
+                shutil.rmtree(self.root / ".replaced", ignore_errors=True)
+                (self.root / ".before").rename(self.root / ".replaced")
+            shutil.rmtree(self.root / ".replaced", ignore_errors=True)
             say(f"Running: {self.url}")
 
     def write(self, name: str, text: str):
@@ -275,7 +297,7 @@ class Https:
             if self.inspect():
                 self.compose("down")
             if forget:
-                for path in (self.ca, self.root / "data"):
+                for path in (self.ca, self.root / "data", self.root / ".before"):
                     shutil.rmtree(path, ignore_errors=True)
                 (self.root / "root.crt").unlink(missing_ok=True)
         say("HTTPS removed. The page works over HTTP as before")
@@ -311,7 +333,7 @@ def main() -> int:
             print(json.dumps(report, indent=1))
             return 0 if report["ok"] else 1
         return 0
-    except (Problem, subprocess.TimeoutExpired) as e:
+    except (Problem, OSError, subprocess.TimeoutExpired) as e:
         print(f"\nSTOPPED: {e}", file=sys.stderr)
         return 1
 

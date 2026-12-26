@@ -34,8 +34,8 @@ sudo python3 -I aerocad_https.py install     # --port for another one than 8443;
 ```
 
 It checks the port, makes the CA, starts the container, and then asks like a browser does: the certificate, the page, a
-request from the page and one from another site, which has to be refused. If any of that fails, the configuration from
-before comes back, or everything is taken down again.
+request from the page and one from another site, which has to be refused. If any of that fails, the configuration and the
+CA from before come back, or everything is taken down again.
 
 Then once on every computer that opens the page. On a Mac:
 
@@ -43,7 +43,7 @@ Then once on every computer that opens the page. On a Mac:
 deploy/web/https/trust-mac.sh <ssh host>     # --remove takes it back
 ```
 
-The script fetches the CA over SSH, refuses one that is not limited to one address, shows its fingerprint and asks. macOS
+The script fetches the CA over SSH, refuses one that could vouch for anything but one address, shows its fingerprint and asks. macOS
 asks for the password of the Mac. Restart Chrome and open `https://<address>:8443`. Compare the fingerprint with `status`
 when the CA came another way than over SSH. Safari uses the same setting; Firefox does too, unless
 `security.enterprise_roots.enabled` was turned off.

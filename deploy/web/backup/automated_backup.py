@@ -24,6 +24,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).parent))
 
 from aerocad_release import MARKER, PROJECT, UID, Problem, Staging, need, write
+from aerocad_release import RESERVE as BESIDE_A_RESTORE
 
 ROOT = Path("/srv/apps") / PROJECT
 STATE = Path("/var/lib/aerocad-backup")
@@ -90,8 +91,8 @@ def status(directory, repository, at):
     return report
 
 
-def space(folder, size):
-    if shutil.disk_usage(folder).free < size + RESERVE:
+def space(folder, size, reserve=RESERVE):
+    if shutil.disk_usage(folder).free < size + reserve:
         raise OSError(errno.ENOSPC, "Insufficient free space")
 
 
@@ -153,7 +154,7 @@ class Run:
         size = json.loads(restic("stats", "--json", "--mode", "restore-size", snapshot))["total_size"]
         checks = staging.root / "checks"
         trusted(checks)
-        space(checks, size)
+        space(checks, size, BESIDE_A_RESTORE)
         self.phase = "image"
         release = staging.release(staging.state["current"])
         staging.check_image(release)

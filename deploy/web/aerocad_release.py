@@ -36,7 +36,7 @@ MARKER = ".aerocad-data"
 GB = 10**9
 KEEP_RELEASES = 3
 KEEP_SNAPSHOTS = 3
-RESERVE = 2 * 1024**3  # stays free when a backup is restored
+RESERVE = 6 * 1024**3  # stays free when a backup is restored; the solver takes no run below 5 GiB
 # A simulation in one of these states is never written again.
 ENDED = ("finished", "failed", "cancelled", "interrupted")
 # The parts of a mesh that each process worked on. OpenFOAM has put them together again in the run itself.
@@ -811,7 +811,7 @@ class Staging:
             count += 1
         return {"runs": count, "runBytes": size, "unfinished": unfinished}
 
-    def configure_backup(self, repository: str, rclone: Path | None):
+    def configure_backup(self, repository: str, rclone: Path | None, to_restore=False):
         """Under the lock: a second key would shut out whoever makes the repository with the first."""
         file = self.config / "backup.json"
         settings = {"repository": repository, "rclone": str(rclone) if rclone else None, "id": None}
@@ -820,15 +820,21 @@ class Staging:
             need(known["repository"] == repository, f"Backups already go to {known['repository']}")
             return
         key = self.config / "restic.key"
+        if to_restore:
+            need(key.is_file(), f"Put the key of that repository into {key} first")
+            # Only a repository that exists and opens with this key is remembered, and none is made.
+            with self.restic(settings):
+                return
         if not key.exists():
             write(key, secrets.token_urlsafe(32) + "\n")
         write(file, json.dumps(settings))
 
     @contextlib.contextmanager
-    def restic(self):
+    def restic(self, existing: dict | None = None):
+        """`existing`: a repository that this installation does not know yet."""
         file = self.config / "backup.json"
-        need(file.is_file(), "No backup target. Run backup with --repository first")
-        settings = json.loads(file.read_text())
+        need(existing or file.is_file(), "No backup target. Run backup with --repository first")
+        settings = existing or json.loads(file.read_text())
         with tempfile.TemporaryDirectory(prefix="aerocad-restic-") as private:
             env = {
                 "PATH": os.environ["PATH"],
@@ -846,6 +852,11 @@ class Staging:
             def call(*command, **kwargs):
                 return run("restic", *command, env=env, timeout=3600, **kwargs)
 
+            if existing:
+                settings["id"] = json.loads(call("cat", "config")).get("id")
+                need(settings["id"], "The backup repository has no identity")
+                write(file, json.dumps(settings))
+                say(f"Backup repository {settings['id']}")
             if settings["id"] is None:
                 # restic itself refuses to initialise over an existing repository. An earlier first
                 # backup may have been interrupted after it made this one: then the key of this
@@ -906,7 +917,12 @@ class Staging:
         size = json.loads(restic("stats", "--json", "--mode", "restore-size", *scope, snapshot))["total_size"]
         self._space(self.root, size + RESERVE, "the restored backup")
         folder = Path(tempfile.mkdtemp(prefix="restore-", dir=self.root / "checks"))
-        restic("restore", snapshot, *scope, "--target", folder, "--verify")
+        try:
+            restic("restore", snapshot, *scope, "--target", folder, "--verify")
+        except BaseException:
+            shutil.rmtree(folder, ignore_errors=True)  # a part of a backup proves nothing
+            raise
+        say(f"The backup is in {folder}. It stays there when a check of it fails")
         for path in [folder, *folder.rglob("*")]:
             need(not path.is_symlink(), "Unexpected link in backup")
             os.chown(path, UID, UID, follow_symlinks=False)
@@ -924,32 +940,49 @@ class Staging:
                 say("The last restore was cut off. Putting back what was there before it")
                 self.compose(release, "--profile", "solver", "stop")
                 self.put_back(self.root / "replaced" / kept)
+                # What follows takes long and can fail. The page works meanwhile, as in every restore.
+                self.start(release)
+                self.update_solver(release)
             if repository:
-                self.configure_backup(repository, rclone)
-            with self.restic() as restic:
+                self.configure_backup(repository, rclone, to_restore=True)
+            busy_with = "The simulation {} is running. Restore when it has ended"
+            with self.no_new_run() as busy:
+                need(not busy, busy_with.format(busy))
+            target = self.config / "backup.json"
+            known = json.loads(target.read_text()) if target.is_file() else {"id": True}
+            with self.restic(None if known["id"] else known) as restic:  # makes no repository
                 folder = self.fetch(restic, snapshot)
             about = json.loads((folder / "release.json").read_text())
+            # A backup from before simulations were part of it says nothing about them.
+            names = ("jobs", "data") if "runs" in about else ("data",)
             failed = None
             with self.no_new_run() as busy:
-                need(not busy, f"The simulation {busy} is running. Restore when it has ended")
-                self.compose(release, "--profile", "solver", "stop")
-                kept = self.root / "replaced" / time.strftime("%Y%m%d-%H%M%S")
-                kept.mkdir(parents=True, mode=0o700)
-                self.write_state(self.state | {"restoring": kept.name})
+                if busy:
+                    shutil.rmtree(folder)
+                    raise Problem(busy_with.format(busy))
+                while (kept := self.root / "replaced" / time.strftime("%Y%m%d-%H%M%S")).exists():
+                    time.sleep(0.2)  # never the folder of another restore: its data would come back
                 try:
-                    runs = folder / "jobs"
-                    runs.mkdir(mode=0o700, exist_ok=True)
-                    os.chown(runs, UID, UID)
-                    for name, new in (("jobs", runs), ("data", folder)):
+                    if "jobs" in names:
+                        runs = folder / "jobs"
+                        runs.mkdir(exist_ok=True)
+                        os.chmod(runs, 0o700)  # as an installation makes it, whatever the backup says
+                        os.chown(runs, UID, UID)
+                    kept.mkdir(parents=True, mode=0o700)
+                    self.compose(release, "--profile", "solver", "stop")
+                    self.write_state(self.state | {"restoring": kept.name})
+                    for name in names:
                         (self.root / name).rename(kept / name)
-                        new.rename(self.root / name)
+                        (folder / "jobs" if name == "jobs" else folder).rename(self.root / name)
                     (self.data / "release.json").unlink()
                     self.start(release)
                 except (Problem, OSError, subprocess.TimeoutExpired) as e:
                     failed = e
                     self.show_log()
-                    self.compose(release, "stop")
+                    with contextlib.suppress(Problem, subprocess.TimeoutExpired):
+                        self.compose(release, "stop")
                     self.put_back(kept)
+                    shutil.rmtree(folder, ignore_errors=True)  # where it was not put in place
             if failed:
                 try:
                     self.go_back(release, failed)
@@ -957,7 +990,12 @@ class Staging:
                     self.update_solver(release)
             self.write_state({k: v for k, v in self.state.items() if k != "restoring"})
             self.record("restore", release.commit)
-            say(f"Restored {about.get('runs', 0)} simulations and all projects, as {about['commit'][:7]} left them")
+            say(
+                f"Restored all projects and {about['runs']} simulations, as {about['commit'][:7]} left them"
+                if "runs" in about
+                else f"Restored all projects, as {about['commit'][:7]} left them. This backup holds no "
+                "simulations, so the present ones stay"
+            )
             say(f"What was there before is kept in {kept}")
             self.update_solver(release)
 
@@ -968,7 +1006,8 @@ class Staging:
                 if (self.root / name).exists():
                     (self.root / name).rename(kept / f"{name}-restored")
                 (kept / name).rename(self.root / name)
-        self.write_state({k: v for k, v in self.state.items() if k != "restoring"})
+        if "restoring" in self.state:
+            self.write_state({k: v for k, v in self.state.items() if k != "restoring"})
 
 
 def http_status(url: str) -> int | str:
@@ -1051,7 +1090,7 @@ def main() -> int:
         else:
             getattr(staging, args.command.replace("-", "_"))()
         return 0
-    except (Problem, subprocess.TimeoutExpired) as e:
+    except (Problem, OSError, subprocess.TimeoutExpired) as e:
         print(f"\nSTOPPED: {e}", file=sys.stderr)
         return 1
 

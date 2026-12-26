@@ -2,6 +2,7 @@
 """A whole installation from its backup: projects, simulations and unsaved work. The release fixtures
 substitute Docker and chown; restic, the engine and the server are real."""
 
+import contextlib
 import json
 import os
 import shutil
@@ -155,3 +156,107 @@ def test_a_restore_needs_room(stored, root, monkeypatch):  # noqa: F811
     monkeypatch.setattr(tool.shutil, "disk_usage", lambda path: usage)
     with pytest.raises(tool.Problem, match="Not enough space"):
         tool.Staging(root).restore_check()
+
+
+def calls(docker):  # noqa: F811
+    return [json.loads(line) for line in (docker / "calls").read_text().splitlines()]
+
+
+def test_a_repeated_restore_that_fails_early_leaves_the_page_running(stored, docker, root, monkeypatch):  # noqa: F811
+    snapshot, _, _ = stored
+    (root / "data/present").touch()
+
+    def cut_off(self, release):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(tool.Staging, "start", cut_off)
+        with pytest.raises(KeyboardInterrupt):
+            tool.Staging(root).restore(snapshot)
+    with pytest.raises(tool.Problem):
+        tool.Staging(root).restore("0" * 64)
+    assert (root / "data/present").is_file()
+    composed = [c for c in calls(docker) if c[0] == "compose"]
+    last = {word: max(i for i, c in enumerate(composed) if word in c) for word in ("stop", "up")}
+    assert last["up"] > last["stop"], "nothing works until somebody starts it by hand"
+    assert "restoring" not in tool.Staging(root).state
+
+
+def test_a_restore_that_cannot_begin_leaves_the_page_running(stored, docker, root, monkeypatch):  # noqa: F811
+    snapshot, _, _ = stored
+    (root / "data/present").touch()
+    real = tool.Staging.compose
+
+    def no_stop(self, release, *command, **kwargs):
+        if "stop" in command:
+            raise tool.Problem("the solver does not stop")
+        return real(self, release, *command, **kwargs)
+
+    monkeypatch.setattr(tool.Staging, "compose", no_stop)
+    with pytest.raises(tool.Problem, match="1111111 runs again"):
+        tool.Staging(root).restore(snapshot)
+    assert (root / "data/present").is_file()
+    assert list((root / "checks").iterdir()) == [], "no copy of the backup stays behind"
+
+
+def test_a_restore_beside_a_simulation_does_not_even_fetch(stored, root, monkeypatch):  # noqa: F811
+    snapshot, _, _ = stored
+
+    @contextlib.contextmanager
+    def busy(self):
+        yield "abc"
+
+    monkeypatch.setattr(tool.Staging, "no_new_run", busy)
+    monkeypatch.setattr(tool.Staging, "fetch", lambda *args: pytest.fail("fetched"))
+    with pytest.raises(tool.Problem, match="abc is running"):
+        tool.Staging(root).restore(snapshot)
+
+
+def test_restored_simulations_are_not_open_to_other_users(stored, root):  # noqa: F811
+    snapshot, _, _ = stored
+    (root / "jobs").chmod(0o755)
+    tool.Staging(root).restore(snapshot)
+    assert (root / "jobs").stat().st_mode & 0o777 == 0o700
+
+
+def test_a_backup_from_before_simulations_were_part_of_it_leaves_them_alone(work, root, tmp_path, monkeypatch):  # noqa: F811
+    staging, project, names = work
+    monkeypatch.setattr(tool.os, "chown", lambda *args, **kwargs: None)
+    configure(staging, str(tmp_path / "repository"))
+    real = tool.Staging.snapshot
+
+    def older(self):
+        folder = real(self)
+        shutil.rmtree(folder / "jobs")
+        shutil.rmtree(folder / "autosave")
+        (folder / "release.json").write_text(json.dumps({"commit": ONE}))
+        return folder
+
+    with monkeypatch.context() as patch:
+        patch.setattr(tool.Staging, "snapshot", older)
+        snapshot = staging.backup()
+    (root / "data/present").touch()
+    tool.Staging(root).restore(snapshot)
+    assert not (root / "data/present").exists()
+    assert (root / "jobs" / project / names["finished"] / "solver.json").is_file()
+    [kept] = (root / "replaced").iterdir()
+    assert [p.name for p in kept.iterdir()] == ["data"]
+
+
+def test_a_restore_on_a_new_server_makes_no_repository(stored, deploy, root, tmp_path, monkeypatch):  # noqa: F811
+    snapshot, project, _ = stored
+    config = root / "config"
+    (config / "backup.json").unlink()
+    wrong, right = str(tmp_path / "mistyped"), str(tmp_path / "repository")
+    with pytest.raises(tool.Problem):
+        tool.Staging(root).restore(snapshot, wrong)
+    assert not (config / "backup.json").exists() and not (tmp_path / "mistyped").exists()
+    key = (config / "restic.key").read_text()
+    (config / "restic.key").unlink()
+    with pytest.raises(tool.Problem, match="Put the key"):
+        tool.Staging(root).restore(snapshot, right)
+    assert not (config / "restic.key").exists()
+    (config / "restic.key").write_text(key)
+    tool.Staging(root).restore(snapshot, right)
+    assert json.loads((config / "backup.json").read_text())["id"]
+    assert (root / "jobs" / project).is_dir()
