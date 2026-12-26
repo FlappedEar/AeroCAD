@@ -722,7 +722,8 @@ def test_a_dimension_is_kept_with_the_project(start, settings):
     kept = api.ok(keep(pick(0.0, 0.0), pick(20.0, 5.0), revision=1))["project"]
     [dimension] = kept["dimensions"]
     assert dimension["unit"] == "mm" and dimension["value"] > 20 and dimension["pointB"][:2] == [20, 5]
-    assert set(dimension) == {"id", "show", "value", "unit", "pointA", "pointB"}
+    assert set(dimension) == {"id", "show", "value", "unit", "pointA", "pointB", "parts"}
+    assert dimension["parts"] == [before["parts"][0]["id"]]
     # A change of the project that waits to be saved, but no step to undo.
     assert kept["revision"] == 2 and kept["dirty"] and kept["history"] == before["history"]
 
@@ -2196,11 +2197,11 @@ def test_variant_commands_are_scoped_and_undoable(api):
     assert back["parts"][0]["bounds"]["size"] == [5, 6, 7]
 
     # The second and third designs have one common feature. The comparison must retain its changed size.
-    api.ok(api.command(id, 4, action="duplicate_variant"))
+    third = api.ok(api.command(id, 8, action="duplicate_variant"))["project"]["variants"]["active"]
     feature = {"type": "box", "params": {"size": [5, 6, 9]}}
     number = api.get(id)["timeline"]["features"][0]["id"]
-    api.ok(api.command(id, 5, action="edit_feature", id=number, feature=feature))
-    changed = api.ok(api.http.post(url, json={"expectedRevision": 6, "a": 2, "b": 3}))
+    api.ok(api.command(id, 9, action="edit_feature", id=number, feature=feature))
+    changed = api.ok(api.http.post(url, json={"expectedRevision": 10, "a": 2, "b": third}))
     (modified,) = changed["features"]
     assert modified["change"] == "modified" and modified["id"] == number
     assert {"path": "/size/2", "op": "replace", "value": 9} in modified["fields"]

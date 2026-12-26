@@ -134,7 +134,7 @@ Both only read: they make no revision and other tabs do not notice.
 The action `keep_dimension` keeps a measurement: `picks` and `section` as in a measure request, and `show`: `distance` or
 `angle` of two picks, `thickness`, `radius` or `length` of one. `remove_dimension` takes one away (`dimension`),
 `remove_dimensions` all. `dimensions` in the state of the project has `id`, `show`, `value`, `unit` (`mm`, `deg`), `pointA`
-and `pointB` of each, measured on the parts as they are now, or `error` when that is not possible any more. As in the
+and `pointB` of each and the numbers of its `parts`, measured on the parts as they are now, or `error` when that is not possible any more. As in the
 desktop application they are saved with the project, but they are no steps of the undo history.
 
 `POST …/parts/{part}/deviation` with `{expectedRevision, reference, tolerance}` answers with the distance of a part to

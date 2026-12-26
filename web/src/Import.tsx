@@ -26,6 +26,8 @@ export function useImport(id: string, work: (order: TaskOrder) => Promise<Task |
     const stop = AbortSignal.any([cancelled.signal, leaving.current.signal]);
     const problems: string[] = [];
     const warnings: string[] = [];
+    /** The engine often names the file itself. */
+    const failed = (name: string, why: string) => problems.push(why.includes(name) ? why : `${name}: ${why}`);
     setQueued(true);
     for (const [i, file] of files.entries()) {
       const place = files.length > 1 ? ` (${i + 1} of ${files.length})` : "";
@@ -37,11 +39,11 @@ export function useImport(id: string, work: (order: TaskOrder) => Promise<Task |
         if (stop.aborted) break;
         const task = await work({ kind: "import", asset: asset.id, units });
         if (task?.state === "cancelled") break;
-        if (task?.state !== "finished") problems.push(`${file.name}: ${task?.message ?? "The server was restarted"}`);
+        if (task?.state !== "finished") failed(file.name, task?.message ?? "The server was restarted");
         else if (task.kind !== "export_check") warnings.push(...task.result!.warnings);
       } catch (e) {
         if (stop.aborted) break;
-        problems.push(`${file.name}: ${(e as Error).message}`);
+        failed(file.name, (e as Error).message);
       } finally {
         setUpload(null);
       }

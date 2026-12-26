@@ -144,6 +144,20 @@ test("fitting within tolerance still reports omitted geometry", async ({ app }) 
   await expect(alert).toHaveClass(/warning/);
 });
 
+for (const secure of [true, false]) {
+  test(`${secure ? "with" : "without"} HTTPS the export ${secure ? "says nothing of" : "tells about"} a browser that holds files back`, async ({ app }) => {
+    // The tests use a local address, which browsers trust also without HTTPS.
+    if (!secure) await app.addInitScript(() => Object.defineProperty(window, "isSecureContext", { value: false }));
+    await app.reload();
+    await createWithScan(app, "Insecure");
+    await app.getByRole("button", { name: "Export", exact: true }).click();
+    const dialog = app.getByRole("complementary", { name: "Export", exact: true });
+    await dialog.getByRole("button", { name: "Check export" }).click();
+    await expect(dialog.getByRole("button", { name: "Download STL" })).toBeVisible({ timeout: 20_000 });
+    await expect(dialog.getByText("choose Keep")).toHaveCount(secure ? 0 : 1);
+  });
+}
+
 test("an export check says what it does, leaves the project usable and can be cancelled", async ({ app, browser, server }) => {
   await app.getByLabel("Name of the new project").fill("Long check");
   await app.keyboard.press("Enter");

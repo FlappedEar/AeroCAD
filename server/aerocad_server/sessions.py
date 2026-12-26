@@ -445,6 +445,7 @@ class Sessions:
             "parts": [_public_part(p) for p in s.state["parts"]],
             "dimensions": [
                 {k: self.public(d[k]) if k == "error" else d[k] for k in DIMENSION if k in d}
+                | {"parts": sorted({p["part"] for p in (d["a"], d.get("b")) if p and "part" in p})}
                 for d in s.state["dimensions"]
             ],
             "timeline": self._public_timeline(s.state["timeline"]),

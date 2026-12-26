@@ -186,8 +186,8 @@ export type Project = SessionStatus & {
 };
 
 export type Shows = "distance" | "angle" | "thickness" | "radius" | "length";
-/** A measurement that stays in the view and follows its parts. Without a value it cannot be measured any more. */
-export type Dimension = { id: number; show: Shows; value?: number; unit?: "mm" | "deg"; pointA?: Vec3; pointB?: Vec3; error?: string };
+/** A measurement that stays in the view and follows its `parts`. Without a value it cannot be measured any more. */
+export type Dimension = { id: number; parts: number[]; show: Shows; value?: number; unit?: "mm" | "deg"; pointA?: Vec3; pointB?: Vec3; error?: string };
 
 export type ProjectEntry = {
   id: string;

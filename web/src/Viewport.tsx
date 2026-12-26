@@ -178,7 +178,7 @@ export function Viewport(props: {
   }, [project, view, overtaken]);
 
   useEffect(() => view.current?.select(selected), [selected, view]);
-  useEffect(() => view.current?.keep(dimensionLines(project.dimensions)), [project.dimensions, view]);
+  useEffect(() => view.current?.keep(dimensionLines(project)), [project, view]);
   useEffect(() => {
     if (!view.current) return;
     view.current.project(navigation.orthographic);

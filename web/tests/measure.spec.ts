@@ -139,6 +139,27 @@ test("a measurement is kept in the view, saved, and follows the part", async ({ 
   await app.reload();
   await expect(view.locator(".marks text")).toHaveText([`${distance} mm`]);
 
+  // Hidden together with its part: over another one it would look like a dimension of that (CAD-456).
+  const rows = app.getByTestId("part").locator(".name");
+  const choose = async (row: number, item: string) => {
+    await rows.nth(row).click({ button: "right" });
+    await app.getByRole("menu").getByRole("menuitem", { name: item }).click();
+  };
+  await choose(0, "Duplicate");
+  await expect(rows).toHaveCount(2);
+  await expect(view.locator(".marks text")).toHaveText([`${distance} mm`]);
+  await choose(1, "Isolate");
+  await expect(app.getByText("Isolated: dome_scan (copy)")).toBeVisible();
+  await expect(view.locator(".marks text")).toHaveCount(0);
+  await app.keyboard.press("i");
+  await expect(kept.getByRole("listitem")).toHaveText(`Distance: ${distance} mm · part hidden`);
+  await panel.getByRole("button", { name: "Close" }).click();
+  await app.getByRole("button", { name: "Exit" }).click();
+  await expect(view.locator(".marks text")).toHaveText([`${distance} mm`]);
+  await rows.nth(1).click();
+  await app.keyboard.press("Delete");
+  await expect(rows).toHaveCount(1);
+
   // It says so when the part is gone.
   await app.getByTestId("part").getByRole("button", { name: "dome_scan", exact: true }).click();
   await app.keyboard.press("Delete");

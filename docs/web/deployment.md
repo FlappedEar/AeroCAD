@@ -11,6 +11,8 @@ that network** can open and change every project; requests started by other web 
 `--login password` turns the login on again.
 
 There is no HTTPS yet, so everything crosses the private network unencrypted. Do not forward this port to the internet.
+Chrome can also hold back exported files as insecure downloads (CAD-454). Each of them then needs *Keep* in the list of
+downloads. Only HTTPS with a certificate that the browser trusts ends this.
 
 ## Install or update
 
@@ -56,7 +58,8 @@ build of the installed commit is refused, because its image would replace the on
 
 ## Prepared M5 and M6 update
 
-Use the reviewed, combined Web commit and its full build from the installed M4 version.
+Use the reviewed, combined Web commit and its full build from the installed version. Since 26 December 2026 that is
+`fb476d1`, no longer M4. `status` tells; `ship --apply` refuses a build that was rehearsed from another one.
 Run `deploy/web/remote gmk ship "$job" "$sha"` first. Add `--prepare` to keep a private
 copy under the operator's home directory on GMK. Both commands leave staging untouched.
 The preparation prints the installer checksum and a single operator command for that copy.
@@ -111,8 +114,8 @@ loaded again. What M4 does with a project that was saved by M5:
 - Lips, fins and trims show their saved shape. When only some outlines were chosen (`points`), M4 refuses to edit
   the step, and would use **all** outlines if it has to compute it again, for example after an edit of the
   sketch. Do not edit such steps before M5 is back.
-- Names and visibility that belong to one variant (`display`, CAD-441) mean nothing to M4: it shows those of the
-  active variant. A project that M4 **saves** loses them for the other variants; the parts themselves stay.
+- Names and visibility that belong to one variant (`display`, CAD-441) mean nothing to M4 and to `fb476d1`: they show
+  those of the active variant. A project that they **save** loses them for the other variants; the parts themselves stay.
 - The file of a saved revision is never changed, so M5 finds it as it was.
 - A lip, fin or trim that lost its outline fails in M5, but M4 builds it from all outlines and finds more
   parts than were saved. The rollback then stops and names the projects. Look at them; repair the step, or

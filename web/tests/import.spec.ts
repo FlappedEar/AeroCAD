@@ -18,7 +18,7 @@ test("files are imported one after another, and a damaged one does not stop the 
   await dialog.getByRole("button", { name: "Import" }).click();
 
   await expect(part(app)).toHaveText(["left", "right"]);
-  await expect(app.getByRole("alert")).toContainText("Not imported. broken.stl: ");
+  await expect(app.getByRole("alert")).toContainText("Not imported. broken.stl: Not a valid STL file"); // named once
   await expect(app.getByRole("alert")).toContainText("notes.stl: The file is empty");
   await expect(running(app)).toHaveCount(0);
   await part(app).nth(1).click();

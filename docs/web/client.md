@@ -34,7 +34,7 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
   second one gives the distance, ΔX, ΔY, ΔZ and the angle. *Whole part* picks parts and tells whether two solids
   overlap. Points are measured on the original scan, also while a preview is shown. A measurement
   disappears with any change of the project. *Keep in view* makes it a dimension: it is drawn in the view, follows its
-  parts, also when they are moved, turned or scaled, and is saved with the project. It is no undo step; the panel lists the dimensions and removes them.
+  parts, also when they are moved, turned or scaled, and is saved with the project. It is hidden while one of its parts is. It is no undo step; the panel lists the dimensions and removes them.
 - *Create* starts a [sketch](#sketches), makes solids from sketches or by numbers, holes and threads, and copies bodies; *Modify*
   changes bodies, their edges and their faces; *Construct* makes planes and axes. See [Features](#features). The view shows the
   result while numbers are typed, and a size that does not fit is said at once. *OK* (Enter) is one undo step; *Cancel*
@@ -231,6 +231,8 @@ trim step to change the selection. Use *Offset or thicken* on the result to add 
    or the name is too long, the numbers of the variant and the part come first, for example
    `v2 p5 - Deflector - B.stl`.
    Save the project independently.
+   When the page is opened without HTTPS, Chrome can stop the file with “Insecure download blocked”. Open its
+   list of downloads and choose *Keep*. The panel says so as well.
 4. Create an empty project for each file. Import STL in millimetres. STEP includes its units.
    Compare the three dimensions against the source. The Web trial allows at most 0.1 mm per axis.
    Check the imported part for a watertight mesh and, for STEP, a valid B-rep.

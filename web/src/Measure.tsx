@@ -26,9 +26,12 @@ const PREFIX: Record<Shows, string> = { distance: "", angle: "", thickness: "t "
 const label = ({ show, value }: Dimension) =>
   value === undefined ? "not found" : show === "angle" ? `${fixed(value)}°` : `${PREFIX[show]}${mm(value)}`;
 
-/** What can be measured now, as it is drawn. */
-export const dimensionLines = (dimensions: Dimension[]): Line[] =>
-  dimensions.flatMap((d) => (d.pointA && d.pointB ? [{ from: d.pointA, to: d.pointB, text: label(d) }] : []));
+/** Over the parts that are left, a dimension of a hidden one would look like theirs. */
+const hidden = (d: Dimension, parts: Project["parts"]) => d.parts.some((id) => parts.some((p) => p.id === id && !p.visible));
+
+/** What can be measured now on parts that are shown, as it is drawn. */
+export const dimensionLines = ({ dimensions, parts }: Project): Line[] =>
+  dimensions.flatMap((d) => (d.pointA && d.pointB && !hidden(d, parts) ? [{ from: d.pointA, to: d.pointB, text: label(d) }] : []));
 
 /** What "Keep in view" keeps, as in the desktop application. */
 function keeps({ a, b, distance, thickness }: Measurement): Shows | null {
@@ -147,7 +150,7 @@ export function Measure({ project, section, view, onRun, onClose }: {
           <ul>
             {project.dimensions.map((d) => (
               <li key={d.id}>
-                <span className={d.error ? "error" : ""} title={d.error}>{NAMES[d.show]}: {label(d)}</span>
+                <span className={d.error ? "error" : ""} title={d.error}>{NAMES[d.show]}: {label(d)}{hidden(d, project.parts) && " · part hidden"}</span>
                 <button className="tool" aria-label={`Remove ${NAMES[d.show]} ${label(d)}`} title="Remove from the view"
                   onClick={() => onRun({ action: "remove_dimension", dimension: d.id })}><Icon name="close" /></button>
               </li>

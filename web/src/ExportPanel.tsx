@@ -121,6 +121,10 @@ function Approval({ project, part, format, onCheck }: {
       {report?.check && <button type="button" className="wide primary"
         disabled={!!pending || (report.part.warnings.length > 0 && !accepted)}
         onClick={() => void run(report.check!)}>Download {format.toUpperCase()}</button>}
+      {report?.check && !window.isSecureContext && (
+        <p className="wide muted">This page has no HTTPS, so Chrome can hold the file back as an insecure download.
+          Then open the list of downloads and choose Keep.</p>
+      )}
     </>
   );
 }

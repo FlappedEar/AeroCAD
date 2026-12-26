@@ -366,18 +366,20 @@ def rehearse(job, src):
 
     migrate = (previous == "4ed31f87c5cb7c08b9a4ac7da654e91d894b55e4"
                and (src / "web/tests/migration.spec.ts").is_file())
+    # These two have been on staging, where the operator runs the guarded update.
+    guarded = migrate or previous == "fb476d145ad4a0891d3fac7b049063f85ae6267d"
     focused = job.state["mode"] == "migration"
     require(not focused or migrate, "Migration requires the deployed M4 SHA and the Web migration suite")
     with job.step("install"):
-        release("deploy-staging", old, "--login", "none", *(["--solver", "on"] if migrate else []))
+        release("deploy-staging", old, "--login", "none", *(["--solver", "on"] if guarded else []))
         verify(old)
         seed(src, port)
         if migrate:
             exercise_solver(job, port, "seed")
     with job.step("upgrade"):
-        if migrate:
+        if guarded:
             # Configure the disposable repository first, then run the same guarded update
-            # as the operator. It must restore its own M4 backup before changing the image.
+            # as the operator. It must restore its own backup before changing the image.
             release("backup", "--repository", job.data / "restic")
             release("update", bundle, "--previous", previous)
         else:
