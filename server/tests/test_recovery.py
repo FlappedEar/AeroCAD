@@ -173,7 +173,7 @@ def test_a_repeated_restore_that_fails_early_leaves_the_page_running(stored, doc
         patch.setattr(tool.Staging, "start", cut_off)
         with pytest.raises(KeyboardInterrupt):
             tool.Staging(root).restore(snapshot)
-    with pytest.raises(tool.Problem):
+    with pytest.raises(tool.Problem, match="holds no backup 0000"):
         tool.Staging(root).restore("0" * 64)
     assert (root / "data/present").is_file()
     composed = [c for c in calls(docker) if c[0] == "compose"]

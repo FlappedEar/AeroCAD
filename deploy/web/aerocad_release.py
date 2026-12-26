@@ -914,6 +914,9 @@ class Staging:
     def fetch(self, restic, snapshot: str) -> Path:
         """A backup in a fresh folder, after the installed engine opened every project in it."""
         scope = ("--host", PROJECT, "--tag", PROJECT)
+        # restic itself looks for a mistyped ID for minutes.
+        known = {stored["id"] for stored in json.loads(restic("snapshots", "--json", *scope))}
+        need(known and snapshot in {"latest", *known}, f"The repository holds no backup {snapshot}")
         size = json.loads(restic("stats", "--json", "--mode", "restore-size", *scope, snapshot))["total_size"]
         self._space(self.root, size + RESERVE, "the restored backup")
         folder = Path(tempfile.mkdtemp(prefix="restore-", dir=self.root / "checks"))
