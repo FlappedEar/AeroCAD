@@ -303,6 +303,7 @@ export type MeshCheck = {
 };
 
 export type RunSettings = {
+  preset?: string;
   speed: number;
   flowDirection: "+X" | "-X" | "+Y" | "-Y";
   mesh: "coarse" | "medium" | "surface" | "fine";
@@ -412,7 +413,10 @@ export type RunResults = {
   residuals?: Record<string, (number | null)[]>;
   finalResults?: { available: boolean; reasons: string[] };
   history?: RunHistory;
-  summary: (Forces & { spread: Forces | null; momentsNm?: Vec3; pressureDragN: number; viscousDragN: number }) | null;
+  summary: (Forces & { spread: Forces | null; momentsNm?: Vec3; pressureDragN: number; viscousDragN: number;
+    iterationIndicator?: Partial<Record<keyof Forces | "pressureDragN" | "viscousDragN", number | null>>
+      & { momentsNm?: (number | null)[] };
+  }) | null;
   conditions: {
     referenceArea: number; referenceLength: number; frame: { origin: Vec3 }; baseCellSize: number;
     domain: { min: Vec3; max: Vec3 }; settings: RunSettings; engine: string | null;
@@ -424,6 +428,7 @@ export type RunResults = {
     meshOk: boolean | null; failedMeshChecks: number; checks: Record<string, string>;
     solverConverged: boolean; forcesSettled: boolean; continuityError: number | null; cdDrift: number | null;
     cdFluctuation: number | null; finalResiduals: Record<string, number | null>;
+    stationarity?: Record<string, { mean: number; previous: number; peak: number; shift: number; indicator: number }>;
   };
 };
 

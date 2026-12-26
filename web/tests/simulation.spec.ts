@@ -201,7 +201,8 @@ test("a real run goes on without the browser and through a restart of the server
         expect(md).toContain(screen[i]!.join(" | "));
         const numbers = [row.from, row.to, row.delta, row.percent];
         expect(csv[i]).toEqual([row.name, ...numbers.map(v => v == null ? "" : String(v)),
-          pair.a.run.id, pair.b.run.id, "yes"]);
+          pair.a.run.id, pair.b.run.id, "yes", String(row.iteration), "", "", String(row.indicator), row.assessment, "", ""]);
+        expect(screen[i]![5]).toContain(row.assessment);
         expect(screen[i]![0]).toEqual(row.name);
         for (const [j, value] of numbers.entries()) {
           const shown = screen[i]![j+1];
@@ -210,7 +211,10 @@ test("a real run goes on without the browser and through a restart of the server
         }
         if (row.from != null && row.to != null) {
           expect(row.delta).toBeCloseTo(row.to - row.from, 10);
-          if (Math.abs(row.from) > 1e-12) expect(row.percent).toBeCloseTo(100 * (row.to - row.from) / Math.abs(row.from), 8);
+          const u = pair.a.results.summary.iterationIndicator;
+          const floor = [u.dragN, u.liftN, u.liftN, u.sideN, u.cd, u.cl, u.cs,
+            u.pressureDragN, u.viscousDragN, ...u.momentsNm][i];
+          if (Math.abs(row.from) > Math.max(1e-12, floor)) expect(row.percent).toBeCloseTo(100 * (row.to - row.from) / Math.abs(row.from), 8);
           else expect(row.percent).toBeNull();
         }
       }

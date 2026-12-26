@@ -119,6 +119,7 @@ export function WindSetup({ project, part, runs, solver, build }: {
             <option value="kOmega">Standard k–ω</option></select></label>
           <label>Intensity (%)<input type="number" name="intensity" min="0.0001" max="50" step="any" defaultValue="1" required /></label>
           <label>νt / ν<input type="number" name="ratio" min="0.0001" max="1000" step="any" defaultValue="10" required /></label>
+          <p className="wide muted">A stable force trace can depend on the turbulence model. Check k–ω results against SST.</p>
           <label>Area (m²)<input name="area" type="number" min="1e-10" max="10000" step="any" placeholder="Frontal" /></label>
           <label>Length (m)<input name="length" type="number" min="1e-8" max="1000" step="any" placeholder="Along flow" /></label>
         </div>

@@ -50,11 +50,16 @@ export function RunChecks({ run, results }: { run: Run; results: RunResults }) {
       <dt>Stop criterion</dt><dd>{q.solverConverged ? "Residuals" : q.forcesSettled ? "Settled forces" : "Unconfirmed"}</dd>
       <dt>Continuity</dt><dd>{fmt(q.continuityError)}</dd>
       <dt>Cd band / drift</dt><dd>{percent(q.cdFluctuation)} / {percent(q.cdDrift)}</dd>
+      {Object.entries(q.stationarity ?? {}).map(([axis, w]) => <span key={axis} style={{ display: "contents" }}>
+        <dt>{axis} peak / shift</dt><dd>{fmt(w.peak)} / {fmt(w.shift)}</dd>
+      </span>)}
       {summary && <><dt>Downforce</dt><dd>{fmt(-summary.liftN)} N</dd></>}
       {summary?.momentsNm?.map((n, i) => <span key={i} style={{ display: "contents" }}>
         <dt>{["Roll Mx", "Pitch My", "Yaw Mz"][i]}</dt><dd>{fmt(n)} N·m</dd>
       </span>)}
     </dl>
+    {q.stationarity && <p className="muted">Peak is the largest deviation from the last fifth’s mean.
+      Shift compares the last two fifths. Neither measures mesh error.</p>}
     <p className="muted">Wind axes · +X along flow, +Y left, +Z normal towards model up. Downforce is −lift.
       {c?.frame && " Right-hand moments about model (" + c.frame.origin.map(fmt).join(", ") + ") mm."}</p>
     <details>

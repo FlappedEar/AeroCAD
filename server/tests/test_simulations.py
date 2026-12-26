@@ -158,6 +158,11 @@ def test_plan_and_case_share_the_resolved_tunnel(server, jobs):
     plan = api.ok(api.http.post(base + "/plan", json=body))
     assert plan["backgroundCells"] > 0 and len(plan["domainCorners"]) == 8
     assert plan["flowModel"][2] == pytest.approx(0.1391731)
+    medium, surface = [api.ok(api.http.post(base + "/plan", json=body | {"settings": settings | {"mesh": level}}))
+                       for level in ("medium", "surface")]
+    assert surface["settings"]["mesh"] == "surface"
+    for key in ("domainCorners", "baseCellSize", "backgroundCells", "referenceArea", "referenceLength", "flowModel"):
+        assert medium[key] == surface[key]
     assert not runs(api, state)
     for wrong in ({"ground": True, "incidence": 1}, {"domainScale": 3}, {"include": [part]},
                   {"turbulenceModel": "other"}, {"rotatingWheels": True}, {"density": -1}):

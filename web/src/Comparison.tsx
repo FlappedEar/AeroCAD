@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { getSimulation, type Run } from "./api";
 import { FlowView, type Study } from "./FlowView";
 import { HistoryPlot } from "./HistoryPlot";
+import { sensitivity } from "./sensitivity";
 import { WindDialog } from "./WindScene";
 
 type Value = number | undefined | null;
@@ -25,6 +26,7 @@ export function mismatches(a: Study, b: Study) {
     "contextHash"] as const) check(k, x[k], y[k]);
   if (x.settings.ground && y.settings.ground && x.settings.groundHeight !== y.settings.groundHeight)
     differences.push("floor height");
+  if (x.settings.preset || y.settings.preset) check("preset", x.settings.preset, y.settings.preset);
   check("solver", a.run.openfoam, b.run.openfoam);
   check("processes", a.run.processes, b.run.processes);
   check("build", a.run.build?.commit, b.run.build?.commit);
@@ -48,55 +50,68 @@ export function exportStudy(s: Study) {
   download(s.run.id + ".json", JSON.stringify(s, null, 2), "application/json");
 }
 
-function values(s: Study): Record<string, Value> {
-  const m = s.results.summary;
-  return {
-    "Drag (N)": m?.dragN, "Lift (N)": m?.liftN, "Downforce (N)": m?.liftN != null ? -m.liftN : null,
-    "Side (N)": m?.sideN, Cd: m?.cd, Cl: m?.cl, Cs: m?.cs,
-    "Pressure drag (N)": m?.pressureDragN, "Viscous drag (N)": m?.viscousDragN,
-    "Mx (N m)": m?.momentsNm?.[0], "My (N m)": m?.momentsNm?.[1], "Mz (N m)": m?.momentsNm?.[2],
-  };
+type Pair = [Study, Study];
+
+export function controlProblem(pair: Pair, other: Pair) {
+  if (new Set([...pair, ...other].map(s => s.run.id)).size !== 4 || other[1].run.match !== other[0].run.id)
+    return "Choose an independent matched control pair.";
+  const issues = mismatches(...other);
+  for (const i of [0, 1] as const) {
+    const s = pair[i], t = other[i];
+    if (!s.results.conditions?.geometryHash || s.results.conditions.geometryHash !== t.results.conditions?.geometryHash ||
+        s.run.variant?.id !== t.run.variant?.id) return "The control must repeat the same A and B geometries in order.";
+    // Keep actual domain, background and budget fixed. Medium vs Surface
+    // isolates body resolution. A same-mesh control measures repeatability.
+    issues.push(...mismatches(s, t).filter(name => name !== "mesh"));
+  }
+  return issues.length ? "Control mismatch · " + [...new Set(issues)].join(", ") : "";
 }
 
-function Comparison({ project, a, b, close }: { project: string; a: Study; b: Study; close: () => void }) {
+function Comparison({ project, pair, other, close }: {
+  project: string; pair: Pair; other?: Pair; close: () => void;
+}) {
+  const [a, b] = pair;
   const [maps, setMaps] = useState(false);
   const mismatch = mismatches(a, b);
   const matched = mismatch.length === 0;
-  const x = values(a), y = values(b);
-  const rows = Object.entries(x).map(([name, from]) => {
-    const to = y[name];
-    const delta = matched && from != null && to != null ? to - from : null;
-    const percent = delta != null && from != null && Math.abs(from) > 1e-12 ? 100 * delta / Math.abs(from) : null;
-    return { name, from, to, delta, percent };
+  const problem = matched && other ? controlProblem(pair, other) : "";
+  const control = matched && !problem ? other : undefined;
+  const rows = sensitivity(pair, control).map(row => matched ? row : {
+    ...row, delta: null, percent: null, iteration: null, indicator: null, assessment: "Unavailable",
   });
+  const sensitivityText = (row: typeof rows[number]) => row.assessment +
+    (row.indicator == null ? "" : " · " + fmt(row.indicator));
+  const studies = [...pair, ...(control ?? [])];
   const repeat = matched && a.results.conditions?.geometryHash === b.results.conditions?.geometryHash;
-  const review = [a, b].some(({ results: r }) => r.quality.status !== "ok" || r.quality.alerts?.length ||
+  const review = !!problem || studies.some(({ results: r }) => r.quality.status !== "ok" || r.quality.alerts?.length ||
     r.quality.warnings.length || r.quality.meshOk !== true);
   const notes = [
     matched ? "Matched conditions" + (review ? " · review warnings before interpreting the differences" : "")
       : "Incompatible conditions · " + mismatch.join(", "),
     ...(repeat ? ["Identical solver geometry. Differences estimate repeatability."] : []),
-    ...[a, b].flatMap(({ results: r }, i) => [
+    ...(problem ? ["Control excluded · " + problem] : []),
+    ...(control ? [(a.results.conditions!.settings.mesh === control[0].results.conditions!.settings.mesh ?
+      "Repeatability" : "Mesh sensitivity") + " · control A " + caption(control[0].run) +
+      " · control B " + caption(control[1].run)] : []),
+    ...studies.flatMap(({ results: r }, i) => [
       "Solver checks " + r.quality.status + " · mesh " + (r.quality.meshOk == null ? "unknown" :
         r.quality.meshOk ? "passed" : "failed"), ...r.quality.warnings, ...(r.quality.alerts ?? []),
       ...(r.finalResults?.reasons ?? []),
-    ].map(note => (i ? "B · " : "A · ") + note)),
+    ].map(note => ["A", "B", "Control A", "Control B"][i] + " · " + note)),
   ];
-  if (matched) for (const k of ["dragN", "liftN", "sideN", "cd", "cl", "cs"] as const) {
-    const ma = a.results.summary!, mb = b.results.summary!;
-    const p = ma[k], q = mb[k], da = ma.spread?.[k], db = mb.spread?.[k];
-    if (p != null && q != null && da != null && db != null && Math.abs(q - p) <= da + db)
-      notes.push(k + " difference lies within the combined iteration swings.");
-  }
   const limits = "Wind axes. Downforce = −lift. Right-hand moments about the saved origin. Percent = 100 × (B − A) / |A|. " +
-    "Percent omitted for |A| ≤ 10⁻¹². Check repeatability and refine both meshes before interpreting a change. Component loads do not predict whole-car performance.";
+    "Percent omitted if |A| ≤ 10⁻¹² or within A’s iteration variation. " +
+    "Each indicator uses the larger of peak deviation and shift between the last two fifths. The pair adds A and B. " +
+    "With a control, the screen adds the change in B − A to the larger pair indicator. " +
+    "Unresolved means the difference lies within this screen. This is not a confidence interval. " +
+    "Check repeatability and refine both meshes. Component loads do not predict whole-car performance.";
   const exportReport = () => {
     const plain = (s: string) => s.replace(/[\r\n]+/g, " ").replace(/[\\`*_[\]<>|&]/g, "\\$&");
     const lines = ["# AeroCAD Web · wind tunnel", "", "A · " + plain(caption(a.run)), "", "B · " + plain(caption(b.run)), "",
-      ...notes.map(n => "- " + plain(n)), "", limits, "", "| Quantity | A | B | B − A | % |", "|---|---:|---:|---:|---:|",
-      ...rows.map(r => [r.name, fmt(r.from), fmt(r.to), signed(r.delta), signed(r.percent)].join(" | ")),
+      ...notes.map(n => "- " + plain(n)), "", limits, "", "| Quantity | A | B | B − A | % | Sensitivity |", "|---|---:|---:|---:|---:|---|",
+      ...rows.map(r => [r.name, fmt(r.from), fmt(r.to), signed(r.delta), signed(r.percent), sensitivityText(r)].join(" | ")),
       "", "## Inputs, provenance and solver diagnostics", ""];
-    for (const { run, results } of [a, b]) lines.push("    " + JSON.stringify({
+    for (const { run, results } of studies) lines.push("    " + JSON.stringify({
       run, conditions: results.conditions, quality: results.quality, summary: results.summary,
     }, null, 2).replaceAll("\n", "\n    "), "");
     download("wind-tunnel-report.md", lines.join("\n"), "text/markdown");
@@ -106,16 +121,19 @@ function Comparison({ project, a, b, close }: { project: string; a: Study; b: St
     <div className="wind-report">
       <div>
         <p className={matched && !review ? "success" : "warning"}>{notes[0]}</p>
-        <table><thead><tr>{["Quantity", "A", "B", "B − A", "Δ %"].map(k => <th key={k}>{k}</th>)}</tr></thead>
+        {problem && <p className="warning">Control excluded · {problem}</p>}
+        <div className="wind-numbers"><table><thead><tr>{["Quantity", "A", "B", "B − A", "Δ %", "Sensitivity"].map(k => <th key={k}>{k}</th>)}</tr></thead>
           <tbody>{rows.map(r => <tr key={r.name}><th>{r.name}</th><td>{fmt(r.from)}</td><td>{fmt(r.to)}</td>
-            <td>{signed(r.delta)}</td><td>{signed(r.percent)}</td></tr>)}</tbody></table>
+            <td>{signed(r.delta)}</td><td>{signed(r.percent)}</td>
+            <td className={r.assessment === "Unresolved" || r.assessment === "Sign reversal" ? "warning" : ""}>
+              {sensitivityText(r)}</td></tr>)}</tbody></table></div>
         <p className="muted">{limits}</p>
       </div>
       <div>
         <p>Solid A · dashed B · shared iteration and value scales</p>
         {a.results.history && <HistoryPlot history={a.results.history} other={b.results.history}
           provisional={[a, b].some(s => !s.results.summary || !s.results.finalResults?.available)} />}
-        <details open={!matched || !!review}>
+        <details open={!matched || !!review || !!control}>
           <summary>Checks and interpretation</summary>
           {notes.slice(1).map((note, i) => <p key={i}>{note}</p>)}
         </details>
@@ -126,10 +144,11 @@ function Comparison({ project, a, b, close }: { project: string; a: Study; b: St
         onClick={() => setMaps(true)}>Compare pressure</button>
       <button onClick={exportReport}>Save report</button>
       <button disabled={!matched} onClick={() => download("wind-tunnel.csv",
-        ["Quantity,A,B,B-A,Percent,Run A,Run B,Review warnings", ...rows.map(r =>
-          [r.name, r.from, r.to, r.delta, r.percent, a.run.id, b.run.id, review ? "yes" : "no"].join(","))].join("\r\n"),
+        ["Quantity,A,B,B-A,Percent,Run A,Run B,Review warnings,Iteration,Control delta,Shift,Indicator,Assessment,Control A,Control B", ...rows.map(r =>
+          [r.name, r.from, r.to, r.delta, r.percent, a.run.id, b.run.id, review ? "yes" : "no", r.iteration, r.other, r.shift,
+            r.indicator, r.assessment, control?.[0].run.id, control?.[1].run.id].join(","))].join("\r\n"),
         "text/csv")}>Download CSV</button>
-      <button onClick={() => download("wind-tunnel.json", JSON.stringify({ a, b, rows, notes, limits }, null, 2),
+      <button onClick={() => download("wind-tunnel.json", JSON.stringify({ a, b, control, rows, notes, limits }, null, 2),
         "application/json")}>Save results</button>
     </div>
     {maps && <FlowView project={project} a={a} b={b} close={() => setMaps(false)} />}
@@ -140,13 +159,17 @@ export function CompareRuns({ project, runs, onError }: { project: string; runs:
   const choices = runs.filter(r => r.state === "finished");
   const [first, setFirst] = useState("");
   const [second, setSecond] = useState("");
-  const [pair, setPair] = useState<[Study, Study]>();
+  const [selection, setSelection] = useState("");
+  const [pair, setPair] = useState<{ primary: Pair; control?: Pair }>();
   const [busy, setBusy] = useState(false);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), [project]);
   if (choices.length < 2) return null;
   const b = choices.find(r => r.id === second) ?? choices[0]!;
   const a = choices.find(r => r.id === first) ?? choices.find(r => r.id === b.match) ?? choices.find(r => r.id !== b.id)!;
+  const candidates = choices.filter(r => r.match && ![a.id, b.id].includes(r.id) &&
+    ![a.id, b.id].includes(r.match) && choices.some(base => base.id === r.match));
+  const check = candidates.find(r => r.id === selection);
   const compare = async () => {
     if (request.current) return;
     const abort = new AbortController();
@@ -159,7 +182,10 @@ export function CompareRuns({ project, runs, onError }: { project: string; runs:
       const studies = await Promise.all([
         getSimulation(project, a.id, abort.signal), getSimulation(project, b.id, abort.signal),
       ]);
-      if (!abort.signal.aborted) setPair(studies);
+      const control = check && await Promise.all([
+        getSimulation(project, check.match!, abort.signal), getSimulation(project, check.id, abort.signal),
+      ]);
+      if (!abort.signal.aborted) setPair({ primary: studies, control });
     } catch (e) {
       if (!abort.signal.aborted) onError(e);
     } finally {
@@ -171,7 +197,12 @@ export function CompareRuns({ project, runs, onError }: { project: string; runs:
   return <section className="wind-compare" aria-label="Compare simulations">
     <label>Run A<select disabled={busy} value={a.id} onChange={e => setFirst(e.target.value)}>{options}</select></label>
     <label>Run B<select disabled={busy} value={b.id} onChange={e => setSecond(e.target.value)}>{options}</select></label>
+    {candidates.length > 0 && <label>Control pair (optional)<select disabled={busy}
+      value={check?.id ?? ""} onChange={e => setSelection(e.target.value)}>
+      <option value="">No repeat or refinement</option>
+      {candidates.map(r => <option key={r.id} value={r.id}>{r.settings.mesh} · {r.match} → {r.id}</option>)}
+    </select></label>}
     <button disabled={busy || a.id === b.id} onClick={compare}>{busy ? "Loading comparison…" : "Compare runs"}</button>
-    {pair && <Comparison project={project} a={pair[0]} b={pair[1]} close={() => setPair(undefined)} />}
+    {pair && <Comparison project={project} pair={pair.primary} other={pair.control} close={() => setPair(undefined)} />}
   </section>;
 }

@@ -112,6 +112,8 @@ def indicators(results: dict, view: dict) -> list[str]:
     wall = results["quality"].get("yPlus")
     if wall is not None and view["state"] == "finished":
         conditions = results.get("conditions") or {}
+        if conditions.get("settings", {}).get("turbulenceModel") == "kOmega":
+            alerts.append("Standard k–ω can be sensitive to free-stream turbulence. Compare with SST and a refined mesh.")
         expected = {"part"} | {"wheels" + str(w["axle"]) for w in conditions.get("wheels", [])}
         if conditions.get("settings", {}).get("ground"):
             expected.add("ground")

@@ -355,6 +355,8 @@ dialog::backdrop { background: rgb(0 0 0 / 30%); }
 }
 .wind-report { min-height: 0; overflow: auto; display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 24px; }
 .wind-report table { border-collapse: collapse; width: 100%; margin: 8px 0; font-variant-numeric: tabular-nums; }
+.wind-numbers { overflow-x: auto; }
+.wind-numbers td:last-child { min-width: 115px; font-size: 12px; }
 .wind-report td, .wind-report th { text-align: right; border-bottom: 1px solid var(--border); padding: 5px 4px; }
 .wind-report th:first-child { text-align: left; }
 .wind-report details { max-height: 165px; overflow: auto; }
