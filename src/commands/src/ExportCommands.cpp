@@ -574,9 +574,8 @@ void registerCheck(CommandRegistry& r)
 {
     r.add(
         {"part.check", "Check mesh",
-         "Checks whether a part's mesh is a watertight solid: closed (no open edges), manifold "
-         "(no edge shared by more than two triangles), consistently and outward oriented, without "
-         "degenerate triangles. Reports counts, the enclosed volume (mm^3) and a list of problems.",
+         "Checks whether a part's mesh is a watertight solid: closed, manifold, consistently and outward "
+         "oriented, without degenerate triangles. Reports counts, the enclosed volume (mm^3) and problems.",
          objectSchema({{"id", {{"type", "integer"}, {"minimum", 1}, {"description", "Part id."}}}},
                       {"id"})},
         [](CommandContext& ctx, const Json& params) {
@@ -591,13 +590,11 @@ void registerCheck(CommandRegistry& r)
 
     r.addPlanned(
         {"document.export_check", "Check before export",
-         "Checks parts before they are written to STL, 3MF or STEP and explains what is wrong: watertight "
-         "and manifold mesh (printing needs a closed solid; an open mesh in a plain STL/3MF is a warning), exact "
-         "geometry present and valid (STEP), and "
-         "walls thinner than minWall for 3D printing (thinnest wall, where, share of the surface). facetError "
-         "tells how far the triangles of an STL/3MF lie from the exact surfaces at most, mm. "
-         "status per part: ok, warning (can be exported, but check it) or error (the export would fail or "
-         "the file is not printable). Writes nothing.",
+         "Checks parts before they are written to STL, 3MF or STEP: watertight and manifold mesh (an open mesh in "
+         "a plain STL/3MF is a warning), exact geometry present and valid (STEP), and walls thinner than minWall "
+         "(thinnest wall, where, share of the surface). facetError: largest distance of STL/3MF triangles from "
+         "the exact surfaces, mm. status per part: ok, warning (can be exported, but check it) or error (it "
+         "would fail or not be printable). Writes nothing.",
          objectSchema(
              {{"format",
                {{"type", "string"}, {"enum", {"stl", "3mf", "step"}}, {"description", "Target format. Default stl."}}},
@@ -661,9 +658,8 @@ void registerExport(CommandRegistry& r)
 {
     r.addPlanned({"document.export", "Export",
            "Exports parts to a file in millimetres: STL (binary, all parts merged), 3MF (one object per "
-           "part, unit millimeter) or STEP (exact B-rep, only parts that have it, e.g. imported from "
-           "STEP/IGES). Meshes are checked first (see part.check); problems are reported as warnings, "
-           "or abort the export when requireValid is true. An existing file is replaced.",
+           "part) or STEP (exact B-rep, only parts that have it). Meshes are checked first (see part.check); "
+           "problems are warnings, or abort the export when requireValid is true. An existing file is replaced.",
            objectSchema(
                {{"path", {{"type", "string"}, {"minLength", 1}, {"description", "Absolute path of the output file."}}},
                 {"format",
@@ -927,9 +923,8 @@ void registerExportForPrint(CommandRegistry& r)
 {
     r.addPlanned({"document.export_for_print", "Export for printing",
            "Writes each part to its own files in a folder, ready to print: <name>.stl (binary, mm, finely "
-           "tessellated) and <name>.step (exact B-rep, for parts that have it), e.g. a set of canards. Every "
-           "STL must be a watertight solid. All files are staged before existing files are replaced, and failed "
-           "publication restores the previous set. If restoration fails, the error identifies retained recovery files.",
+           "tessellated) and <name>.step (exact B-rep, for parts that have it). Every STL must be a watertight "
+           "solid. Existing files are replaced only when all are ready, and restored after a failure.",
            objectSchema({{"folder", {{"type", "string"}, {"minLength", 1}, {"description", "Absolute path of the folder."}}},
                          {"ids",
                           {{"type", "array"},

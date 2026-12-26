@@ -625,10 +625,8 @@ PartUses usesOf(const cad::Design::State& state, model::PartId id,
 void registerPartUses(CommandRegistry& r)
 {
     r.add({"part.uses", "What is built on a part",
-           "Lists, for every design variant, the timeline steps that need an imported part (directly or through "
-           "other steps) and the parts they make or change. These fail when the part is removed. maybe: true "
-           "marks a step that changes whatever body it touches, so it may be affected. Variants in which nothing "
-           "needs the part are not listed.",
+           "Lists per design variant the steps that need an imported part, so fail without it, and the parts they "
+           "make or change. maybe: the step changes any body it touches.",
            objectSchema({{"id", {{"type", "integer"}, {"minimum", 1}, {"description", "Imported part id."}}}}, {"id"})},
           [](CommandContext& ctx, const Json& params) {
               const ProjectState& p = projectState(ctx);
@@ -672,17 +670,16 @@ void registerPartUses(CommandRegistry& r)
 void registerVariantCommands(CommandRegistry& r)
 {
     r.add({"variant.list", "Variants",
-           "Lists the design variants (A/B comparison) with their user parameters. One variant is active; "
-           "edits (feature.*, parameter.*, sketch.*) apply to it. Imported parts are shared by all variants. Each "
-           "variant keeps which parts are shown, and the names and colours of its timeline parts.",
+           "Lists the design variants with their user parameters. One variant is active; edits (feature.*, "
+           "parameter.*, sketch.*) apply to it. Variants share imported parts, but not what is shown nor the names "
+           "and colours of timeline parts.",
            objectSchema(Json::object())},
           [](CommandContext& ctx, const Json&) { return variantsToJson(ctx); });
 
     r.add({"variant.create", "Duplicate as Variant",
            "Duplicates the design (timeline, parameters, frames) of the active variant, or of `from`, as a new "
-           "variant (default name: the next free letter, B, C, ...) and activates it unless activate is false. "
-           "Then change parameters or features and switch with variant.activate / variant.toggle; the camera is "
-           "not moved.",
+           "variant and activates it unless activate is false. Switch with variant.activate / variant.toggle; the "
+           "camera is not moved.",
            objectSchema({{"name", {{"type", "string"}, {"minLength", 1}, {"description", "Variant name (default: next free letter)."}}},
                          {"from", variantRefSchema("Variant to copy; default the active one.")},
                          {"activate", {{"type", "boolean"}, {"description", "Default true."}}}}),
@@ -704,8 +701,7 @@ void registerVariantCommands(CommandRegistry& r)
           });
 
     r.add({"variant.activate", "Activate Variant",
-           "Switches the design to another variant. Parts of features that exist in both keep their ids, so "
-           "views update in place and the camera stays.",
+           "Switches the design to another variant. Parts of features that exist in both keep their ids.",
            objectSchema({{"variant", variantRefSchema("Variant to activate.")}}, {"variant"}), true},
           [](CommandContext& ctx, const Json& params) {
               ProjectState& p = projectState(ctx);
@@ -717,8 +713,7 @@ void registerVariantCommands(CommandRegistry& r)
           });
 
     r.add({"variant.toggle", "Toggle A/B",
-           "Switches back to the previously active variant (A/B toggle). With two variants and no history, "
-           "switches to the other one.",
+           "Switches back to the previously active variant, or to the other one of two.",
            objectSchema(Json::object()), true},
           [](CommandContext& ctx, const Json&) {
               ProjectState& p = projectState(ctx);
@@ -759,10 +754,9 @@ void registerVariantCommands(CommandRegistry& r)
 
     r.add({"variant.compare", "Compare Variants",
            "Lists what differs between two variants: user parameters (expressions) and features (only in one, "
-           "or modified with a JSON patch from a to b, and names when it was renamed). timeline tells what is left: "
-           "order when common features come in another order, marker (with the number of steps) when other features "
-           "are rolled back. Defaults: a = previous (or first other) variant, "
-           "b = active.",
+           "or modified with a JSON patch from a to b; names when renamed). timeline: order when common features are "
+           "reordered, marker and steps when the rollback differs. Defaults: a = previous (or first other) "
+           "variant, b = active.",
            objectSchema({{"a", variantRefSchema("First variant.")}, {"b", variantRefSchema("Second variant.")}})},
           [](CommandContext& ctx, const Json& params) {
               const ProjectState& p = projectState(ctx);
