@@ -241,9 +241,9 @@ test("the GMK Ahmed reductions reverse lift and leave drag unresolved in both re
   await app.getByRole("button", { name: "Wind tunnel", exact: true }).click();
   const report = app.getByRole("dialog", { name: "Aerodynamic comparison" });
   for (const first of [0, 4]) {
-    await app.getByLabel("Run A", { exact: true }).selectOption("case-" + first);
-    await app.getByLabel("Run B", { exact: true }).selectOption("case-" + (first + 1));
-    await app.getByLabel("Control pair (optional)").selectOption("case-" + (first + 3));
+    await app.getByRole("combobox", { name: "Run A", exact: true }).selectOption("case-" + first);
+    await app.getByRole("combobox", { name: "Run B", exact: true }).selectOption("case-" + (first + 1));
+    await app.getByRole("combobox", { name: "Control pair (optional)" }).selectOption("case-" + (first + 3));
     await app.getByRole("button", { name: "Compare runs" }).click();
     await expect(report).toContainText("review warnings");
     const rows = report.locator("tbody tr");
