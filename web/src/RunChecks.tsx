@@ -77,6 +77,8 @@ export function RunChecks({ run, results }: { run: Run; results: RunResults }) {
         · intensity {percent(c.settings.turbulenceIntensity)} · νt/ν {fmt(c.settings.viscosityRatio)}</p>}
       {Object.entries(q.yPlus ?? {}).map(([patch, y]) =>
         <p key={patch}>{patch} y+ · min {fmt(y.min)} · mean {fmt(y.mean)} · max {fmt(y.max)}</p>)}
+      {Object.entries(q.prismLayers ?? {}).map(([patch, l]) =>
+        <p key={patch}>{patch} · {fmt(l.mean)} mean prism layers · {l.requested} requested · {l.faces} faces</p>)}
       <dl>{Object.entries(q.checks ?? {}).map(([key, value]) => <span key={key} style={{ display: "contents" }}>
         <dt>{key}</dt><dd>{value}</dd></span>)}</dl>
       {!!q.meshLog?.length && <pre>{q.meshLog.join("\n")}</pre>}

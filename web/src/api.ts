@@ -429,6 +429,7 @@ export type RunResults = {
     solverConverged: boolean; forcesSettled: boolean; continuityError: number | null; cdDrift: number | null;
     cdFluctuation: number | null; finalResiduals: Record<string, number | null>;
     yPlus?: Record<string, { min: number; mean: number; max: number }>;
+    prismLayers?: Record<string, { faces: number; requested: number; mean: number }>;
     stationarity?: Record<string, { mean: number; previous: number; peak: number; shift: number; indicator: number }>;
   };
 };

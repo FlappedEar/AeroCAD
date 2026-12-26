@@ -549,13 +549,13 @@ def test_no_run_is_taken_while_the_solver_is_replaced(server, jobs, solver):
     wait(lambda: state_of(api, state, run)["state"] == "finished")
 
 
-def finished_box(server, jobs, last):
+def finished_box(server, jobs, last, mesh="coarse"):
     api = server()
     project = api.create()
     state = api.ok(api.command(project["id"], project["revision"], action="add_feature",
                                feature={"type": "box", "params": {"size": [1000, 1000, 1000]}}))["project"]
     solver_answers(jobs)
-    run = api.ok(simulate(api, state, iterations=500, referenceArea=1.0, speed=10.0, density=1.2))
+    run = api.ok(simulate(api, state, iterations=500, referenceArea=1.0, speed=10.0, density=1.2, mesh=mesh))
     case = jobs / state["id"] / run["id"]
     (case / "solver.json").write_text('{"state":"finished","openfoam":"v2506"}')
     (case / "aerocad.status").write_text("finished\n")
@@ -767,6 +767,30 @@ def test_load_integrity_at_unsampled_steps(server, jobs, row, reason):
     assert result["summary"] is None and runs(api, state)[0]["final"] is None
     assert result["current"] and not result["finalResults"]["available"]
     assert any(reason in message and "398" in message for message in result["finalResults"]["reasons"])
+
+
+def test_prism_layers_use_actual_mean_and_reject_partial_log(server, jobs):
+    api, _, case, url = finished_box(server, jobs, 300, mesh="medium")
+    path = case / "log.snappyHexMesh"
+
+    def quality():
+        return api.ok(api.http.get(url + "/" + case.name))["results"]["quality"]
+
+    # GMK v2506, case 20261226T084802-6e06322f26. The first table contains
+    # requested values only. The final percentage measures thickness.
+    before = "part 6555     2      0.00587   0.0118  \n"
+    actual = "part 6555     2        1.84     0.00949   76.7    \n"
+    for bad in (before + "End\n", before + actual, actual.replace("1.84", "nan") + "End\n"):
+        path.write_text(bad)
+        q = quality()
+        assert q["prismLayers"] == {}
+        assert "Missing final prism layer" in " ".join(q["alerts"])
+    path.write_text(before + actual + "End\n\nFinalising parallel run\n")
+    q = quality()
+    assert q["prismLayers"]["part"] == {"faces": 6555, "requested": 2, "mean": 1.84}
+    assert not q["alerts"]
+    path.write_text(actual.replace("1.84", "0.9") + "End\n")
+    assert "fewer than one" in " ".join(quality()["alerts"])
 
 
 def test_y_plus_is_separate_from_mesh_and_load_integrity(server, jobs):

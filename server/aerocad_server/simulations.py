@@ -104,6 +104,33 @@ def wall_resolution(folder: Path, step: int | None) -> dict:
         return {}
 
 
+def prism_layers(folder: Path) -> dict:
+    """Read the final v2506 layer summary, never the requested thickness table."""
+    try:
+        path = folder / "log.snappyHexMesh"
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as file:
+            file.seek(max(0, os.fstat(file.fileno()).st_size - LOG_BYTES))
+            log = file.read(LOG_BYTES).decode(errors="replace")
+        if not re.search(r"(?m)^End[ \t]*$", log):
+            return {}
+        patches = {}
+        for line in log.splitlines():
+            row = line.split()
+            if len(row) != 6 or not re.fullmatch(r"part|wheels[0-9]+", row[0]):
+                continue
+            # The last two columns concern thickness. Neither is the fraction
+            # of the wall area on which all requested layers survived.
+            faces, requested = map(int, row[1:3])
+            mean, thickness, fraction = map(float, row[3:])
+            if (faces <= 0 or requested < 1 or not 0 <= mean <= requested or
+                    not 0 <= thickness < math.inf or not 0 <= fraction < math.inf):
+                return {}
+            patches[row[0]] = {"faces": faces, "requested": requested, "mean": mean}
+        return patches
+    except (OSError, ValueError):
+        return {}
+
+
 def indicators(results: dict, view: dict) -> list[str]:
     """Screen for runaway traces even when a process returned success."""
     alerts = list(view["warnings"])
@@ -115,6 +142,13 @@ def indicators(results: dict, view: dict) -> list[str]:
         if conditions.get("settings", {}).get("turbulenceModel") == "kOmega":
             alerts.append("Standard k–ω can be sensitive to free-stream turbulence. Compare with SST and a refined mesh.")
         expected = {"part"} | {"wheels" + str(w["axle"]) for w in conditions.get("wheels", [])}
+        if conditions.get("settings", {}).get("mesh") in {"medium", "surface", "fine"}:
+            layers = results["quality"].get("prismLayers", {})
+            for patch in sorted(expected):
+                if patch not in layers:
+                    alerts.append(f"Missing final prism layer count for {patch}. Inspect the meshing log.")
+                elif layers[patch]["mean"] < 1:
+                    alerts.append(f"{patch} has fewer than one prism layer on average. Inspect wall resolution.")
         if conditions.get("settings", {}).get("ground"):
             expected.add("ground")
         missing = expected.difference(wall)
@@ -401,6 +435,8 @@ class Simulations:
         if not results["finalResults"]["available"]:
             results["summary"] = None
         results["quality"]["yPlus"] = wall_resolution(folder, results["quality"].get("iterations"))
+        if view["state"] == "finished":
+            results["quality"]["prismLayers"] = prism_layers(folder)
         results["quality"]["alerts"] = indicators(results, view)
         results["quality"]["meshLog"] = self._mesh_log(folder)
         return {"run": view, "results": json.loads(self.sessions.public(json.dumps(results)))}
