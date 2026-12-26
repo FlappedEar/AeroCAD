@@ -123,7 +123,7 @@ def ahmed_rows(series):
 
 def differences(series):
     pairs = {}
-    for name in ("pair", "fine", "stop"):
+    for name in ("pair", "fine", "stop", "fixed"):
         cases = series.get(name, [])
         assert len(cases) % 2 == 0
         for a, b in zip(cases[::2], cases[1::2]):
@@ -172,6 +172,46 @@ def comparison(pairs):
                 append(rows, key, field.capitalize(), f"{d:+.6f}", f"{u:.6f}", *cells, status)
                 results.append(dict(**data, assessment=status))
     return rows, results
+
+
+def pressure_rows(naca):
+    rows = table("## Pressure integration", "Set/Grid/α °/Cp min upper/x at min/Leading Cd/Middle Cd/Rear Cd/Last pressure Cd/Upstream νt:ν")
+    for group, cases in naca.items():
+        for r in cases:
+            if "sections" not in r or rejected(r):
+                continue
+            lower, upper = r["sections"]["pressure"]
+            parts = [a["cd"] + b["cd"] for a, b in zip(lower["bins"], upper["bins"])]
+            assert [b["until"] for b in upper["bins"]] == [.01, .05, .25, .75, 1.]
+            append(rows, group, label(r), r["angle"], f"{upper['cpMin']:.4f}", f"{upper['xMin']:.4f}",
+                   f"{sum(parts[:2]):.6f}", f"{sum(parts[2:4]):.6f}", f"{parts[4]:.6f}", f"{sum(parts):.6f}",
+                   f"{r['sections']['upstream']['eddyRatio']:.5g}")
+    rows += ["", "Pressure entries use the last field only. Group the two sides by edge midpoint at 5% and "
+             "75% of chord. Boundaries are approximate across different edge counts. The upstream sample "
+             "is near x = −1 chord, adjacent to the centreline. See the JSON for the actual location."]
+    return rows
+
+
+def diagnostics(naca, ahmed):
+    rows = table("## Iterative evidence", "Set/Grid/α °/Local continuity/p initial/Max U initial/Cd range/Shift Cd/Shift Cl")
+    for name, group in naca.items():
+        for r in group:
+            res = r["residuals"]
+            append(rows, name, label(r), r["angle"], f"{float(r['continuity']):.3g}", f"{res['p']:.3g}",
+                   f"{max(res['Ux'], res['Uy']):.3g}", f"{r['Cd']['band']:.3g}",
+                   *(f"{abs(r[k]['mean']-r[k]['previousMean']):.3g}" for k in ("Cd", "Cl")))
+    walls = table("## Wall and solver evidence", "Set/Mesh/°/Scale/Probe/Layer target/Mean layers/Local continuity/Stop/Native review")
+    for name, group in ahmed.items():
+        for r in group:
+            q = r["quality"]
+            summary = [line.split() for line in r.get("layerRows", [])
+                       if line.startswith("part ") and len(line.split()) == 6]
+            layers = summary[-1][2:4] if summary else ["—", "—"]
+            stop = "forces" if q["forcesSettled"] else "residuals" if q["solverConverged"] else "budget"
+            append(walls, name, r["level"], r["slant"], r["domainScale"], r["probe"], *layers,
+                   f"{q['continuityError']:.3g}", stop,
+                   ", ".join(what for what, status in q["checks"].items() if status != "passed") or "—")
+    return rows + [""] + walls
 
 
 def plot(filename, title, caption, rows, ref, ref_name, precision):
@@ -292,7 +332,7 @@ def main():
               "Disk is final logical size for Ahmed and allocated blocks for NACA. "
               "Wake denotes redistributed downstream spacing. t counts trimmed rows and columns per cut. "
               "k0 denotes the low-Re wall experiment. Re defaults to 6 million.", ""]
-    for section in (manifest, naca_rows(naca), ahmed_rows(ahmed), rows):
+    for section in (manifest, naca_rows(naca), pressure_rows(naca), ahmed_rows(ahmed), rows, diagnostics(naca, ahmed)):
         tables.extend(section + [""])
     emit("cases.md", "\n".join(tables))
     emit("comparisons.json", json.dumps(dict(comparisons=results), allow_nan=False, indent=2))
