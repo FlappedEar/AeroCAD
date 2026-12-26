@@ -75,21 +75,15 @@ def ship(host, call, commit, apply, *, prepare=False):
     state, manifest = json.loads(sp.check_output(["ssh", "-T", host, call]))
     data = validate(state, commit, manifest.encode())
     # Never run an installer supplied by the lab account with host privileges.
-    trusted = {}
-    for name in FILES:
-        content = sp.check_output(
-            [
-                "git",
-                "-C",
-                Path(sys.argv[0]).resolve().parent,
-                "cat-file",
-                "blob",
-                f"{commit}:deploy/web/{name}",
-            ]
-        )
+    here = Path(sys.argv[0]).resolve().parent
+
+    def blob(name):
+        return sp.check_output(["git", "-C", here, "cat-file", "blob", f"{commit}:deploy/web/{name}"])
+
+    trusted = {name: blob(name) for name in FILES}
+    for name, content in trusted.items():
         if hashlib.sha256(content).hexdigest() != data["files"][name]:
             raise ValueError(f"{name} does not match local Git")
-        trusted[name] = content
     rehearsed = state.get("previous") or "an unnamed version"
     print("Verified", state["job"], commit, state["imageId"], state["manifest"], "update from", rehearsed)
     if not (apply or prepare):
@@ -125,27 +119,23 @@ def ship(host, call, commit, apply, *, prepare=False):
         )
         if prepare:
             # The operator owns this directory. The lab account can neither install nor replace its files.
-            receipt = (json.dumps(state, indent=2) + "\n").encode()
-            sums += f"{hashlib.sha256(receipt).hexdigest()}  receipt.json\n"
-            script = f"""#!/bin/sh
-set -eu
-cd "$(dirname "$0")"
-sha256sum -c - <<'CHECKSUMS'
-{sums}CHECKSUMS
-case "$*" in
-    --verify) exit 0 ;;
-    --apply) exec sudo python3 -I ./aerocad_release.py update . --previous {rehearsed} ;;
-    *) echo "Use --verify or --apply" >&2; exit 2 ;;
-esac
-"""
-            sp.run(["ssh", "-T", host, f"cat >{folder}/receipt.json"], input=receipt, check=True)
-            sp.run(["ssh", "-T", host,
-                    f"cd {folder} && cat >install && chmod 700 install && ./install --verify"],
-                   input=script.encode(), check=True)
+            listed = sp.check_output(
+                ["git", "-C", here, "ls-tree", "--name-only", commit, "https/", "backup/"], text=True
+            ).split()
+            more = {name: blob(name) for name in listed}
+            more["receipt.json"] = (json.dumps(state, indent=2) + "\n").encode()
+            more["install"] = blob("install.sh")
+            sums += "".join(f"{hashlib.sha256(c).hexdigest()}  {n}\n" for n, c in more.items())
+            more["SHA256SUMS"] = sums.encode()
+            sp.run(["ssh", "-T", host, f"mkdir {folder}/https {folder}/backup"], check=True)
+            for name, content in more.items():
+                sp.run(["ssh", "-T", host, f"cat >{folder}/{shlex.quote(name)}"], input=content, check=True)
+            sp.run(["ssh", "-T", host, f"cd {folder} && chmod 700 install && ./install --verify"], check=True)
             keep = True
             print(f"Prepared ~/{folder} on {host}. No staging access.")
-            print("Installer SHA256", hashlib.sha256(script.encode()).hexdigest())
+            print("SHA256 of SHA256SUMS", hashlib.sha256(sums.encode()).hexdigest())
             print(f"Operator command: ssh -t {host} './{folder}/install --apply'")
+            print("With HTTPS and the scheduled backups: --all in place of --apply")
             return
         deploy = shlex.join(
             ["sudo", "python3", "-I", folder + "/aerocad_release.py", "deploy-staging", folder]

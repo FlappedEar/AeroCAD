@@ -63,6 +63,9 @@ evening of 26 December 2026 that is RC2, `b5192ff`. `status` tells; `ship --appl
 Run `deploy/web/remote gmk ship "$job" "$sha"` first. Add `--prepare` to keep a private
 copy under the operator's home directory on GMK. Both commands leave staging untouched.
 The preparation prints the installer checksum and a single operator command for that copy.
+`install --apply` updates the application only. `install --all` then also installs [HTTPS](https.md) and the
+[scheduled backups](automated-backup.md), each as described there, and stops at the first failure. Every step
+can be repeated on its own (`--https`, `--backups`). `--verify` checks the files and changes nothing.
 The package survives lab cleanup. Keep it private and retain the independent release receipt.
 
 Schedule a quiet window. Everyone saves and closes their tabs and stops submitting work.

@@ -660,7 +660,10 @@ def exercise_https(job, src, root, port):
     require((folder / "root.crt").read_bytes() == ca, "The CA changed without need")
     run("docker", "restart", "gmk-" + job.project, timeout=55)
     for _ in range(60):
-        if served() == "200":
+        # Docker calls a restarted container healthy only after its next check.
+        health = "{{.State.Health.Status}}"
+        if served() == "200" and sp.check_output(
+                ["docker", "inspect", "-f", health, "gmk-" + job.project], text=True).strip() == "healthy":
             break
         time.sleep(1)
     require(served() == "200", "HTTPS does not find the restarted application")

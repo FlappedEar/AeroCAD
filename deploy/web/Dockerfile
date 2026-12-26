@@ -60,7 +60,7 @@ COPY server/pyproject.toml /check/server/pyproject.toml
 COPY server/tests /check/server/tests
 COPY tests/data/models /check/tests/data/models
 COPY deploy/web/backup /check/deploy/web/backup
-COPY deploy/web/aerocad_release.py deploy/web/solver.sh /check/deploy/web/
+COPY deploy/web/aerocad_release.py deploy/web/solver.sh deploy/web/install.sh /check/deploy/web/
 USER 10001:10001
 WORKDIR /check/server
 ENV AEROCAD_WORKER=/app/bin/aerocad-worker
