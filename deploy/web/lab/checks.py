@@ -503,7 +503,10 @@ def ahmed_sweep(job, src, series):
         cases.extend(("medium", 25, 1, probe) for probe in ("long", "omega", "road", "surface", "gap"))
     elif series == "ahmed-model":
         cases = [(level, 25, 1, "omega") for level in ("medium", "surface")]
-        cases += [("surface", 25, 1, "long"), ("surface", 25, 1.5, ""), ("surface", 25, 2, "")]
+        cases += [("surface", 25, 1, "layers"), ("surface", 25, 1.5, ""), ("surface", 25, 2, "")]
+    elif series == "ahmed-stop":
+        cases = [(level, angle, 1, probe) for probe in ("long", "settle")
+                 for level in ("medium", "surface") for angle in (25, 26)]
     else:
         levels = ("fine",) if series == "ahmed-fine" else ("coarse", "medium", "surface", "medium", "surface")
         cases = [(level, angle, 1, "") for level in levels for angle in (25, 26)]

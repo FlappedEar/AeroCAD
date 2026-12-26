@@ -226,6 +226,13 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
                         "    near { type box;");
                 replace("snappyHexMeshDict", "        near { mode inside;",
                         "        gap { mode inside; levels ((1e15 5)); }\n        near { mode inside;");
+            } else if (variant == "layers") {
+                REQUIRE(level == "surface");
+                replace("snappyHexMeshDict", "part { nSurfaceLayers 2", "part { nSurfaceLayers 4");
+            } else if (variant == "settle") {
+                replace("controlDict", "fields (Cd Cl);", "fields (Cd Cl Cs);");
+                replace("controlDict", "fields (CdMean ClMean);", "fields (CdMean ClMean CsMean);");
+                replace("controlDict", "nIterStartUp 100;", "nIterStartUp 250;");
             } else if (variant == "long") {
                 replace("controlDict", "satisfiedAction end;", "satisfiedAction end;\n        enabled false;");
                 replace("fvSolution", "residualControl {", "disabledControl {");
@@ -269,6 +276,19 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
                 std::cout << "GMK-WALL " << level << " " << (probe ? probe : "preset") << " " << line << std::endl;
             }
         CHECK(measuredWall);
+        // Keep the requested layers separate from the achieved average in
+        // snappyHexMesh's patch summary. Its thickness fraction is not coverage.
+        std::ifstream meshLog(tmp.path() / id / "log.snappyHexMesh");
+        auto layerRows = nlohmann::json::array();
+        for (std::string line; std::getline(meshLog, line);) {
+            std::istringstream row(line);
+            std::string patch;
+            double faces, layers;
+            if (row >> patch >> faces >> layers && patch == "part")
+                layerRows.push_back(line);
+            if (line.find("Extruding ") != std::string::npos && line.find("faces") != std::string::npos)
+                layerRows.push_back(line);
+        }
         const auto minutes =
             std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count() / 60.0;
         const auto r = runs.results(id);
@@ -290,7 +310,7 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
                   << nlohmann::json{{"probe", variant}, {"domainScale", s.domainScale}, {"level", level},
                                     {"domain", conditions.at("domain")}, {"conditions", conditions}, {"slant", slant},
                                     {"cost", costs(tmp.path() / id, minutes * 60)}, {"yPlus", wall},
-                                    {"summary", sum}, {"quality", q}}.dump()
+                                    {"layerRows", layerRows}, {"summary", sum}, {"quality", q}}.dump()
                   << std::endl;
         REQUIRE(indicator.at("cd").is_number());
         REQUIRE(indicator.at("liftN").is_number());

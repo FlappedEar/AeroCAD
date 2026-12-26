@@ -621,7 +621,7 @@ def cli():
         if name == "study":
             cmd.add_argument("--series", choices=("baseline", "naca-axis", "naca-wake", "naca-grid",
                                                   "naca-fine", "naca-model", "ahmed-domain",
-                                                  "ahmed-pair", "ahmed-fine", "ahmed-model", "load-checks"),
+                                                  "ahmed-pair", "ahmed-fine", "ahmed-model", "ahmed-stop", "load-checks"),
                              default="baseline")
         cmd.add_argument(
             "--compile-occt", action="store_true", help="rebuild pinned OCCT from Ubuntu sources"
