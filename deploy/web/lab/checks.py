@@ -90,7 +90,10 @@ def suites(job, src):
 def browser(job, src, focused=False):
     with job.step("migration-browser" if focused else "chromium"):
         image = job.project + ":browser"
-        job.build(src, "browser", image, BROWSER)
+        extra = BROWSER
+        if (src / "docs/web/physics/ahmed-pair.json").is_file():
+            extra += "COPY docs/web/physics/ahmed-pair.json /check/docs/web/physics/\n"
+        job.build(src, "browser", image, extra)
         if not (src / "web/tests/simulationAudit.spec.ts").is_file() and not focused:
             run(*job.container(image))
             return
@@ -497,7 +500,8 @@ COPY docs/web/m5-m6-rc1.json deploy/web/lab/physics_report.py /tmp/
             job.build(src, "gateway", tag, "FROM check AS gateway\nCOPY web/tests /check/web/tests\n")
             run(*job.container(tag, "python", "-m", "pytest", "-q", "-p", "no:cacheprovider",
                                "tests/test_simulations.py", "-k",
-                               "invalid_final_physics or iteration_indicator or final_loads or load_integrity or field_time"))
+                               "invalid_final_physics or iteration_indicator or final_loads or load_integrity "
+                               "or field_time or prism_layers or y_plus"))
             native.check_returncode()
         return
     if series.startswith("ahmed-"):

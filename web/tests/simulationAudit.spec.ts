@@ -207,6 +207,47 @@ test("A/B reports show iteration and refinement sensitivity and exclude a change
   await expect(report).not.toContainText("Sign reversal");
 });
 
+test("the GMK Ahmed reductions reverse lift and leave drag unresolved in both repeats", async ({ app, server }) => {
+  test.skip(!!server.external, "Replay measured summaries with temporary run identities");
+  const record = JSON.parse(readFileSync("../docs/web/physics/ahmed-pair.json", "utf8"));
+  await createWithScan(app, "Ahmed playback");
+  await save(app);
+  await part(app).click();
+  const runs: object[] = [];
+  for (const [index, measured] of record["GMK-AHMED"].slice(2).entries()) {
+    const body = { id: 1, name: "Ahmed", geometry: measured.conditions.geometryHash };
+    const id = "case-" + index;
+    const run = { id, match: index % 2 ? "case-" + (index - 1) : undefined, state: "finished",
+      label: measured.level, part: body, revision: 1 + index % 2, variant: { id: 1 + index % 2,
+        name: "Ahmed " + measured.slant + "°" }, members: [body], settings: measured.conditions.settings,
+      build: { commit: record.commit }, openfoam: "v2506", processes: 4, final: measured.summary };
+    runs.push(run);
+    await app.route("**/simulations/" + id, route => route.fulfill({ json: {
+      run, results: { ...measured, finalResults: { available: true, reasons: [] } },
+    } }));
+  }
+  await app.route("**/simulations", route => route.fulfill({ json: {
+    solver: { available: true, openfoam: "v2506", processes: 4 }, runs,
+  } }));
+  await app.getByRole("button", { name: "Wind tunnel", exact: true }).click();
+  const report = app.getByRole("dialog", { name: "Aerodynamic comparison" });
+  for (const first of [0, 4]) {
+    await app.getByLabel("Run A", { exact: true }).selectOption("case-" + first);
+    await app.getByLabel("Run B", { exact: true }).selectOption("case-" + (first + 1));
+    await app.getByLabel("Control pair (optional)").selectOption("case-" + (first + 3));
+    await app.getByRole("button", { name: "Compare runs" }).click();
+    await expect(report).toContainText("review warnings");
+    const rows = report.locator("tbody tr");
+    await expect(rows.nth(4)).toContainText("Unresolved");
+    await expect(rows.nth(5)).toContainText("Sign reversal");
+    if (first === 0) {
+      await expect(rows.nth(4)).toContainText("0.0034102");
+      await app.screenshot({ path: test.info().outputPath("ahmed.png") });
+    }
+    await report.getByRole("button", { name: "Close", exact: true }).click();
+  }
+});
+
 test("matching requires an identified compatible build, design and solver", () => {
   const solver = { available: true, openfoam: "v2506", processes: 4 };
   const run = { build: { commit: "current" }, variant: { id: 1, name: "A" },
