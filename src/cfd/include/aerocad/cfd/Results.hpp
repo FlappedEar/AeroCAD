@@ -117,8 +117,8 @@ struct QualityReport {
 /// Reads the logs and function object output of a case and assesses the run.
 [[nodiscard]] QualityReport assessQuality(const std::filesystem::path& caseDir);
 
-/// Last logged solver iteration, or 0 without an intact, completed log.simpleFoam.
-/// With rejection supplied, also report a failed final mass balance to Web callers.
+/// Last completed solver step, or 0 for an incomplete log or explicit failure of
+/// final mass balance. A rejected solution must not serve final fields either.
 [[nodiscard]] int lastSolverIteration(const std::filesystem::path& caseDir, std::string* rejection = nullptr);
 
 } // namespace aerocad::cfd

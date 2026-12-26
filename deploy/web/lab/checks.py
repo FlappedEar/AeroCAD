@@ -497,7 +497,7 @@ COPY docs/web/m5-m6-rc1.json deploy/web/lab/physics_report.py /tmp/
             job.build(src, "gateway", tag, "FROM check AS gateway\nCOPY web/tests /check/web/tests\n")
             run(*job.container(tag, "python", "-m", "pytest", "-q", "-p", "no:cacheprovider",
                                "tests/test_simulations.py", "-k",
-                               "invalid_final_physics or iteration_indicator or final_loads or load_integrity"))
+                               "invalid_final_physics or iteration_indicator or final_loads or load_integrity or field_time"))
             native.check_returncode()
         return
     if series.startswith("ahmed-"):

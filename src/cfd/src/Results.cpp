@@ -602,10 +602,13 @@ int lastSolverIteration(const fs::path& caseDir, std::string* rejection)
     // Preserve historical cases with no continuity report as missing evidence.
     // Explicit invalid or failed final mass balance disqualifies Web loads.
     const auto pos = step.rfind("time step continuity errors");
-    if (rejection && pos != std::string_view::npos) {
+    if (pos != std::string_view::npos) {
         const auto error = numberAfter(step, "sum local =", pos);
-        if (!error || !std::isfinite(*error) || *error < 0 || *error > 1e-3)
-            *rejection = "Final continuity error is invalid or exceeds 1e-3. Inspect the provisional trace.";
+        if (!error || !std::isfinite(*error) || *error < 0 || *error > 1e-3) {
+            if (rejection)
+                *rejection = "Final continuity error is invalid or exceeds 1e-3. Inspect the provisional trace.";
+            return 0;
+        }
     }
     return stepNumber(step).value_or(0);
 }

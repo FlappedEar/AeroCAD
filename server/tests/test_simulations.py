@@ -738,6 +738,20 @@ def test_field_time_and_acf1_units(server, jobs):
     assert struct.unpack_from("<3f", data, 64) == pytest.approx((-2, 10, 3))
     assert struct.unpack_from("<3I", data, 100) == (0, 1, 2)
 
+    # Even a complete, correctly timestamped write can come from a divergent
+    # solution. Exercise the measured CAD-451 decay-control failure directly.
+    log = case / "log.simpleFoam"
+    original = log.read_text()
+    for bad in ("895658804.1", "nan", "-0.01", "0.001001"):
+        log.write_text(original.replace("sum local = 1e-6", f"sum local = {bad}"))
+        results = api.ok(api.http.get(endpoint))["results"]
+        assert results["summary"] is None and results["current"]
+        assert not results["fields"]["surface"] and not results["fields"]["streamlines"]
+        for name in ("surface", "streamlines"):
+            assert code(field(name)) == (422, "no_field")
+    log.write_text(original.replace("sum local = 1e-6", "sum local = 0.001"))
+    assert field("surface").content == data
+
 
 @pytest.mark.parametrize("row, reason", [
     ("-30 0 6 -29 -1", "inconsistent"),
