@@ -260,7 +260,10 @@ test("a real run goes on without the browser and through a restart of the server
   await expect(report).toContainText("Incompatible conditions · speed, frame, build, missing variant provenance");
   await expect(report.getByRole("button", { name: "Download CSV" })).toBeDisabled();
   await expect(report.getByRole("button", { name: "Compare pressure" })).toBeDisabled();
-  await expect(report.locator("tbody tr").first().locator("td").last()).toHaveText("–");
+  await expect(report.locator("tbody tr")).toHaveCount(screen.length);
+  for (const row of await report.locator("tbody tr").all()) {
+    await expect(row.locator("td:nth-child(n+4)")).toHaveText(["–", "–", "Unavailable"]);
+  }
   await later.context().close();
 });
 
