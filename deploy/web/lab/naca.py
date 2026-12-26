@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 
 GRIDS = {
+    897: "7270aa58c6ca6f88f9c0fcd2c4f723c0a8a73e5e58e4a43e865554fc55297782",
     113: "669fff259b59ac4df557ad3bfef6be0794ac5eacc0f45ec1ce9715f75dfd1654",
     225: "66817d6bbc9353cb0ca9867f958da1bcce6485f7d68ec7038362a341bdb0fa8c",
     449: "52cc31698ec20c00aa1431b16cc5c8724e698fc1d4372752ab19e4ca5c0439e5",
@@ -130,6 +131,8 @@ def grid(path, trim, stride_j, redistribute):
         indices = [divmod(label, ni - 1) for label in labels]
         over_foil = [(j, i) for j, i in indices if wake <= i < ni - 1 - wake]
         return {"count": len(indices), "foilColumns": len(over_foil),
+                "foilFlags": [dict(j=j, i=i, xy=xy[j*ni+i], nextPoint=xy[j*ni+i+1], outer=xy[(j+1)*ni+i])
+                              for j, i in over_foil[:6]],
                 "wakeColumns": len(indices) - len(over_foil),
                 "touchingFoil": sum(j == 0 for j, i in over_foil),
                 "rowRange": [min(j for j, i in indices), max(j for j, i in indices)]}
@@ -283,7 +286,7 @@ def execute(binary):
     return output
 
 
-def solve(path, angle, steps, fixed_steps, low_re, reynolds, trim, stride_j, redistribute):
+def solve(path, angle, steps, fixed_steps, low_re, reynolds, trim, stride_j, redistribute, mesh_only):
     started = time.monotonic()
     cells, flagged_cells, geometry = grid(path, trim, stride_j, redistribute)
     case(angle, steps, fixed_steps, low_re, reynolds)
@@ -300,6 +303,10 @@ def solve(path, angle, steps, fixed_steps, low_re, reynolds, trim, stride_j, red
     locations = flagged_cells()
     if defects and "highAspectRatioCells" not in locations:
         raise ValueError("Missing checkMesh aspect ratio set")
+    if mesh_only:
+        print("GMK-MESH", json.dumps(dict(geometry=geometry, locations=locations, warnings=defects,
+              checks=[s.strip() for s in check.splitlines() if re.search("non-orthog|aspect ratio|skewness", s, re.I)])))
+        return
     log = execute("simpleFoam")
     # Use the first pressure correction at the last iteration.
     residuals = {}
@@ -385,7 +392,8 @@ if __name__ == "__main__":
     parser.add_argument("--low-re", action="store_true")
     parser.add_argument("--trim", type=int, choices=(0, 4, 8), default=0)
     parser.add_argument("--wake", action="store_true")
-    parser.add_argument("--stride-j", type=int, choices=(1, 2), default=1)
+    parser.add_argument("--stride-j", type=int, choices=(1, 2, 4), default=1)
+    parser.add_argument("--mesh-only", action="store_true")
     args = parser.parse_args()
     if os.environ.get("WM_PROJECT_VERSION") != "v2506":
         raise RuntimeError("Run inside the GMK OpenFOAM v2506 lab")
@@ -393,4 +401,4 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as work:
         os.chdir(work)
         solve(source, args.angle, args.steps, args.fixed_steps, args.low_re, args.reynolds,
-              args.trim, args.stride_j, args.wake)
+              args.trim, args.stride_j, args.wake, args.mesh_only)

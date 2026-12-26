@@ -543,29 +543,24 @@ def naca_study(job, src, series):
     import zipfile
 
     with job.step("naca-grids"):
-        # Only the three fixed files are used. No archive paths become host paths.
+        # Only the pinned files are used. No archive paths become host paths.
         url = "https://www.nasa.gov/wp-content/uploads/2026/02/naca0012-grids.zip"
         with urllib.request.urlopen(url, timeout=90) as response:
             data = response.read(256 * 1024**2)
         require(len(data) < 256 * 1024**2, "Unexpected NASA archive size")
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            if series == "naca-wake":
-                # Inventory the next finer public input for a separate, pinned study.
-                for entry in archive.infolist():
-                    if entry.filename.split("/")[-1] in ("n0012_897-257.p2dfmt.gz", "n0012_897-257.p2dfmt"):
-                        with archive.open(entry) as raw:
-                            stream = gzip.GzipFile(fileobj=raw) if entry.filename.endswith(".gz") else raw
-                            fine = stream.read(16 * 1024**2)
-                            print("GMK-TMR-INPUT", entry.filename, len(fine), hashlib.sha256(fine).hexdigest())
-            for size in ("113-33", "225-65", "449-129"):
+            sizes = ["113-33", "225-65", "449-129"]
+            if series in ("naca-grid", "naca-chord"):
+                sizes.append("897-257")
+            for size in sizes:
                 name = "n0012_" + size + ".p2dfmt"
-                entry = name + (".gz" if size == "449-129" else "")
+                entry = name + (".gz" if size in ("449-129", "897-257") else "")
                 matches = [f for f in archive.infolist() if f.filename.split("/")[-1] == entry]
-                require(len(matches) == 1 and matches[0].file_size < 4 * 1024**2, "Unexpected grid")
+                require(len(matches) == 1 and matches[0].file_size < 16 * 1024**2, "Unexpected grid")
                 raw = archive.read(matches[0])
                 if entry.endswith(".gz"):
                     with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
-                        raw = stream.read(4 * 1024**2)
+                        raw = stream.read(16 * 1024**2)
                 path = job.work / name
                 path.write_bytes(raw)
                 path.chmod(0o644)
@@ -604,6 +599,9 @@ ENTRYPOINT ["/bin/bash","-c"]
             fixed = "--fixed-steps --steps 3200 --wake"
             cases = [("225-65", 10.12, fixed), ("449-129", 10.12, fixed + " --stride-j 2"),
                      ("449-129", 10.12, fixed + " --stride-j 2 --low-re")]
+        if series == "naca-grid":
+            cases = [(size, 10.12, f"--wake --mesh-only --stride-j {stride}") for size, stride in
+                     (("225-65", 1), ("449-129", 2), ("449-129", 1), ("897-257", 4), ("897-257", 2))]
         for size, angle, options in cases:
             print("GMK-NACA-INPUT", size, angle, options, flush=True)
             path = job.work / ("n0012_" + size + ".p2dfmt")
