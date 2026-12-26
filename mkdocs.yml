@@ -90,6 +90,8 @@ nav:
       - M6 wind tunnel report: web/m6.md
       - M6 browser audit: web/m6-audit.md
       - M6 numerical audit: web/m6-numerics.md
+      - M6 CFD accuracy study: web/m6-physics.md
+      - GMK CFD case ledger: web/physics/cases.md
       - Remote builds and tests: web/remote.md
       - GMK checks on 25 December 2026: web/gmk-2026-12-25.md
       - Staging deployment: web/deployment.md

@@ -70,8 +70,8 @@ saved dome before upgrade. M6 reopens it, saves a named B with a deflector, solv
 restarts, checks A and B and saves the active B again. A separate project exercises matching and
 restart during a solve. The backup covers saved revisions and assets. The comparison of run records
 and surface field bytes uses the surviving lab job directory. Rollback opens B in M4 without editing
-it. The return to M6 verifies both variants and both historical runs. Other upgrade baselines keep
-the standard seed workflow.
+it. The return to M6 verifies both variants and both historical runs. The RC1 path in [Physics studies](#physics-studies) adds a separate solver history control.
+Other upgrade baselines keep the standard seed workflow.
 
 The lab keeps the M4 project ID separate from two modelling projects. One holds two
 lip thicknesses and participates in the backup. The second loses a selected outline
@@ -98,6 +98,63 @@ An example from the public fixture on CAD-327 follows.
 Keep the Linux and macOS desktop CI jobs. Interactive desktop checks, fine-mesh validation
 studies and the Mac browser performance benchmark remain separate acceptance work.
 A software-rendered Chromium result on Linux cannot establish the Mac's frame rate.
+
+## Physics studies
+
+Use the shared queue on the dedicated lab host. Pick one series, review its receipt
+and check headroom before starting another expensive study. Each calculation uses the
+published source and the pinned OpenFOAM image. All projects are disposable.
+
+```bash
+lab=deploy/web/remote
+sha=$(git rev-parse HEAD)
+"$lab" gmk status
+"$lab" gmk study "$sha" --jobs 4 --series naca-grid
+# Copy the returned job ID to job, then inspect the receipt and reduction lines.
+"$lab" gmk status "$job"
+"$lab" gmk logs "$job" -n 18000 | grep -E '^GMK-(MESH|NACA|AHMED|CONTROL|REPORT) '
+```
+
+| Series | Purpose |
+|---|---|
+| `baseline` (default) | Historical RC1 matrix, including flagged grids. Use the original commit to reproduce the original protocol. |
+| `load-checks` | Native quality tests and focused gateway regressions |
+| `ahmed-domain` | Four-process repeats, two domain changes, extended iteration, closure, road, surface and gap probes |
+| `ahmed-pair` | Coarse, Medium and Surface slant pairs. Repeat the last two pairs independently. |
+| `ahmed-fine` | Fine 25° and 26° cost and sensitivity |
+| `ahmed-model` | Standard k–ω on two grids, layer count and Surface domain sensitivity |
+| `ahmed-stop` | Full-budget and delayed three-axis force stopping on two meshes and both designs |
+| `ahmed-fixed` | Repeat both pairs with the Web fixed-budget setting and demand the actual final iteration |
+| `ahmed-floor` | Read cell velocities upstream and in the gap at 500 steps, then vary floor prisms and passage refinement |
+| `ahmed-aligned` | Centred tunnel and extended clearances with a fixed lattice origin modulo whole cells |
+| `naca-axis`, `naca-wake`, `naca-grid` | Far trims, tangential refinement, wake redistribution and checkMesh set locations |
+| `naca-fields` | 100-step pressure integration smoke case only |
+| `naca-fine`, `naca-chord`, `naca-domain` | Refined grids, two incidences, farfield and Reynolds controls |
+| `naca-model`, `naca-closure` | SST, low-Re walls, SA, 6,400-step continuation controls and a negative SST sustainment probe |
+| `naca-budget` | Repeat the original 10.12° RC1 grids at double budget. Record the exact 3,200-step checkpoint. |
+| `naca-confirm` | 9,600-step SST, Reynolds, trimmed farfield and SA controls with checkpoints at 3,200 and 6,400 |
+| `physics-report` | Re-evaluate the retained reductions and generate tables, SVGs and A/B results in the lab |
+
+To verify both historical paths with the same application, use the two build
+commands below. They run in separate lab installations. The M4 path includes
+the saved, edited second variant. The RC1 path checks the original loads
+through upgrade, replay, rollback and return. It also checks four new,
+fixed-budget runs in an installed browser against the exported comparison.
+
+```bash
+"$lab" gmk build "$sha" --jobs 4 --previous 4ed31f87c5cb7c08b9a4ac7da654e91d894b55e4
+"$lab" gmk build "$sha" --jobs 4 --previous fb476d145ad4a0891d3fac7b049063f85ae6267d
+```
+
+The large NACA groups use up to three one-CPU containers with 3 GiB each. The 4,800-step
+domain group and the 9,600-step confirmation group use up to four one-CPU containers
+with 2 GiB each. All runs stay inside
+one queued study. Every Ahmed sweep container runs one four-process case.
+A passed job means the procedure ran and its assertions held. The [accuracy study](m6-physics.md)
+retains divergent and flagged cases with separate numerical verdicts. Do not mix
+them into the experimental validation set. To regenerate the plots, use the JSON
+`content` value of each `GMK-REPORT` record as the named UTF-8 file in
+`docs/web/physics/`. The report reads the reductions already committed at that SHA.
 
 ## Desktop regression on GitHub Actions
 

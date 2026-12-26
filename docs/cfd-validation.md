@@ -19,9 +19,8 @@ came out, whether it passes or not.
 | Reference area | 0.112 m² (width × height) | [SimFlow validation](https://help.sim-flow.com/validation/ahmed-body) |
 
 The model is generated in `tests/cfd/test_cfd_validation.cpp` (Open CASCADE box, front
-edges filleted, slant cut). The four support stilts (30 mm diameter) are left out:
-their positions are not given in the sources above, and the experiments report the drag
-of the body. The floor is fixed (`groundMoving: false`) at 50 mm below the body
+edges filleted, slant cut). The fixture omits the four support stilts. Subtracting
+the stilt tare from a measured load still leaves possible interference. The floor is fixed (`groundMoving: false`) at 50 mm below the body
 (`groundHeight`).
 
 Experimental drag coefficient, 25° slant, Aref 0.112 m²:
@@ -32,27 +31,26 @@ Experimental drag coefficient, 25° slant, Aref 0.112 m²:
 | 0.298 | Strachan, Knowles and Lawson (2007), as given in [arXiv:2001.11074](https://arxiv.org/html/2001.11074), Table 2 (moving ground, Re 1.7 million) |
 | 0.299 | Meile et al. (2011), as given in [SimFlow validation](https://help.sim-flow.com/validation/ahmed-body) |
 
-Reference value for the criteria: **Cd = 0.295** (mean of the three, spread 0.289 to
-0.299).
+The historical regression target, **Cd = 0.295**, pools three experiments with
+different conditions. Retain the band for continuity with earlier tests. Use
+one condition-specific dataset for physical error estimates.
 
-## Acceptance criteria (set before the first run)
+## Regression criteria
 
-On the **medium** mesh:
+The drag band and positive lift requirement were fixed before the original
+experiment. The current native quality screen also checks stationarity.
+On the **medium** mesh, require all three conditions.
 
 1. Cd within ±15 % of 0.295, i.e. **0.251 ≤ Cd ≤ 0.339**.
-2. The run's quality status is not `warning` (mass balance, residuals, Cd band over the
-   last 20 % of the iterations below 2 %; see [cfd.md](cfd.md#results-and-checks)).
-3. Lift has the measured sign for this body: Cl > 0 (the 25° slant gives positive lift
-   in the experiments quoted above: Cl 0.280 in arXiv:2001.11074, Table 2).
+2. Quality status must be `ok`, including mass balance, residuals, the Cd band
+   and stationarity of Cd, Cl and Cs. See [checks](cfd.md#results-and-checks).
+3. Lift has the measured sign for this body, Cl > 0.
 
-The **coarse** mesh is reported without a pass criterion: it is meant for quick A/B
-checks, not absolute values.
+The **coarse** mesh is reported without a pass criterion. Use it for setup.
 
-Why ±15 %: steady RANS (k-omega SST) with wall functions on a snappyHexMesh mesh without
-resolved boundary layers is not expected to match a separated rear flow to a few
-percent; the purpose is to show that drag is of the right size and that the preset has
-no gross error (units, reference area, forces, boundary conditions). This is not a
-statement about accuracy on other shapes.
+The original ±15% band was intended to catch gross errors in units, reference
+area, loads and boundary conditions in a steady SST simulation of separated
+flow with wall functions. The band is specific to the regression fixture.
 
 ## Running
 
@@ -93,12 +91,11 @@ Medium mesh against the criteria:
    the iterations, all final residuals below 1e-5): **pass**.
 3. Cl 0.262 > 0: **pass**.
 
-The fine mesh is also within the band (Cd 0.264) and its lift is closer to the measured
-0.280 than the medium one's. Cd does not settle with refinement: coarse to medium −30 %,
-medium to fine −18 %, and the measured value lies between medium and fine. Absolute
-drag from this preset should therefore be read as about ±10 % here, and the coarse mesh
-only as a relative tool. Comparing variants on two mesh levels (CAD-54) shows whether a
-difference between them holds.
+The historical fine mesh also meets the regression band (Cd 0.264). Cd changes by
+−30% from coarse to medium and −18% from medium to fine. These values establish
+no ±10% accuracy bound. Cl 0.280 comes from a different road and Reynolds regime.
+For fixed-floor conditions, use the [M6 physics audit](web/m6-physics.md) and its
+source notes. A comparison can reverse direction across meshes. Keep Coarse for setup.
 
 A layer setting that extrudes over sharper edges (`featureAngle 120`, relaxed quality
 for the last iterations) covered 94 % instead of 77 % of the medium body with layers, but

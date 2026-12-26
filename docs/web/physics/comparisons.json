@@ -1,0 +1,379 @@
+{
+  "comparisons": [
+    {
+      "pair": "coarse",
+      "field": "cd",
+      "delta": 0.003807107826086953,
+      "iteration": 5.086969565237798e-05,
+      "control": null,
+      "assessment": "One pair only"
+    },
+    {
+      "pair": "coarse",
+      "field": "cl",
+      "delta": 0.015074992391304332,
+      "iteration": 0.00019658486956519727,
+      "control": null,
+      "assessment": "One pair only"
+    },
+    {
+      "pair": "coarse",
+      "field": "cs",
+      "delta": 0.00036701331869564997,
+      "iteration": 0.00022288516695652232,
+      "control": null,
+      "assessment": "One pair only"
+    },
+    {
+      "pair": "medium",
+      "field": "cd",
+      "delta": 0.0004346372311689328,
+      "iteration": 0.0026271549688310913,
+      "control": "surface",
+      "other": 0.0012176979017856637,
+      "shift": 0.0007830606706167309,
+      "indicator": 0.0034102156394478222,
+      "assessment": "Unresolved"
+    },
+    {
+      "pair": "medium",
+      "field": "cd",
+      "delta": 0.0004346372311689328,
+      "iteration": 0.0026271549688310913,
+      "control": "medium repeat",
+      "other": 0.00018315947392294474,
+      "shift": 0.0002514777572459881,
+      "indicator": 0.0028786327260770794,
+      "assessment": "Unresolved"
+    },
+    {
+      "pair": "medium",
+      "field": "cl",
+      "delta": -0.010069282003896118,
+      "iteration": 0.019539615632467477,
+      "control": "surface",
+      "other": 0.006943820316071325,
+      "shift": 0.017013102319967444,
+      "indicator": 0.03655271795243492,
+      "assessment": "Sign reversal"
+    },
+    {
+      "pair": "medium",
+      "field": "cl",
+      "delta": -0.010069282003896118,
+      "iteration": 0.019539615632467477,
+      "control": "medium repeat",
+      "other": -0.008457455450680218,
+      "shift": 0.0016118265532159004,
+      "indicator": 0.021151442185683378,
+      "assessment": "Unresolved"
+    },
+    {
+      "pair": "medium",
+      "field": "cs",
+      "delta": 2.7488715694807663e-06,
+      "iteration": 0.0001751238401409089,
+      "control": "surface",
+      "other": -0.00026043047306696415,
+      "shift": 0.0002631793446364449,
+      "indicator": 0.002059378755810552,
+      "assessment": "Sign reversal"
+    },
+    {
+      "pair": "medium",
+      "field": "cs",
+      "delta": 2.7488715694807663e-06,
+      "iteration": 0.0001751238401409089,
+      "control": "medium repeat",
+      "other": -0.0001112749339654194,
+      "shift": 0.00011402380553490017,
+      "indicator": 0.00028914764567580906,
+      "assessment": "Sign reversal"
+    },
+    {
+      "pair": "surface",
+      "field": "cd",
+      "delta": 0.0012176979017856637,
+      "iteration": 0.0023075185982142643,
+      "control": "surface repeat",
+      "other": 0.0012118340728110577,
+      "shift": 5.863828974606022e-06,
+      "indicator": 0.0027172928815091257,
+      "assessment": "Unresolved"
+    },
+    {
+      "pair": "surface",
+      "field": "cl",
+      "delta": 0.006943820316071325,
+      "iteration": 0.007055697772321345,
+      "control": "surface repeat",
+      "other": 0.0073175279308757,
+      "shift": 0.000373707614804375,
+      "indicator": 0.00742940538712572,
+      "assessment": "Unresolved"
+    },
+    {
+      "pair": "surface",
+      "field": "cs",
+      "delta": -0.00026043047306696415,
+      "iteration": 0.0017961994111741072,
+      "control": "surface repeat",
+      "other": -9.624880569585265e-05,
+      "shift": 0.0001641816673711115,
+      "indicator": 0.0019603810785452187,
+      "assessment": "Unresolved"
+    },
+    {
+      "pair": "medium repeat",
+      "field": "cd",
+      "delta": 0.00018315947392294474,
+      "iteration": 0.0015168775538548784,
+      "control": "surface repeat",
+      "other": 0.0012118340728110577,
+      "shift": 0.001028674598888113,
+      "indicator": 0.0037401036514226327,
+      "assessment": "Unresolved"
+    },
+    {
+      "pair": "medium repeat",
+      "field": "cl",
+      "delta": -0.008457455450680218,
+      "iteration": 0.012173113284013493,
+      "control": "surface repeat",
+      "other": 0.0073175279308757,
+      "shift": 0.015774983381555918,
+      "indicator": 0.02794809666556941,
+      "assessment": "Sign reversal"
+    },
+    {
+      "pair": "medium repeat",
+      "field": "cs",
+      "delta": -0.0001112749339654194,
+      "iteration": 0.00010531533795124699,
+      "control": "surface repeat",
+      "other": -9.624880569585265e-05,
+      "shift": 1.502612826956675e-05,
+      "indicator": 0.001689688077065881,
+      "assessment": "Unresolved"
+    },
+    {
+      "pair": "surface repeat",
+      "field": "cd",
+      "delta": 0.0012118340728110577,
+      "iteration": 0.0027114290525345197,
+      "control": null,
+      "assessment": "Unresolved"
+    },
+    {
+      "pair": "surface repeat",
+      "field": "cl",
+      "delta": 0.0073175279308757,
+      "iteration": 0.006853880677419211,
+      "control": null,
+      "assessment": "One pair only"
+    },
+    {
+      "pair": "surface repeat",
+      "field": "cs",
+      "delta": -9.624880569585265e-05,
+      "iteration": 0.0016746619487963141,
+      "control": null,
+      "assessment": "Unresolved"
+    },
+    {
+      "pair": "fine",
+      "field": "cd",
+      "delta": 0.004287530674358941,
+      "iteration": 0.007127154941025671,
+      "control": null,
+      "assessment": "Unresolved"
+    },
+    {
+      "pair": "fine",
+      "field": "cl",
+      "delta": 0.013811194892307699,
+      "iteration": 0.017763560492307817,
+      "control": null,
+      "assessment": "Unresolved"
+    },
+    {
+      "pair": "fine",
+      "field": "cs",
+      "delta": 0.0011437597945589744,
+      "iteration": 0.0021292150114543586,
+      "control": null,
+      "assessment": "Unresolved"
+    },
+    {
+      "pair": "medium long",
+      "field": "cd",
+      "delta": 0.0007250182199998179,
+      "iteration": 0.0017222997800002138,
+      "control": "surface long",
+      "other": 0.0013836232799999681,
+      "shift": 0.0006586050600001503,
+      "indicator": 0.002380904840000364,
+      "assessment": "Unresolved"
+    },
+    {
+      "pair": "medium long",
+      "field": "cl",
+      "delta": -0.0036887516999999925,
+      "iteration": 0.016655724699999985,
+      "control": "surface long",
+      "other": 0.007956866310000033,
+      "shift": 0.011645618010000025,
+      "indicator": 0.02830134271000001,
+      "assessment": "Sign reversal"
+    },
+    {
+      "pair": "medium long",
+      "field": "cs",
+      "delta": -0.00024862123468,
+      "iteration": 6.050161432e-05,
+      "control": "surface long",
+      "other": -9.619925599999631e-06,
+      "shift": 0.0002390013090800004,
+      "indicator": 0.0002995029234000004,
+      "assessment": "Unresolved"
+    },
+    {
+      "pair": "surface long",
+      "field": "cd",
+      "delta": 0.0013836232799999681,
+      "iteration": 6.321279999943474e-06,
+      "control": null,
+      "assessment": "One pair only"
+    },
+    {
+      "pair": "surface long",
+      "field": "cl",
+      "delta": 0.007956866310000033,
+      "iteration": 1.890274999993835e-05,
+      "control": null,
+      "assessment": "One pair only"
+    },
+    {
+      "pair": "surface long",
+      "field": "cs",
+      "delta": -9.619925599999631e-06,
+      "iteration": 2.0589655999997923e-06,
+      "control": null,
+      "assessment": "One pair only"
+    },
+    {
+      "pair": "medium settle",
+      "field": "cd",
+      "delta": 0.002763997071249913,
+      "iteration": 0.0021826861368748895,
+      "control": "surface settle",
+      "other": 0.0014957082674419975,
+      "shift": 0.0012682888038079154,
+      "indicator": 0.003450974940682805,
+      "assessment": "Unresolved"
+    },
+    {
+      "pair": "medium settle",
+      "field": "cl",
+      "delta": 0.015377498550624924,
+      "iteration": 0.019735314936875026,
+      "control": "surface settle",
+      "other": 0.008301512528372024,
+      "shift": 0.0070759860222529,
+      "indicator": 0.026811300959127926,
+      "assessment": "Unresolved"
+    },
+    {
+      "pair": "medium settle",
+      "field": "cs",
+      "delta": -0.00013535926634687494,
+      "iteration": 0.00011660565371812476,
+      "control": "surface settle",
+      "other": -2.262385423255843e-05,
+      "shift": 0.0001127354121143165,
+      "indicator": 0.00023567161978408475,
+      "assessment": "Unresolved"
+    },
+    {
+      "pair": "surface settle",
+      "field": "cd",
+      "delta": 0.0014957082674419975,
+      "iteration": 0.00024138427255815387,
+      "control": null,
+      "assessment": "One pair only"
+    },
+    {
+      "pair": "surface settle",
+      "field": "cl",
+      "delta": 0.008301512528372024,
+      "iteration": 0.0007097494400000737,
+      "control": null,
+      "assessment": "One pair only"
+    },
+    {
+      "pair": "surface settle",
+      "field": "cs",
+      "delta": -2.262385423255843e-05,
+      "iteration": 0.00012293620766976824,
+      "control": null,
+      "assessment": "Unresolved"
+    },
+    {
+      "pair": "medium fixed",
+      "field": "cd",
+      "delta": 0.0018211945100000682,
+      "iteration": 0.0027877583300000564,
+      "control": "surface fixed",
+      "other": 0.001479089059999883,
+      "shift": 0.0003421054500001852,
+      "indicator": 0.0031298637800002416,
+      "assessment": "Unresolved"
+    },
+    {
+      "pair": "medium fixed",
+      "field": "cl",
+      "delta": 0.0064055767500000305,
+      "iteration": 0.024708096390000128,
+      "control": "surface fixed",
+      "other": 0.00813282549999994,
+      "shift": 0.00172724874999991,
+      "indicator": 0.02643534514000004,
+      "assessment": "Unresolved"
+    },
+    {
+      "pair": "medium fixed",
+      "field": "cs",
+      "delta": -6.206639900000019e-05,
+      "iteration": 9.05579459999998e-05,
+      "control": "surface fixed",
+      "other": 3.47027634000005e-05,
+      "shift": 9.67691624000007e-05,
+      "indicator": 0.0001873271084000005,
+      "assessment": "Sign reversal"
+    },
+    {
+      "pair": "surface fixed",
+      "field": "cd",
+      "delta": 0.001479089059999883,
+      "iteration": 6.550940000127348e-06,
+      "control": null,
+      "assessment": "One pair only"
+    },
+    {
+      "pair": "surface fixed",
+      "field": "cl",
+      "delta": 0.00813282549999994,
+      "iteration": 2.4186460000075183e-05,
+      "control": null,
+      "assessment": "One pair only"
+    },
+    {
+      "pair": "surface fixed",
+      "field": "cs",
+      "delta": 3.47027634000005e-05,
+      "iteration": 2.455424999999768e-06,
+      "control": null,
+      "assessment": "One pair only"
+    }
+  ]
+}

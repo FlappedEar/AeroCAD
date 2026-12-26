@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="508" viewBox="0 0 1000 508" role="img" aria-labelledby="name description">
+<title id="name">Ahmed   /   25° fixed floor   /   discrepancy (%)</title><desc id="description">Meile working values Cd 0.299, Cl 0.345. First runs. Lines show iteration sensitivity. All floors need y+ review.</desc>
+<rect width="100%" height="100%" rx="12" fill="#f7fafc"/>
+<g font-family="DejaVu Sans, sans-serif" fill="#122843">
+<text x="28.0" y="38" font-size="24" font-weight="700" text-anchor="start" fill="#122843">Ahmed   /   25° fixed floor   /   discrepancy (%)</text>
+<text x="28.0" y="69" font-size="15" font-weight="400" text-anchor="start" fill="#425467">Meile working values Cd 0.299, Cl 0.345. First runs. Lines show iteration sensitivity. All floors need y+ review.</text>
+<rect x="14" y="117" width="970" height="37" fill="#e9f0f7"/>
+<text x="28.0" y="140" font-size="15" font-weight="400" text-anchor="start" fill="#122843">Coarse   /   Cd</text>
+<text x="969.0" y="140" font-size="17" font-weight="700" text-anchor="end" fill="#006b72">54.59</text>
+<path d="M794.9 135H795.1" stroke="#006b72" stroke-width="4"/>
+<circle cx="795.0" cy="135" r="6" fill="#006b72"/>
+<text x="28.0" y="179" font-size="15" font-weight="400" text-anchor="start" fill="#122843">Coarse   /   Cl</text>
+<text x="969.0" y="179" font-size="17" font-weight="700" text-anchor="end" fill="#006b72">-14.75</text>
+<path d="M374.8 174H374.8" stroke="#006b72" stroke-width="4"/>
+<circle cx="374.8" cy="174" r="6" fill="#006b72"/>
+<rect x="14" y="195" width="970" height="37" fill="#e9f0f7"/>
+<text x="28.0" y="218" font-size="15" font-weight="400" text-anchor="start" fill="#122843">Medium   /   Cd</text>
+<text x="969.0" y="218" font-size="17" font-weight="700" text-anchor="end" fill="#006b72">7.35</text>
+<path d="M507.9 213H509.6" stroke="#006b72" stroke-width="4"/>
+<circle cx="508.8" cy="213" r="6" fill="#006b72"/>
+<text x="28.0" y="257" font-size="15" font-weight="400" text-anchor="start" fill="#122843">Medium   /   Cl</text>
+<text x="969.0" y="257" font-size="17" font-weight="700" text-anchor="end" fill="#006b72">-24.83</text>
+<path d="M310.9 252H316.5" stroke="#006b72" stroke-width="4"/>
+<circle cx="313.7" cy="252" r="6" fill="#006b72"/>
+<rect x="14" y="273" width="970" height="37" fill="#e9f0f7"/>
+<text x="28.0" y="296" font-size="15" font-weight="400" text-anchor="start" fill="#122843">Surface   /   Cd</text>
+<text x="969.0" y="296" font-size="17" font-weight="700" text-anchor="end" fill="#ae4518">-0.06</text>
+<path d="M462.8 291H464.9" stroke="#ae4518" stroke-width="4"/>
+<circle cx="463.9" cy="291" r="6" fill="#ae4518"/>
+<text x="28.0" y="335" font-size="15" font-weight="400" text-anchor="start" fill="#122843">Surface   /   Cl</text>
+<text x="969.0" y="335" font-size="17" font-weight="700" text-anchor="end" fill="#ae4518">-15.99</text>
+<path d="M364.7 330H369.8" stroke="#ae4518" stroke-width="4"/>
+<circle cx="367.3" cy="330" r="6" fill="#ae4518"/>
+<rect x="14" y="351" width="970" height="37" fill="#e9f0f7"/>
+<text x="28.0" y="374" font-size="15" font-weight="400" text-anchor="start" fill="#122843">Fine   /   Cd</text>
+<text x="969.0" y="374" font-size="17" font-weight="700" text-anchor="end" fill="#ae4518">-12.50</text>
+<path d="M385.9 369H391.1" stroke="#ae4518" stroke-width="4"/>
+<circle cx="388.5" cy="369" r="6" fill="#ae4518"/>
+<text x="28.0" y="413" font-size="15" font-weight="400" text-anchor="start" fill="#122843">Fine   /   Cl</text>
+<text x="969.0" y="413" font-size="17" font-weight="700" text-anchor="end" fill="#ae4518">-15.21</text>
+<path d="M365.2 408H378.9" stroke="#ae4518" stroke-width="4"/>
+<circle cx="372.0" cy="408" r="6" fill="#ae4518"/>
+<text x="277.0" y="454" font-size="14" font-weight="400" text-anchor="middle" fill="#45566e">-30.89</text>
+<text x="415.0" y="454" font-size="14" font-weight="400" text-anchor="middle" fill="#45566e">-8.12</text>
+<text x="553.0" y="454" font-size="14" font-weight="400" text-anchor="middle" fill="#45566e">14.65</text>
+<text x="691.0" y="454" font-size="14" font-weight="400" text-anchor="middle" fill="#45566e">37.43</text>
+<text x="829.0" y="454" font-size="14" font-weight="400" text-anchor="middle" fill="#45566e">60.20</text>
+<text x="464.2" y="101" font-size="15" font-weight="700" text-anchor="middle" fill="#593f94">Reference</text>
+<path d="M464.2 110V432" stroke="#593f94" stroke-dasharray="4 4" stroke-width="2"/>
+<text x="28.0" y="486" font-size="14" font-weight="400" text-anchor="start" fill="#45566e">AeroCAD Web   /   GMK   /   OpenFOAM v2506</text>
+<text x="970.0" y="486" font-size="14" font-weight="400" text-anchor="end" fill="#ae4518">Orange = numerical review required</text>
+</g>
+</svg>
