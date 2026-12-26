@@ -3186,6 +3186,31 @@ def test_direct_downloads_of_two_variants_have_names_of_their_own(api, part, one
         assert not set(name) & set('/\\:*?"<>|')
 
 
+@pytest.mark.parametrize("variant", ["Road - Track", "Road / Track"])
+def test_variant_and_part_names_cannot_move_the_export_separator(api, variant):
+    id = api.create()["id"]
+    number = api.ok(add(api, id, 0, "box", size=[20, 10, 6]))["project"]["parts"][0]["id"]
+    api.ok(api.command(id, 1, action="rename_variant", variant=1, name=variant))
+    api.ok(api.command(id, 2, action="rename", part=number, name="Lip"))
+    api.ok(api.command(id, 3, action="duplicate_variant", name="Track"))
+    api.ok(api.command(id, 4, action="rename", part=number, name="Lip - Road"))
+    [second] = exported_names(api, id, 5, [number])
+    api.ok(api.command(id, 5, action="toggle_variant"))
+    [first] = exported_names(api, id, 6, [number])
+    assert first != second
+
+
+def test_a_literal_part_name_cannot_impersonate_a_numbered_export(api):
+    id = api.create()["id"]
+    for i in range(3):
+        parts = api.ok(add(api, id, i, "box", corner=[30 * i, 0, 0], size=[20, 10, 6]))["project"]["parts"]
+    ids = [p["id"] for p in parts]
+    for i, name in enumerate(["Fin", "fin", f"p{ids[0]} - Fin"]):
+        api.ok(api.command(id, i + 3, action="rename", part=ids[i], name=name))
+    names = exported_names(api, id, 6, ids)
+    assert len({n.casefold() for n in names}) == 3
+
+
 @pytest.mark.parametrize(
     "pair",
     [
