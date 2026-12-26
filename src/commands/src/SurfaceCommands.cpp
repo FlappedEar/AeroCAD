@@ -26,6 +26,8 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -35,6 +37,25 @@
 namespace aerocad::commands {
 
 namespace {
+
+/// The centre plane of a scan. Finding it takes seconds on millions of triangles, and each preview and
+/// each change of a mirrored fin asks for it again, so the plane of the last scan is kept.
+std::optional<core::SymmetryPlane> symmetryPlaneOf(const std::shared_ptr<const core::TriangleMesh>& mesh)
+{
+    static std::mutex mutex;
+    static std::weak_ptr<const core::TriangleMesh> last;
+    static std::optional<core::SymmetryPlane> plane;
+    {
+        const std::lock_guard lock(mutex);
+        if (last.lock() == mesh)
+            return plane;
+    }
+    auto found = core::findSymmetryPlane(*mesh);
+    const std::lock_guard lock(mutex);
+    last = mesh;
+    plane = found;
+    return found;
+}
 
 std::string formatMm(double value)
 {
@@ -789,7 +810,7 @@ cad::FeatureEvaluator::Output finOnSurface(const model::Document& doc, const cad
         } else if (plane == "auto") {
             if (!scanPart->mesh)
                 throw CommandError("No mesh to find the symmetry plane on; give mirrorPlane");
-            const auto found = core::findSymmetryPlane(*scanPart->mesh);
+            const auto found = symmetryPlaneOf(scanPart->mesh);
             if (!found)
                 throw CommandError("The scan is not symmetric enough to find its centre plane (a scan of one "
                                    "side only?); pick the mirror plane (yz, xz, xy) instead");
