@@ -80,9 +80,10 @@ def ship(host, call, commit, apply, *, prepare=False):
     def blob(name):
         return sp.check_output(["git", "-C", here, "cat-file", "blob", f"{commit}:deploy/web/{name}"])
 
-    trusted = {name: blob(name) for name in FILES}
-    for name, content in trusted.items():
-        if hashlib.sha256(content).hexdigest() != data["files"][name]:
+    trusted = {}
+    for name in FILES:
+        trusted[name] = blob(name)
+        if hashlib.sha256(trusted[name]).hexdigest() != data["files"][name]:
             raise ValueError(f"{name} does not match local Git")
     rehearsed = state.get("previous") or "an unnamed version"
     print("Verified", state["job"], commit, state["imageId"], state["manifest"], "update from", rehearsed)

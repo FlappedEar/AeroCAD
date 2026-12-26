@@ -295,30 +295,53 @@ class Lab(unittest.TestCase):
         self.assertFalse(any("buildx" in cmd for cmd in commands))
 
     def test_prepared_operator_bundle_is_offline_and_pins_the_rehearsed_update(self):
-        contents = {name: name.encode() for name in self.files}
-        self.files.update({name: hashlib.sha256(body).hexdigest() for name, body in contents.items()})
-        contents["manifest.json"] = self.manifest()
-        receipt = json.dumps([self.job.state, contents["manifest.json"].decode()]).encode()
+        image = b"image"
+        self.files.update({name: hashlib.sha256((WEB / name).read_bytes()).hexdigest() for name in promotion.FILES})
+        self.files["image.tar.gz"] = hashlib.sha256(image).hexdigest()
+        manifest = self.manifest()
         folder = "aerocad-" + SHA[:10] + "-abcdefghij"
+        listed = [f"{d}/{p.name}" for d in ("https", "backup") for p in (WEB / d).iterdir() if p.is_file()]
+        asked, package = [], self.job.out / "package"
+
+        def answer(cmd, **_):
+            asked.append(str(cmd[-1]))
+            if "ls-tree" in cmd:
+                return "\n".join(listed)
+            if cmd[0] == "git":
+                commit, name = cmd[-1].split(":deploy/web/")
+                self.assertEqual(commit, SHA)
+                return (WEB / name).read_bytes()
+            return folder if "mktemp" in cmd[-1] else json.dumps([self.job.state, manifest.decode()]).encode()
+
+        def keep(cmd, input=None, **_):
+            asked.append(cmd[-1])
+            if cmd[-1].startswith("cat >"):
+                (package / cmd[-1].removeprefix(f"cat >{folder}/")).write_bytes(input)
+
+        for name in ("https", "backup"):
+            (package / name).mkdir(parents=True)
+        (package / "image.tar.gz").write_bytes(image)
         with (
-            patch.object(promotion.sp, "check_output",
-                         side_effect=[receipt, *[contents[name] for name in promotion.FILES], folder]) as read,
-            patch.object(promotion.sp, "run") as call,
-            contextlib.redirect_stdout(io.StringIO()),
+            patch.object(promotion.sp, "check_output", side_effect=answer),
+            patch.object(promotion.sp, "run", side_effect=keep),
+            contextlib.redirect_stdout(io.StringIO()) as said,
         ):
             promotion.ship("example", "lab ship JOB SHA --prepare", SHA, False, prepare=True)
-        commands = [c.args[0][-1] for c in read.call_args_list + call.call_args_list]
-        self.assertFalse(any("state.json" in cmd or "--apply" in cmd or "rm -rf" in cmd for cmd in commands))
-        self.assertIn("./install --verify", commands[-1])
-        contents["receipt.json"] = call.call_args_list[-2].kwargs["input"]
-        contents["install"] = call.call_args_list[-1].kwargs["input"]
-        self.assertIn(("update . --previous " + "a" * 40).encode(), contents["install"])
-        for name, body in contents.items():
-            (self.job.out / name).write_bytes(body)
-        check = ["sh", self.job.out / "install", "--verify"]
+        self.assertFalse(any("state.json" in cmd or "--apply" in cmd or "rm -rf" in cmd for cmd in asked))
+        self.assertIn("./install --verify", asked[-1])
+        self.assertEqual(json.loads((package / "receipt.json").read_text())["previous"], "a" * 40)
+        sums = (package / "SHA256SUMS").read_bytes()
+        self.assertIn(hashlib.sha256(sums).hexdigest(), said.getvalue())
+        packed = {str(p.relative_to(package)) for p in package.rglob("*") if p.is_file()}
+        named = {line.split("  ")[1] for line in sums.decode().splitlines()}
+        self.assertEqual(named, packed - {"SHA256SUMS"})
+        check = ["sh", package / "install", "--verify"]
         promotion.sp.run(check, check=True, capture_output=True)
-        (self.job.out / "image.tar.gz").write_bytes(b"other image")
-        self.assertNotEqual(promotion.sp.run(check, capture_output=True).returncode, 0)
+        for name in ("image.tar.gz", "https/aerocad_https.py", "backup/install.py", "receipt.json"):
+            before = (package / name).read_bytes()
+            (package / name).write_bytes(b"something else")
+            self.assertNotEqual(promotion.sp.run(check, capture_output=True).returncode, 0, name)
+            (package / name).write_bytes(before)
 
     def test_untrusted_installer_never_reaches_sudo(self):
         data = self.manifest()
