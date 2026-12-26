@@ -220,11 +220,11 @@ def plot(filename, title, caption, rows, ref, ref_name, precision):
 
 def charts(naca, pairs):
     rows = []
-    for group in ("RC1", "wake", "fine", "chord", "domain", "model"):
+    for group in ("RC1", "wake", "fine", "chord", "domain", "model", "closure"):
         for r in naca.get(group, []):
             if r["angle"] != 10.12 or r["reynolds"] != 6000000 or (group == "RC1" and r["lowReWall"]):
                 continue
-            if group == "chord" and r["geometry"]["ni"] < 897:
+            if group in ("chord", "closure") and r["geometry"]["ni"] < 897:
                 continue
             cd = r["Cd"]
             a, b = cd["mean"], cd["previousMean"]

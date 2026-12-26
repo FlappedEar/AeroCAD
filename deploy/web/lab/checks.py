@@ -565,7 +565,7 @@ def naca_study(job, src, series):
         require(len(data) < 256 * 1024**2, "Unexpected NASA archive size")
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             sizes = ["113-33", "225-65", "449-129"]
-            if series in ("naca-grid", "naca-chord", "naca-domain"):
+            if series in ("naca-grid", "naca-chord", "naca-domain", "naca-closure"):
                 sizes.append("897-257")
             for size in sizes:
                 name = "n0012_" + size + ".p2dfmt"
@@ -634,7 +634,12 @@ ENTRYPOINT ["/bin/bash","-c"]
             cases = [("897-257", 10.12, fixed + option)
                      for option in (" --trim 16", " --trim 32", " --reynolds 5950000")]
 
-        concurrent_runs = series in ("naca-chord", "naca-domain")
+        if series == "naca-closure":
+            fixed = "--fixed-steps --steps 3200 --wake --low-re"
+            cases = [("897-257", angle, fixed + " --stride-j 4 --model sa") for angle in (4.04, 10.12)]
+            cases += [("897-257", 10.12, fixed + " --stride-j 4")]
+            cases += [("225-65", angle, fixed + " --model sa") for angle in (4.04, 10.12)]
+        concurrent_runs = series in ("naca-chord", "naca-domain", "naca-closure")
 
         def execute(case):
             size, angle, options = case
