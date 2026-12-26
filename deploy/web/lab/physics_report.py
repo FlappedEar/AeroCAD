@@ -32,13 +32,17 @@ def cost(c):
     return [f"{c['elapsed']:.1f}", f"{c['cpu']:.1f}", f"{ram / 2**20:.1f}", f"{c['diskBytes'] / 2**20:.1f}"]
 
 
+def rejected(r):
+    return not 0 <= float(r["continuity"]) <= 1e-3
+
+
 def naca_screen(r):
     # This gate screens numerical evidence, independently of experiment.
     flags = []
     if r["meshWarnings"]:
         flags.append("mesh")
-    if float(r["continuity"]) > 1e-3 or float(r["continuity"]) < 0:
-        flags.append("balance")
+    if rejected(r):
+        return "REJECTED · balance"
     if any(v < 0 or v > (1e-5 if k == "p" else 1e-6) for k, v in r["residuals"].items()):
         flags.append("residual")
     for field in ("Cd", "Cl"):
@@ -76,10 +80,11 @@ def naca_rows(series):
         for r in group:
             assert (r["Cl"]["ref"], r["Cd"]["ref"]) == {4.04: (0.4316, 0.00823), 10.12: (1.0707, 0.01201)}[r["angle"]]
             cd, cl = r["Cd"], r["Cl"]
-            append(rows, name, label(r), r["angle"], r["steps"], f"{cd['mean']:.6f}", percent(cd["mean"], cd["ref"]),
-                   f"{cl['mean']:.5f}", percent(cl["mean"], cl["ref"]), f"{cd['pressure']:.6f}",
-                   f"{cd['viscous']:.6f}", f"{cd['previousMean']:.6f}", f"{r['yPlus'][2]:.2f}",
-                   f"{r['yPlus'][1]:.2f}", naca_screen(r))
+            values = ["—"] * 9 if rejected(r) else [
+                f"{cd['mean']:.6f}", percent(cd["mean"], cd["ref"]), f"{cl['mean']:.5f}", percent(cl["mean"], cl["ref"]),
+                f"{cd['pressure']:.6f}", f"{cd['viscous']:.6f}", f"{cd['previousMean']:.6f}",
+                f"{r['yPlus'][2]:.2f}", f"{r['yPlus'][1]:.2f}"]
+            append(rows, name, label(r), r["angle"], r["steps"], *values, naca_screen(r))
             if "cost" in r:
                 append(budget, name, label(r), r["angle"], r["cells"], *cost(r["cost"]))
     return rows + [""] + budget
@@ -222,6 +227,8 @@ def charts(naca, pairs):
     rows = []
     for group in ("RC1", "wake", "fine", "chord", "domain", "model", "closure"):
         for r in naca.get(group, []):
+            if rejected(r):
+                continue  # Keep rejected diagnostics in the ledger and the raw trace only.
             if r["angle"] != 10.12 or r["reynolds"] != 6000000 or (group == "RC1" and r["lowReWall"]):
                 continue
             if group in ("chord", "closure") and r["geometry"]["ni"] < 897:
@@ -233,7 +240,7 @@ def charts(naca, pairs):
                 name = f"RC1  {name}  ·  {r['steps']}"
             rows.append((name, a, min(a, b), max(a, b), naca_screen(r) != "screen passed"))
     plot("drag", "NACA 0012   /   Cd at 10.12°", "Dot = final fifth. Line reaches the previous fifth. "
-         "W = redistributed wake. k0 = low-Re wall. t = far trim.", rows, .01201, "Ladson  0.01201", 6)
+         "W = wake redistribution. k0 = low-Re wall. See ledger for rejections.", rows, .01201, "Ladson  0.01201", 6)
     for field in ("cd", "cl"):
         rows = []
         for key, pair in pairs.items():

@@ -419,11 +419,14 @@ def solve(path, angle, steps, fixed_steps, low_re, reynolds, trim, stride_j, red
                   meshDetail=[line.strip() for line in check.splitlines()
                               if re.search("non-orthog|aspect ratio|skewness", line, re.I)])
     result["geometry"] = geometry
+    result["balanceAccepted"] = 0 <= float(result["continuity"]) <= 1e-3
+    if not result["balanceAccepted"]:
+        print("REJECTED: failed continuity. Retaining diagnostic loads only.", flush=True)
     result["sections"] = sections(last_time, c, s, 50 / reynolds)
     for field, a, b in (("cd", c, s), ("cl", -s, c)):
         integrated = sum(part[field] for side in result["sections"]["pressure"] for part in side["bins"])
         reference = project(values[last_time], "pressure", a, b)
-        if not math.isclose(integrated, reference, abs_tol=1e-7):
+        if result["balanceAccepted"] and not math.isclose(integrated, reference, abs_tol=1e-7):
             raise ValueError(f"{field} surface pressure mismatch {integrated} vs {reference}")
     result["windows"] = [{field: statistics.mean(row[header.index(field)] for row in data[i-100:i])
                           for field in ("Cl", "Cd")} for i in range(100, len(data)+1, 100)]
