@@ -139,7 +139,16 @@ def indicators(results: dict, view: dict) -> list[str]:
     alerts = list(view["warnings"])
     # The native quality report checks the original trace. The plotted samples
     # are not a time series suitable for numerical decisions.
-    wall = results["quality"].get("yPlus")
+    quality = results["quality"]
+    if quality.get("forcesSettled") and view["state"] == "finished":
+        # The force-stop route screens all fields against 1e-3. Identify
+        # the stricter residualControl targets that remain unmet (CAD-449).
+        missed = [field for field, value in quality.get("finalResiduals", {}).items()
+                  if value is not None and value >= (1e-4 if field == "p" else 1e-5)]
+        if missed:
+            alerts.append("Forces settled before residual targets were met for " + ", ".join(sorted(missed)) +
+                          ". Repeat with Use all iterations and check the load history.")
+    wall = quality.get("yPlus")
     if wall is not None and view["state"] == "finished":
         conditions = results.get("conditions") or {}
         if conditions.get("settings", {}).get("turbulenceModel") == "kOmega":

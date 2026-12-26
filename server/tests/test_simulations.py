@@ -617,6 +617,31 @@ def test_invalid_final_physics_after_force_stop(server, jobs, step, continuity):
     assert runs(api, state)[0]["final"] is None
 
 
+def test_force_stop_separates_residual_control_from_the_looser_screen(server, jobs):
+    api, _, case, url = finished_box(server, jobs, 300)
+    (case / "log.simpleFoam").write_text(
+        "Time = 300\ntime step continuity errors : sum local = 1e-6, global = 1e-8\n"
+        "average: forces condition satisfied\nStopping calculation\nWriting fields\nEnd\n"
+    )
+    path = case / "postProcessing/solverInfo/0/solverInfo.dat"
+    data = path.read_text().splitlines()
+    # GMK moving-road control, a72ca1a6. Uy and p both pass 1e-3.
+    for row, fields in [
+        ("300 1e-6 7.7337545e-4 1e-6 1e-6 1e-6 1.587571e-4", "Uy, p"),
+        ("300 1e-5 1e-6 1e-6 1e-5 1e-6 1e-4", "Ux, k, p"),
+        ("300 9e-6 9e-6 9e-6 9e-6 9e-6 9e-5", ""),
+    ]:
+        path.write_text("\n".join(data[:-1] + [row]) + "\n")
+        result = api.ok(api.http.get(url + "/" + case.name))["results"]
+        quality = result["quality"]
+        assert quality["forcesSettled"] and quality["status"] == "ok" and result["summary"]
+        if fields:
+            assert len(quality["alerts"]) == 1
+            assert "residual targets were met for " + fields + "." in quality["alerts"][0]
+        else:
+            assert not quality["alerts"]
+
+
 @pytest.mark.parametrize("reason", ["continuity", "lift", "side"])
 def test_invalid_final_physics_excludes_list_and_report_but_keeps_history(server, jobs, reason):
     api, state, case, url = finished_box(server, jobs, 300)

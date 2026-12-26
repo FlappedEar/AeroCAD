@@ -575,7 +575,7 @@ COPY docs/web/m5-m6-rc1.json deploy/web/lab/physics_report.py /tmp/
             run(*job.container(tag, "python", "-m", "pytest", "-q", "-p", "no:cacheprovider",
                                "tests/test_simulations.py", "-k",
                                "invalid_final_physics or iteration_indicator or final_loads or load_integrity "
-                               "or field_time or prism_layers or y_plus or fixed_budget"))
+                               "or field_time or prism_layers or y_plus or fixed_budget or force_stop"))
             native.check_returncode()
         return
     if series.startswith("ahmed-"):
