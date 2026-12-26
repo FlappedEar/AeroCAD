@@ -215,6 +215,7 @@ class Sessions:
         self.open: dict[str, Session] = {}
         # Sessions with a process, from before it starts until it has ended: at most max_workers.
         self._running: set[Session] = set()
+        self._watches: set[asyncio.Task] = set()  # one for each worker, until it has ended
         roots = "|".join(re.escape(str(p)) for p in (settings.data, settings.jobs) if p)
         self._paths = re.compile(rf"(?:{roots})/(?:[^/\s]+/)*")
         self.scratch = settings.data / "scratch"
@@ -236,7 +237,7 @@ class Sessions:
         copies = asyncio.gather(*(copy(s) for s in self.open.values()))
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(copies, 15)  # the container is killed soon after
-        await asyncio.gather(*(s.worker.stop() for s in self.open.values() if s.worker))
+        await asyncio.gather(*(s.worker.stop() for s in self.open.values() if s.worker), *self._watches)
         self.open.clear()
 
     async def evict_idle(self) -> None:
@@ -394,7 +395,7 @@ class Sessions:
                 revision = self.store.start_after_loss(s.project, last) if lost else last
             except BaseException:
                 worker.kill()
-                await worker.ended()
+                await worker.stop()
                 raise
         except (WorkerFailed, WorkerLost) as e:
             raise ApiError(500, "open_failed", self.public(f"The project cannot be opened: {e}")) from e
@@ -409,6 +410,8 @@ class Sessions:
         s.changed_at = {}
         s.take_state(state)
         s.watch = asyncio.create_task(self._watch(s, worker))
+        self._watches.add(s.watch)
+        s.watch.add_done_callback(self._watches.discard)
         return worker
 
     async def _watch(self, s: Session, worker: Worker) -> None:
@@ -417,6 +420,7 @@ class Sessions:
         if s.worker is worker and self.open.get(s.project) is s:
             log.warning("Worker of project %s ended", s.project)
             s.notify_lost()
+        await worker.stop()  # closes its pipes
 
     def lost(self, s: Session, e: WorkerLost) -> ApiError:
         if s.worker:

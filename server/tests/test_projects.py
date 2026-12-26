@@ -3181,3 +3181,20 @@ def test_two_parts_of_one_name_get_files_of_their_own(api):
         api.ok(api.command(id, 2 + i, action="rename", part=numbers[i], name=name))
     names = exported_names(api, id, 4, numbers)
     assert len({n.casefold() for n in names}) == 2, names
+
+
+@pytest.mark.parametrize("told", [True, False], ids=["during a request", "between requests"])
+def test_the_pipes_of_a_dead_worker_are_closed_before_the_loop_ends(api, told):
+    id = api.create()["id"]
+    sessions = api.http.app.state.sessions
+    worker = sessions.open[id].worker
+
+    async def die():
+        worker.kill()
+        if told:
+            sessions.lost(sessions.open[id], WorkerLost("ended"))
+        await sessions.close()
+        # What is left open here is closed by the garbage collector, when the loop may be gone.
+        return worker._process.stdin.transport.is_closing(), worker._log.done()
+
+    assert api.http.portal.call(die) == (True, True)

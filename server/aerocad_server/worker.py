@@ -2,6 +2,7 @@
 """One aerocad-worker process and its frames (docs/web/worker.md)."""
 
 import asyncio
+import contextlib
 import json
 import logging
 import resource
@@ -137,14 +138,17 @@ class Worker:
                 pass
 
     async def stop(self) -> None:
-        """Closing stdin ends a healthy worker; a stuck one is killed."""
+        """Closing stdin ends a healthy worker; a stuck one is killed. Also for one that has ended: its
+        pipes must be closed before the event loop is (CAD-448)."""
+        self._process.stdin.close()
         if self.alive:
-            self._process.stdin.close()
             try:
                 await asyncio.wait_for(self._process.wait(), 3)
             except TimeoutError:
                 self.kill()
         await self._process.wait()
+        with contextlib.suppress(OSError):  # it ended before it had read everything
+            await self._process.stdin.wait_closed()
         await self._log
 
     async def _forward_log(self) -> None:
