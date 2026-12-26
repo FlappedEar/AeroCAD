@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <random>
 #include <sstream>
 #include <string>
@@ -200,6 +201,32 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
             s.turbulenceModel = "kOmega";
         if (variant == "road")
             s.groundMoving = true;
+        g.baseline.reset();
+        if (variant == "aligned" || variant == "centred") {
+            // A change in the negative tunnel bounds also shifts the lattice
+            // relative to the body. Separate that phase from clearance.
+            auto original = s;
+            original.domainScale = 1.0;
+            auto ref = std::make_shared<cfd::CaseInfo>(cfd::planCase(g, original));
+            auto& box = ref->domain;
+            if (variant == "aligned") {
+                const double h = ref->baseCellSize;
+                const double pad = ref->characteristicLength * (s.domainScale - 1);
+                const auto extra = [h, pad](double factor) {
+                    return h * std::ceil(factor * pad / h - 1e-9);
+                };
+                box.min.x -= extra(3);
+                box.max.x += extra(8);
+                box.min.y -= extra(2.5);
+                box.max.y += extra(2.5);
+                box.max.z += extra(2.5);
+            } else {
+                const double offset = box.center().y;
+                box.min.y -= offset;
+                box.max.y -= offset;
+            }
+            g.baseline = ref;
+        }
         const std::string id = probe ? runs.prepare(g, s, source) : runs.start(g, s, source);
         if (probe) {
             REQUIRE(*env.recommended == cfd::Backend::Local);
@@ -236,7 +263,7 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
             } else if (variant == "long") {
                 replace("controlDict", "satisfiedAction end;", "satisfiedAction end;\n        enabled false;");
                 replace("fvSolution", "residualControl {", "disabledControl {");
-            } else if (variant != "omega" && variant != "road") {
+            } else if (variant != "omega" && variant != "road" && !g.baseline) {
                 FAIL("Unknown lab mesh probe");
             }
             auto proc = cfd::Process::start({"/bin/bash", "-c", "rc=$1; shift; . \"$rc\" && exec ./Allrun", "probe",
