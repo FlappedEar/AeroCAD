@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { compareVariants, type Differences, type Project, type VariantCommand } from "./api";
 import { Icon } from "./icons";
 
@@ -17,8 +17,17 @@ export function Variants({ project, disabled, onChange }: {
   const [busy, setBusy] = useState(false);
   const other = others.find((v) => v.id === (reference ?? previous)) ?? others[0];
   const locked = busy || disabled;
+  // A control that is disabled while the server answers loses the keyboard: give it back.
+  const held = useRef<Element | null>(null);
+  useEffect(() => {
+    if (locked) return;
+    if (held.current instanceof HTMLElement && held.current.isConnected && document.activeElement === document.body)
+      held.current.focus({ preventScroll: true });
+    held.current = null;
+  }, [locked]);
   const send = async (command: VariantCommand) => {
     if (locked) return;
+    held.current = document.activeElement;
     setBusy(true);
     try {
       if (await onChange(command)) setMode(null);

@@ -1184,6 +1184,22 @@ test("switching variants waits for the local visibility response", async ({ app 
   await expect(app.getByText("The project changed. Choose the variant again.")).toHaveCount(0);
 });
 
+test("the variant controls keep the keyboard after a switch", async ({ app }) => {
+  await createWithScan(app, "Keyboard and variants");
+  const active = app.getByLabel("Active variant");
+  await app.getByRole("button", { name: "Duplicate variant" }).click();
+  await expect(active).toHaveValue("2");
+  await expect(active).toBeEnabled();
+  const toggle = app.getByRole("button", { name: "Toggle A/B" });
+  await toggle.focus();
+  for (const variant of ["1", "2"]) {
+    await app.keyboard.press("Enter");
+    await expect(active).toHaveValue(variant);
+    await expect(toggle).toBeEnabled();
+    await expect(toggle).toBeFocused();
+  }
+});
+
 test("a save asked for while the variant is being switched is carried out", async ({ app }) => {
   await createWithScan(app, "Save behind a switch");
   const variants = app.getByRole("region", { name: "Design variants" });
