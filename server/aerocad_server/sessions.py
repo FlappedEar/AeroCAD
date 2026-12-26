@@ -425,6 +425,7 @@ class Sessions:
     def lost(self, s: Session, e: WorkerLost) -> ApiError:
         if s.worker:
             log.warning("Worker of project %s ended during a request", s.project)
+            s.worker.kill()  # nobody refers to it any more, and `ready` and `close` wait for its end
             s.worker = None
             s.notify_lost()  # the tabs that did not ask; `_watch` keeps quiet without a worker
         return ApiError(503, "session_lost", f"{e}. Changes since the last save are lost")

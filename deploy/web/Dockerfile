@@ -56,6 +56,7 @@ COPY --from=engine /etc/ssl/certs /etc/ssl/certs
 RUN apt-get update && apt-get install -y --no-install-recommends procps perl restic rclone
 RUN /app/venv/bin/pip install --no-cache-dir pytest httpx
 COPY web/tests/box.brep /check/web/tests/box.brep
+COPY server/pyproject.toml /check/server/pyproject.toml
 COPY server/tests /check/server/tests
 COPY tests/data/models /check/tests/data/models
 COPY deploy/web/backup /check/deploy/web/backup

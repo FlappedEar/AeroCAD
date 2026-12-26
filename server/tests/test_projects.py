@@ -1402,10 +1402,13 @@ def test_a_loss_noticed_by_a_request_is_told_to_every_tab(api, monkeypatch):
             raise WorkerLost("The worker ended")
 
         # The request notices it before the task that watches the process does.
-        monkeypatch.setattr(api.http.app.state.sessions.open[id].worker, "request", request)
+        worker = api.http.app.state.sessions.open[id].worker
+        monkeypatch.setattr(worker, "request", request)
         lost = api.command(id, 1, action="rename", part=part, name="New")
         assert error(lost) == (503, "session_lost")
         assert one.receive_json() == two.receive_json() == {"type": "session_lost"}
+        # A lost process that still runs is ended, or opening the project again would wait for it (CAD-448).
+        assert api.get(id)["lostChanges"] and not worker.alive
 
 
 @pytest.mark.parametrize(
