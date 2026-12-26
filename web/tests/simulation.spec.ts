@@ -65,7 +65,7 @@ test("a real run goes on without the browser and through a restart of the server
   const address = app.url();
   await part(app).click();
   await open(app);
-  await app.getByLabel("Iterations").fill("2000"); // long enough for the restart in between
+  await app.getByRole("spinbutton", { name: "Iterations", exact: true }).fill("2000"); // long enough for the restart in between
   await app.getByRole("button", { name: "Preview domain" }).click();
   const preview = app.getByRole("dialog", { name: "Computational domain" });
   await expect(preview.locator("canvas")).toBeVisible();
