@@ -13,6 +13,7 @@ The full plan with milestones M0 to M8 is [PLAN.md](https://github.com/FlappedEa
 
 For the combined release, see the [M5 and M6 integration review](m5-m6-rc1.md).
 It includes the tested application SHA, GMK receipts, screenshots and operator checks.
+The [completion of M5](m5-completion.md) reviews that release and closes the open modelling, variant and export issues.
 
 | Part | State | Issue |
 |---|---|---|

@@ -96,6 +96,7 @@ nav:
       - Scheduled backups and recovery: web/automated-backup.md
       - Parity matrix: web/parity.md
       - Audit of M4 and M5: web/audit-m4-m5.md
+      - Completion of M5: web/m5-completion.md
   - Developers:
       - Building: building.md
       - macOS: macos.md

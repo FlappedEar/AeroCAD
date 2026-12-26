@@ -1,7 +1,8 @@
 # Audit of M4 and M5
 
 This is the original M5 author report. See the [combined M5 and M6 review](m5-m6-rc1.md)
-for the independent audit of those changes, additional regressions and the tested release.
+for the independent audit of those changes, additional regressions and the tested release, and the
+[completion of M5](m5-completion.md) for the work after it.
 
 Audit of 25 December 2026, ordered by Arek. It covers M4 as installed on staging (`4ed31f8`) and M5 as
 handed over (`901ee56`, branch `codex/CAD-378-web-export`). The corrections are on `claude/m5-audit`.
@@ -104,13 +105,10 @@ before (CAD-439).
 
 | Issue | Priority | Problem | Until then |
 |---|---|---|---|
-| [CAD-440](https://kozucharkadiusz.atlassian.net/browse/CAD-440) | Medium | Deleting a scan breaks the parts built on it, also in variants that are not open, without a question | Undo at once and do not save. Whether to ask or refuse is a product decision |
-| [CAD-441](https://kozucharkadiusz.atlassian.net/browse/CAD-441) | Medium | Names and visibility of parts are shared by all variants | Show the part with the eye; exported files carry the variant |
-| [CAD-443](https://kozucharkadiusz.atlassian.net/browse/CAD-443) | Medium | A small outline over a hole of the scan gets an invented surface without a warning | Look at the scan below each outline, or use the deviation map |
 | [CAD-386](https://kozucharkadiusz.atlassian.net/browse/CAD-386) | Medium | Orbiting big scans is slow where the browser draws without a GPU (improved, see below) | Use a browser with graphics acceleration |
-| [CAD-442](https://kozucharkadiusz.atlassian.net/browse/CAD-442) | Low | The comparison of variants does not report another order, a rolled back timeline or a new name | Look at both timelines |
-| [CAD-444](https://kozucharkadiusz.atlassian.net/browse/CAD-444) | Low | The facet error of STL grows with the part, calculated 0.36 to 0.44 mm for a lip of 2 m | Export STEP |
-| [CAD-445](https://kozucharkadiusz.atlassian.net/browse/CAD-445) | Low | A running export check cannot be cancelled | Wait |
+
+CAD-440 to CAD-445 stood here in the first version of this report. They are corrected in the
+[completion of M5](m5-completion.md).
 
 Smaller remainders: the face of a hole placed by a point still jumps when an earlier dimension moves it (CAD-418),
 and a pasted "1,5" is read by the browser as it likes (CAD-435).

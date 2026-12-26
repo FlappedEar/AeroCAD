@@ -4,6 +4,12 @@
 
 Reference commit [9dc769b](https://github.com/FlappedEar/AeroCAD/commit/9dc769b21b727f536f3ec629ba0882b4e4e2af8e). Local HEAD and origin/main matched this revision at handoff. Recheck before starting. The owner has selected a browser-only product with server-side CAD and CFD on GMK.
 
+## M5 checkpoint · 26 December 2026
+
+M5 is functionally complete on `claude/CAD-307-m5-finish`: CAD-431, CAD-440 to CAD-445, CAD-448, CAD-453, CAD-454 and CAD-456
+are corrected on top of the combined M5 and M6 candidate `fb476d1`, which runs on staging. See [the completion of M5](docs/web/m5-completion.md) for the review, tests and open points.
+The corrections still need an independent review. Installing them on staging needs a separate authorization.
+
 ## GMK Web checkpoint · 25 December 2026
 
 See [GMK results and public browser evidence](docs/web/gmk-2026-12-25.md).
