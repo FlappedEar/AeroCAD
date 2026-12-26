@@ -154,7 +154,43 @@ def grid(path, trim, stride_j, redistribute):
                 result[name] = locate(labels if name.endswith("Cells") else [owners[i] for i in labels])
         return result
 
-    return (ni - 1) * (nj - 1), flagged_cells, details
+    def sections(step, c, s, nu):
+        """Integrate final pressure from cell values and the actual foil edges.
+
+        The foil has zeroGradient p. Vector area per unit span points out
+        of the fluid. Keep the integrated projection separate from Cf.
+        """
+        def scalar(name):
+            field = (Path(str(step)) / name).read_text()
+            body = field.split("internalField", 1)[1].split("(", 1)[1].split(")", 1)[0]
+            values = list(map(float, body.split()))
+            if len(values) != (ni - 1) * (nj - 1) or not all(map(math.isfinite, values)):
+                raise ValueError(f"Incomplete field {name}")
+            return values
+
+        p, nut = scalar("p"), scalar("nut")
+        cuts = [0.01, 0.05, 0.25, 0.75, 1.0]
+        rows = []
+        for side, start, end in [("lower", wake, ni//2), ("upper", ni//2, ni - 1 - wake)]:
+            parts = [dict(until=x, cd=0., cl=0., cells=0) for x in cuts]
+            for i in range(start, end):
+                (x0, y0), (x1, y1) = xy[i:i+2]
+                dx, dy = x1-x0, y1-y0
+                part = next(b for b in parts if (x0+x1)/2 <= b["until"])
+                cp = p[i] / (0.5 * 50**2)
+                part["cd"] += cp * (c*dy - s*dx)
+                part["cl"] += cp * (-s*dy - c*dx)
+                part["cells"] += 1
+            minimum = min(range(start, end), key=p.__getitem__)
+            rows.append(dict(side=side, cpMin=p[minimum]/(0.5 * 50**2),
+                             xMin=(xy[minimum][0]+xy[minimum+1][0])/2, bins=parts))
+        # A local sample on the upstream centreline, not a turbulence BC.
+        j = min(range(nj - 1), key=lambda k: abs((xy[k*ni+ni//2][0]+xy[(k+1)*ni+ni//2][0])/2 + 1))
+        i = j*(ni-1)+ni//2
+        return dict(pressure=rows, upstream=dict(
+            x=(xy[j*ni+ni//2][0]+xy[(j+1)*ni+ni//2][0])/2, eddyRatio=nut[i]/nu))
+
+    return (ni - 1) * (nj - 1), flagged_cells, details, sections
 
 
 def case(angle, steps, fixed_steps, low_re, reynolds, model):
@@ -295,7 +331,7 @@ def execute(binary):
 
 def solve(path, angle, steps, fixed_steps, low_re, reynolds, trim, stride_j, redistribute, mesh_only, model):
     started = time.monotonic()
-    cells, flagged_cells, geometry = grid(path, trim, stride_j, redistribute)
+    cells, flagged_cells, geometry, sections = grid(path, trim, stride_j, redistribute)
     case(angle, steps, fixed_steps, low_re, reynolds, model)
     check = execute("checkMesh")
     print(check[-850:], flush=True)
@@ -383,6 +419,12 @@ def solve(path, angle, steps, fixed_steps, low_re, reynolds, trim, stride_j, red
                   meshDetail=[line.strip() for line in check.splitlines()
                               if re.search("non-orthog|aspect ratio|skewness", line, re.I)])
     result["geometry"] = geometry
+    result["sections"] = sections(last_time, c, s, 50 / reynolds)
+    for field, a, b in (("cd", c, s), ("cl", -s, c)):
+        integrated = sum(part[field] for side in result["sections"]["pressure"] for part in side["bins"])
+        reference = project(values[last_time], "pressure", a, b)
+        if not math.isclose(integrated, reference, abs_tol=1e-7):
+            raise ValueError(f"{field} surface pressure mismatch {integrated} vs {reference}")
     result["windows"] = [{field: statistics.mean(row[header.index(field)] for row in data[i-100:i])
                           for field in ("Cl", "Cd")} for i in range(100, len(data)+1, 100)]
     children = resource.getrusage(resource.RUSAGE_CHILDREN)
@@ -401,7 +443,7 @@ if __name__ == "__main__":
     parser.add_argument("--steps", type=int, default=1800)
     parser.add_argument("--fixed-steps", action="store_true")
     parser.add_argument("--low-re", action="store_true")
-    parser.add_argument("--trim", type=int, choices=(0, 4, 8), default=0)
+    parser.add_argument("--trim", type=int, choices=(0, 4, 8, 16, 32), default=0)
     parser.add_argument("--wake", action="store_true")
     parser.add_argument("--stride-j", type=int, choices=(1, 2, 4), default=1)
     parser.add_argument("--mesh-only", action="store_true")

@@ -541,6 +541,7 @@ def ahmed_study(job, src):
 
 
 def naca_study(job, src, series):
+    import concurrent.futures
     import gzip
     import io
     import zipfile
@@ -553,7 +554,7 @@ def naca_study(job, src, series):
         require(len(data) < 256 * 1024**2, "Unexpected NASA archive size")
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             sizes = ["113-33", "225-65", "449-129"]
-            if series in ("naca-grid", "naca-chord"):
+            if series in ("naca-grid", "naca-chord", "naca-domain"):
                 sizes.append("897-257")
             for size in sizes:
                 name = "n0012_" + size + ".p2dfmt"
@@ -610,11 +611,42 @@ ENTRYPOINT ["/bin/bash","-c"]
         if series == "naca-model":
             fixed = "--fixed-steps --steps 3200 --wake --low-re"
             cases = [("225-65", 10.12, fixed + " --model " + model) for model in ("sst", "sa", "sustained")]
-        for size, angle, options in cases:
-            print("GMK-NACA-INPUT", size, angle, options, flush=True)
+        if series == "naca-chord":
+            fixed = "--fixed-steps --steps 3200 --wake"
+            cases = [("897-257", 10.12, fixed + f" --stride-j {stride}") for stride in (4, 2)]
+            cases += [("225-65", 4.04, fixed), ("897-257", 4.04, fixed + " --stride-j 4")]
+            cases += [("225-65", 10.12, fixed), ("449-129", 10.12, fixed + " --stride-j 2")]
+        if series == "naca-fields":
+            cases = [("225-65", 10.12, "--fixed-steps --steps 100 --wake")]
+        if series == "naca-domain":
+            fixed = "--fixed-steps --steps 3200 --wake --stride-j 2"
+            cases = [("897-257", 10.12, fixed + option)
+                     for option in (" --trim 16", " --trim 32", " --reynolds 5950000")]
+
+        concurrent_runs = series in ("naca-chord", "naca-domain")
+
+        def execute(case):
+            size, angle, options = case
             path = job.work / ("n0012_" + size + ".p2dfmt")
-            # A reference sample can miss convergence. naca.py records it as such.
-            run("docker", "run", "--rm", "--label", "aerolab=" + job.key, "--network", "none",
-                "--cpus", "2", "--memory", "3g", "--pids-limit", "384", "-v", f"{path}:/tmp/{path.name}:ro",
-                tag, "source /usr/lib/openfoam/openfoam2506/etc/bashrc > /dev/null && "
-                f"python3 naca.py {path.name} --angle {angle} {options}", timeout=1300)
+            proc = sp.run(["docker", "run", "--rm", "--label", "aerolab=" + job.key, "--network", "none",
+                           "--cpus", "1" if concurrent_runs else "2", "--memory", "3g", "--pids-limit", "384",
+                           "-v", f"{path}:/tmp/{path.name}:ro", tag,
+                           "source /usr/lib/openfoam/openfoam2506/etc/bashrc > /dev/null && "
+                           f"python3 naca.py {path.name} --angle {angle} {options}"],
+                          timeout=1300, stdout=sp.PIPE, stderr=sp.STDOUT, text=True)
+            return proc
+
+        # All C-grid solves are serial. Keep one queue slot. For the larger
+        # family cap aggregate resources at three CPUs and nine GiB. Serialize
+        # complete log records, even if a neighbouring case fails.
+        workers = min(3, job.state["jobs"]) if concurrent_runs else 1
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            requests = {pool.submit(execute, case): case for case in cases}
+            failures = []
+            for future in concurrent.futures.as_completed(requests):
+                result = future.result()
+                print("GMK-NACA-INPUT", *requests[future], flush=True)
+                print(result.stdout, flush=True)
+                if result.returncode:
+                    failures.append(requests[future])
+            require(not failures, f"Failed NACA runs: {failures}")
