@@ -273,6 +273,8 @@ class Hole(_Feature):
 
     body: Body
     point: Place | None = None
+    #: The engine's note of the face at `point`. An edit may send it back; the engine keeps its own.
+    on: Reference | None = Field(default=None, exclude=True)
     sketch: FeatureId | None = None
     #: Curves of the sketch that are points. Without them it is all of its points.
     sketch_points: Annotated[list[Annotated[int, Field(ge=0, le=100_000)]], Field(max_length=1000)] | None = (
