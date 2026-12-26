@@ -358,7 +358,7 @@ if (process.env.AEROCAD_CFD_CONTROLS === "1") test("a real run pair and its refi
   }
   console.log("GMK-PAIR", JSON.stringify({ rows: pair.rows, notes: pair.notes, cases: [pair.a, pair.b, x, y].map(
     ({ results: r, run }) => ({ label: run.label, conditions: r.conditions, summary: r.summary, quality: r.quality })) }));
-  await app.screenshot({ path: test.info().outputPath("controls.png") });
+  await app.screenshot({ path: test.info().outputPath("refinement.png") });
 });
 
 test("the history follows the solver's separate sample grids and handles missing values", async ({ app }) => {

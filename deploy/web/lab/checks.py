@@ -185,7 +185,7 @@ def exercise_solver(job, port, phase="", controls=False):
             require(
                 child.returncode == 0
                 and count >= (2 if phase in ("", "upgrade") else 1)
-                and (not controls or list(bridge.rglob("controls.png")))
+                and (not controls or list(bridge.rglob("refinement.png")))
                 and (phase or list(bridge.rglob("result.png"))),
                 "OpenFOAM browser test did not complete with a restart and results",
             )
