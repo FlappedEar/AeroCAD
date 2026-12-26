@@ -411,6 +411,10 @@ def solve(path, angle, steps, fixed_steps, low_re, reynolds, trim, stride_j, red
         result[field]["last"] = data[-1][header.index(field)]
         result[field]["previousMean"] = statistics.mean(
             row[header.index(field)] for row in data[-2*len(tail):-len(tail)])
+        if last_time == 6400:
+            result[field]["meanAt3200"] = statistics.mean(
+                row[header.index(field)] for row in data[2560:3200])
+            result[field]["lastAt3200"] = data[3199][header.index(field)]
     wall = Path("postProcessing/yPlus/0/yPlus.dat").read_text()
     result["yPlus"] = list(map(float, next(row.split()[-3:] for row in reversed(wall.splitlines())
                                           if "foil" in row)))

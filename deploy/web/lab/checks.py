@@ -735,7 +735,12 @@ ENTRYPOINT ["/bin/bash","-c"]
             cases += [("897-257", angle, fixed + " --stride-j 4 --model sa") for angle in (4.04, 10.12)]
             cases += [("897-257", 10.12, fixed + " --stride-j 4")]
             cases += [("225-65", angle, fixed + " --model sa") for angle in (4.04, 10.12)]
-        concurrent_runs = series in ("naca-chord", "naca-domain", "naca-closure")
+        if series == "naca-budget":
+            fixed = "--fixed-steps --steps 6400"
+            cases = [(grid, 10.12, fixed) for grid in ("449-129", "225-65", "113-33")]
+            cases += [("449-129", 10.12, fixed + " --wake --stride-j 2"),
+                      ("225-65", 10.12, fixed + " --wake")]
+        concurrent_runs = series in ("naca-chord", "naca-domain", "naca-closure", "naca-budget")
         memory = "2g" if series == "naca-domain" else "3g"
 
         def execute(case):
