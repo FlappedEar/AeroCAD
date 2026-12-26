@@ -592,7 +592,7 @@ void registerCheck(CommandRegistry& r)
         {"document.export_check", "Check before export",
          "Checks parts before they are written to STL, 3MF or STEP: watertight and manifold mesh (an open mesh in "
          "a plain STL/3MF is a warning), exact geometry present and valid (STEP), and walls thinner than minWall "
-         "(thinnest wall, where, share of the surface). facetError: largest distance of STL/3MF triangles from "
+         "(thinnest wall, where, share of the surface). facetError: peak sampled STL/3MF deviation from "
          "the exact surfaces, mm. status per part: ok, warning (can be exported, but check it) or error (it "
          "would fail or not be printable). Writes nothing.",
          objectSchema(

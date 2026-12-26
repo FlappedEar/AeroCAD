@@ -154,7 +154,8 @@ reports its progress and can be cancelled. The first endpoint does the same in o
    `format` (`stl` or `step`). The reply contains `variant`, `summary`, the native part report
    under `part` and an opaque `check`. The report lists errors and warnings, including tests
    skipped for size limits. A blocking error leaves `check` null. For STL `part.facetError` is the
-   largest measured distance in mm between the triangles and the exact shape, and `part.triangles` their number.
+   largest sampled deviation in mm at triangle centres and edge midpoints before mesh repair.
+   It cannot bound the error everywhere on the finished part. `part.triangles` gives the triangle count.
 2. POST the same fields and `check` to `/api/v1/projects/{id}/export`. When the report has
    warnings, review them and set `acceptWarnings` to true. The approval holds as long as the
    project does not change; a preview in another tab does not end it. The result is a private

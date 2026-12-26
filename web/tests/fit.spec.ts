@@ -154,7 +154,7 @@ for (const secure of [true, false]) {
     const dialog = app.getByRole("complementary", { name: "Export", exact: true });
     await dialog.getByRole("button", { name: "Check export" }).click();
     await expect(dialog.getByRole("button", { name: "Download STL" })).toBeVisible({ timeout: 20_000 });
-    await expect(dialog.getByText("choose Keep")).toHaveCount(secure ? 0 : 1);
+    await expect(dialog.getByText(/Chrome can hold the file back/)).toHaveCount(secure ? 0 : 1);
   });
 }
 

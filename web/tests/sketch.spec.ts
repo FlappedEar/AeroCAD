@@ -986,6 +986,7 @@ test("check and download a modified lip, then reimport STL and STEP in millimetr
       await expect(accept).not.toBeChecked();
       await accept.check();
     }
+    await expect(dialog.getByText(/Largest sampled facet deviation/)).toHaveCount(ext === "stl" ? 1 : 0);
     await app.screenshot({ path: test.info().outputPath(`export-${ext}.png`) });
     const waiting = app.waitForEvent("download");
     await download.click();
@@ -1108,6 +1109,38 @@ test("a trimmed surface keeps its outline when another one is drawn later", asyn
     expect(after.bounds.min[axis]).toBeCloseTo(before.bounds.min[axis], 1);
     expect(after.bounds.max[axis]).toBeCloseTo(before.bounds.max[axis], 1);
   }
+});
+
+test("switching variants waits for the local visibility response", async ({ app }) => {
+  await createWithScan(app, "Visibility before switch");
+  const active = app.getByLabel("Active variant");
+  await app.getByRole("button", { name: "Duplicate variant" }).click();
+  await expect(active).toHaveValue("2");
+  await expect(active).toBeEnabled();
+  let release!: () => void;
+  const hold = new Promise<void>((done) => { release = done; });
+  let received!: () => void;
+  const committed = new Promise<void>((done) => { received = done; });
+  await app.route("**/commands", async (route) => {
+    const response = await route.fetch();
+    received();
+    await hold;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  try {
+    await part(app).click();
+    await app.keyboard.press("v");
+    await committed;
+    await expect(active).toBeDisabled();
+  } finally {
+    release();
+  }
+  await active.selectOption("1");
+  await expect(active).toHaveValue("1");
+  await expect(app.getByRole("button", { name: "Hide dome_scan", exact: true })).toBeVisible();
+  await active.selectOption("2");
+  await expect(app.getByRole("button", { name: "Show dome_scan", exact: true })).toBeVisible();
+  await expect(app.getByText("The project changed. Choose the variant again.")).toHaveCount(0);
 });
 
 test("a save asked for while the variant is being switched is carried out", async ({ app }) => {

@@ -107,7 +107,7 @@ function Approval({ project, part, format, onCheck }: {
           <strong>{report.part.name} · {report.summary}</strong>
           {report.part.watertight !== undefined && <p>Watertight mesh · {report.part.watertight ? "Yes" : "No"}</p>}
           {report.part.facetError !== undefined && (
-            <p>Facets · at most {report.part.facetError.toFixed(3)} mm from the exact shape · {number(report.part.triangles ?? 0)} triangles</p>
+            <p>Largest sampled facet deviation · {report.part.facetError.toFixed(3)} mm · {number(report.part.triangles ?? 0)} triangles</p>
           )}
           {report.part.validBrep !== undefined && <p>Valid B-rep · {report.part.validBrep ? "Yes" : "No"}</p>}
           {report.part.errors.map((message, i) => <p role="alert" key={i}>{message}</p>)}
@@ -123,7 +123,7 @@ function Approval({ project, part, format, onCheck }: {
         onClick={() => void run(report.check!)}>Download {format.toUpperCase()}</button>}
       {report?.check && !window.isSecureContext && (
         <p className="wide muted">This page has no HTTPS, so Chrome can hold the file back as an insecure download.
-          Then open the list of downloads and choose Keep.</p>
+          Check the downloads list. If blocked, use a trusted connection and check the export again.</p>
       )}
     </>
   );

@@ -9,6 +9,8 @@ from pathlib import Path
 
 
 def emit(name, content):
+    # Writing the logged content verbatim should reproduce the tracked UTF-8 files.
+    content = content.rstrip("\n") + "\n"
     print("GMK-REPORT", json.dumps(dict(name=name, content=content), allow_nan=False))
 
 

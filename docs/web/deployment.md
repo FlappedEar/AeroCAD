@@ -11,8 +11,8 @@ that network** can open and change every project; requests started by other web 
 `--login password` turns the login on again.
 
 There is no HTTPS yet, so everything crosses the private network unencrypted. Do not forward this port to the internet.
-Chrome can also hold back exported files as insecure downloads (CAD-454). Each of them then needs *Keep* in the list of
-downloads. Only HTTPS with a certificate that the browser trusts ends this.
+Chrome may block exported files on HTTP (CAD-454). Leave browser protection enabled.
+Check ordinary delivery separately on the intended client and trusted origin.
 
 ## Install or update
 

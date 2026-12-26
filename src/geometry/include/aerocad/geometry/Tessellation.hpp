@@ -35,8 +35,7 @@ struct TessellationParams {
 /// TessellationParams::minElementSize).
 [[nodiscard]] TessellationParams printTessellation(const Shape& shape);
 
-/// Coarser facets than this are not written, however big the part is, mm: a lip as wide as a car
-/// would get visible flats otherwise (CAD-444).
+/// Upper limit on the requested deflection, in mm, even for a car-width lip (CAD-444).
 inline constexpr double kMaxPrintDeflection = 0.1;
 
 /// The linear deflection printTessellation() works to, mm: how far a facet may lie from its

@@ -101,7 +101,9 @@ deviation, changes to individual sketch curves or aerodynamic forces.
 
 Each variant keeps which parts are shown in it, and the names and colours of the parts that its
 timeline makes. A copy starts like the design it was copied from. Imports are shared: their shape,
-place, name and colour are the same in every variant, only their visibility is not.
+place, name and colour are the same in every variant. Each variant controls visibility separately.
+A later import starts visible in other variants. When opening an older project, each variant starts
+with the saved settings even if you edit the active design before the first switch.
 
 The bin beside **A/B** deletes a variant that is not shown now. Finished wind tunnel runs stay. Undo brings
 the variant back. Save the project to keep all its variants.
@@ -222,8 +224,8 @@ trim step to change the selection. Use *Offset or thicken* on the result to add 
    panel ends the check too. The project can be used meanwhile, but only one import, surface fit or
    check runs at a time. Inspect the warnings, including any checks the engine could
    not finish. An open scan may be useful for reference but does not enclose a printable volume.
-   For STL the report says how far the triangles lie from the exact shape at most. They are made
-   for at most 0.1 mm, also on a big part. The report has the measured value.
+   The STL mesher targets a deflection of 0.1 mm or less. The panel reports the largest deviation
+   sampled at facet centres and edge midpoints before mesh repair. Other points may differ by more.
 3. Correct the design or acknowledge the displayed warnings before downloading. Steps of the timeline that
    failed or are rolled back are among them, because the file lacks what they make. A change to the
    selection, format or project requires a fresh check. The file is named after the part and, when
@@ -231,8 +233,8 @@ trim step to change the selection. Use *Offset or thicken* on the result to add 
    or the name is too long, the numbers of the variant and the part come first, for example
    `v2 p5 - Deflector - B.stl`.
    Save the project independently.
-   When the page is opened without HTTPS, Chrome can stop the file with “Insecure download blocked”. Open its
-   list of downloads and choose *Keep*. The panel says so as well.
+   Chrome can block a download over HTTP. Check the downloads list before relying on the file.
+   If blocked, leave browser protection on and wait for a trusted entry point.
 4. Create an empty project for each file. Import STL in millimetres. STEP includes its units.
    Compare the three dimensions against the source. The Web trial allows at most 0.1 mm per axis.
    Check the imported part for a watertight mesh and, for STEP, a valid B-rep.
