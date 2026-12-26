@@ -546,7 +546,8 @@ def rehearse(job, src):
         with job.step("https"):
             exercise_https(job, src, root, port)
             verify(bundle)
-    if guarded and "def check(" in (src / "deploy/web/aerocad_release.py").read_text():
+    # M4 refuses the copy with the deliberately broken lip, so an update from there ends before it could be cut off.
+    if guarded and not migrate and "def check(" in (src / "deploy/web/aerocad_release.py").read_text():
         with job.step("interrupted-update"):
             release("rollback", "--accept-parts", tool=root / "releases" / src.name)
             verify(old)
