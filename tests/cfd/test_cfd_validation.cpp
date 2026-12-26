@@ -307,11 +307,18 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
         // snappyHexMesh's patch summary. Its thickness fraction is not coverage.
         std::ifstream meshLog(tmp.path() / id / "log.snappyHexMesh");
         auto layerRows = nlohmann::json::array();
+        int headerLines = 0;
         for (std::string line; std::getline(meshLog, line);) {
+            if (line.find("patch") != std::string::npos && line.find("thickness") != std::string::npos)
+                headerLines = 2;
+            if (headerLines > 0) {
+                layerRows.push_back(line);
+                --headerLines;
+            }
             std::istringstream row(line);
             std::string patch;
             double faces, layers;
-            if (row >> patch >> faces >> layers && patch == "part")
+            if (row >> patch >> faces >> layers && patch == "part" && !headerLines)
                 layerRows.push_back(line);
             if (line.find("Extruding ") != std::string::npos && line.find("faces") != std::string::npos)
                 layerRows.push_back(line);
