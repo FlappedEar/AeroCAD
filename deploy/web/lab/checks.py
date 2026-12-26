@@ -478,6 +478,17 @@ RUN --mount=type=bind,from=occt,source=/packages,target=/packages \
 def study(job, src):
     """Repeat the two public references without a release image or a staging project."""
     series = job.state.get("series") or "baseline"
+    if series == "load-checks":
+        with job.step("load-checks"):
+            image = wind_image(job, src)
+            native = sp.run(job.container(image, "/usr/bin/test_cfd", "[quality]"), timeout=180)
+            tag = job.project + ":check"
+            job.build(src, "gateway", tag, "FROM check AS gateway\nCOPY web/tests /check/web/tests\n")
+            run(*job.container(tag, "python", "-m", "pytest", "-q", "-p", "no:cacheprovider",
+                               "tests/test_simulations.py", "-k",
+                               "invalid_final_physics or iteration_indicator or final_loads or load_integrity"))
+            native.check_returncode()
+        return
     if series.startswith("ahmed-"):
         return ahmed_sweep(job, src, series)
     if series == "baseline":

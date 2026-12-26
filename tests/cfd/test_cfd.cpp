@@ -2853,6 +2853,34 @@ TEST_CASE("The status of a finished run carries its final result, as in Results 
     CHECK(runs.status(id)->toJson().at("final").is_null());
 }
 
+TEST_CASE("Strong drift can precede a perfectly flat final fifth on any load axis (CAD-449)", "[cfd][quality]")
+{
+    TempDir tmp;
+    fakeFinishedRun(tmp.path(), 0.8, 1.0);
+    for (const std::string axis : {"Cd", "Cl", "Cs", "quiet"}) {
+        CAPTURE(axis);
+        std::ostringstream trace;
+        trace << "# Time Cd Cl Cs\n";
+        for (int i = 1; i <= 100; ++i) {
+            const double step = i <= 80 ? 0.05 : 0;
+            trace << i << ' ' << 0.25 + (axis == "Cd" ? step : 0) << ' '
+                  << 0.1 + (axis == "Cl" ? step : 0) << ' ' << (axis == "Cs" ? step : 1e-8 * (i % 2)) << '\n';
+        }
+        write(tmp.path() / "postProcessing/forceCoeffs/0/coefficient.dat", trace.str());
+        const auto report = cfd::assessQuality(tmp.path());
+        if (axis == "quiet") {
+            CHECK(report.status == "ok");
+        } else {
+            CHECK(report.status == "warning");
+            const auto json = report.toJson();
+            REQUIRE(json.contains("stationarity"));
+            CHECK(json.at("stationarity").at(axis).at("shift").get<double>() == Approx(0.05));
+            CHECK(json.at("stationarity").at(axis).at("peak").get<double>() == Approx(0.0).margin(1e-12));
+            CHECK(report.checks.at("stationarity." + axis) == "failed");
+        }
+    }
+}
+
 TEST_CASE("Web numerical checks use the original residual windows (CAD-396)", "[cfd][quality]")
 {
     TempDir tmp;

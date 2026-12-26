@@ -576,6 +576,41 @@ def finished_box(server, jobs, last):
     return api, state, case, f"/api/v1/projects/{state['id']}/simulations"
 
 
+@pytest.mark.parametrize("reason", ["continuity", "lift", "side"])
+def test_invalid_final_physics_excludes_list_and_report_but_keeps_history(server, jobs, reason):
+    api, state, case, url = finished_box(server, jobs, 300)
+    if reason == "continuity":
+        log = case / "log.simpleFoam"
+        log.write_text(log.read_text().replace("sum local = 1e-6", "sum local = 0.1"))
+    else:
+        path = case / "postProcessing/forces/0/force.dat"
+        data = path.read_text().splitlines()
+        data[0] += " pressure_y viscous_y pressure_z viscous_z"
+        for i in range(1, len(data)):
+            data[i] += " 0 0 5 1" if i != 264 else (" 0 0 4 1" if reason == "lift" else " 1 0 5 1")
+        path.write_text("\n".join(data) + "\n")
+    result = api.ok(api.http.get(url + "/" + case.name))["results"]
+    assert runs(api, state)[0]["final"] is None
+    assert result["summary"] is None and not result["finalResults"]["available"]
+    assert reason in " ".join(result["finalResults"]["reasons"]).lower()
+    assert result["current"] and result["history"]["cd"]
+
+
+def test_iteration_indicator_uses_previous_full_window_even_after_an_early_stop(server, jobs):
+    api, state, case, url = finished_box(server, jobs, 300)
+    for name, file, before, after in (
+        ("forceCoeffs", "coefficient", "0.5 0 0.1", "0.5 0 0.08"),
+        ("forces", "force", "30 0 6", "30 0 4.8"),
+    ):
+        path = case / f"postProcessing/{name}/0/{file}.dat"
+        path.write_text(path.read_text().replace(before, after, 240))
+    result = api.ok(api.http.get(url + "/" + case.name))["results"]
+    assert result["quality"]["checks"]["stationarity.Cl"] == "failed"
+    assert result["summary"]["iterationIndicator"]["liftN"] == pytest.approx(1.2)
+    assert result["summary"]["iterationIndicator"]["cl"] == pytest.approx(0.02)
+    assert result["summary"]["spread"]["cl"] == 0
+
+
 def test_final_loads_require_actual_solver_tail(server, jobs):
     api, state, case, url = finished_box(server, jobs, 300)
 
