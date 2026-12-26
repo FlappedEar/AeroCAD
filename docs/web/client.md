@@ -113,7 +113,8 @@ and the parts they make, in every variant, also in those that are not open. *Can
 until you decide otherwise, so Enter and Esc keep the scan. After *Remove anyway* these steps fail and
 their parts are gone, in all listed variants. One undo brings the scan and all of them back. A step
 marked *may change* joins, cuts or intersects whatever body it touches, so it is not certain that
-it needs the part. When the project was changed in another tab while the question was open,
+it needs the part. A sketch drawn over the scan is not listed: it stays as it is, but no lip or fin can
+be made from it without the scan. When the project was changed in another tab while the question was open,
 nothing is deleted and you are asked to try again.
 
 ## Features

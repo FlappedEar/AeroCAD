@@ -1598,7 +1598,7 @@ test("a scan that a hidden variant is built on is removed only after a question,
   await app.getByRole("menuitem", { name: "Delete" }).click();
   const list = dialog.getByRole("region", { name: "Variant B" });
   await expect(list).toContainText(lip);
-  await expect(list.getByRole("listitem")).toHaveText(["Sketch1", "PartOnSurface1"]);
+  await expect(list.getByRole("listitem")).toHaveText(["PartOnSurface1"]);
   await expect(dialog.getByRole("region")).toHaveCount(1);
   await app.screenshot({ path: test.info().outputPath("remove-scan.png") });
   await dialog.getByRole("button", { name: "Remove anyway" }).click();

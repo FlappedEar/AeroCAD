@@ -545,6 +545,8 @@ PartUses usesOf(const cad::Design::State& state, model::PartId id,
 {
     PartUses out;
     std::map<std::string, cad::FeatureId> named;
+    // What a sketch was drawn over only tells a later lip or fin where to stand. The sketch does without.
+    std::map<cad::FeatureId, Json> drawnOver;
     const auto number = [](const Json& j) { return j.is_number_integer() && j.get<std::int64_t>() > 0; };
     for (const auto& f : state.features) {
         const Json& p = f.params;
@@ -579,6 +581,8 @@ PartUses usesOf(const cad::Design::State& state, model::PartId id,
             if (!j.is_object())
                 return;
             for (const auto& [key, value] : j.items()) {
+                if (key == "onSurface")
+                    continue;
                 if (key == "part") {
                     onPart(value);
                 } else if (value.is_primitive()) {
@@ -596,6 +600,14 @@ PartUses usesOf(const cad::Design::State& state, model::PartId id,
         if (p.is_object() && p.contains("id"))
             onPart(p.at("id")); // the surface that a surface step starts from
         walk(p);
+        if (f.type == "sketch") {
+            if (p.contains("onSurface") && p.at("onSurface").contains("part"))
+                drawnOver[f.id] = p.at("onSurface").at("part");
+        } else if ((f.type == "part_on_surface" || f.type == "fin_on_surface") && !p.contains("id") &&
+                   p.contains("sketch")) {
+            if (const auto on = drawnOver.find(refer(p.at("sketch"))); on != drawnOver.end())
+                onPart(on->second);
+        }
         const std::string operation = p.is_object() && p.value("operation", Json()).is_string()
                                           ? p.at("operation").get<std::string>()
                                           : std::string();

@@ -3024,16 +3024,17 @@ def test_a_confirmed_removal_lists_what_is_lost_and_is_undone_in_one_step(api):
     refused = api.command(id, 8, action="remove", part=scan)
     assert error(refused) == (409, "part_in_use")
     active, other = refused.json()["error"]["uses"]
-    steps = [f["name"] for f in made["timeline"]["features"]]
+    sketch, on_scan = [f["name"] for f in made["timeline"]["features"]]
     assert (active["name"], active["active"], other["name"], other["active"]) == ("A", True, "Track", False)
-    assert [s["name"] for s in active["steps"]] == steps, "the sketch on the scan and the lip"
-    assert [s["name"] for s in other["steps"]] == [*steps, "Fillet1"], "not the box, which stands alone"
-    lip_parts = sorted(p["name"] for p in before["parts"] if p["id"] != scan)
-    assert sorted(active["parts"]) == sorted(other["parts"]) == lip_parts
+    assert [s["name"] for s in active["steps"]] == [on_scan], "not the sketch, which stays as it is"
+    assert [s["name"] for s in other["steps"]] == [on_scan, "Fillet1"], "not the box, which stands alone"
+    lip_parts = [p["name"] for p in before["parts"] if p["kind"] == "body"]
+    assert active["parts"] == other["parts"] == lip_parts
 
     gone = api.ok(api.command(id, 8, action="remove", part=scan, confirmed=True))["project"]
     assert scan not in [p["id"] for p in gone["parts"]]
-    assert "error" in [f["status"] for f in gone["timeline"]["features"]]
+    failed = [f["name"] for f in gone["timeline"]["features"] if f["status"] == "error"]
+    assert failed == [s["name"] for s in active["steps"]], "exactly what the question named"
     back = api.ok(api.command(id, 9, action="undo"))["project"]
     assert back["parts"] == baseline["parts"] and back["timeline"] == baseline["timeline"]
     track = api.ok(api.command(id, 10, action="toggle_variant"))["project"]
@@ -3046,6 +3047,15 @@ def test_a_part_that_nothing_needs_is_removed_at_once(api):
     api.ok(add(api, state["id"], 1, "box", size=[5, 5, 5]))
     left = api.ok(api.command(state["id"], 2, action="remove", part=state["parts"][0]["id"]))["project"]
     assert [p["kind"] for p in left["parts"]] == ["body"]
+
+
+def test_a_scan_with_only_a_sketch_over_it_is_removed_at_once(api):
+    state = api.with_scan()
+    id, (scan,) = state["id"], state["parts"]
+    on = {"part": scan["id"], "point": [0.0, 0.0, scan["bounds"]["max"][2]], "across": False}
+    api.ok(api.command(id, 1, action="create_sketch", on=on))
+    left = api.ok(api.command(id, 2, action="remove", part=scan["id"]))["project"]
+    assert [f["status"] for f in left["timeline"]["features"]] == ["ok"], "the sketch does without the scan"
 
 
 def outlined(api, curves, **change):
