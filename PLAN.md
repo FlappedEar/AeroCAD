@@ -4,6 +4,14 @@
 
 Reference commit [9dc769b](https://github.com/FlappedEar/AeroCAD/commit/9dc769b21b727f536f3ec629ba0882b4e4e2af8e). Local HEAD and origin/main matched this revision at handoff. Recheck before starting. The owner has selected a browser-only product with server-side CAD and CFD on GMK.
 
+## M5 and M6 RC2 checkpoint · 26 December 2026
+
+See the [independent review, lab evidence and staging decision](docs/web/m5-m6-rc2.md)
+for `b5192ffb94d5e2ed449b676a3124dbcbaafe3c86`. Use its verified full build from RC1.
+The initial integration `17848f5` failed acceptance. Staging remains on `fb476d1`.
+The operator must keep newer projects read-only after rollback. Normal Chrome download
+over HTTP remains blocked (CAD-454). CFD studies require a separate physical assessment.
+
 ## M5 checkpoint · 26 December 2026
 
 M5 is functionally complete on `claude/CAD-307-m5-finish`: CAD-431, CAD-440 to CAD-445, CAD-448, CAD-453, CAD-454 and CAD-456

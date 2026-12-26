@@ -11,9 +11,10 @@ The full plan with milestones M0 to M8 is [PLAN.md](https://github.com/FlappedEa
 
 ## Status
 
-For the combined release, see the [M5 and M6 integration review](m5-m6-rc1.md).
-It includes the tested application SHA, GMK receipts, screenshots and operator checks.
-The [completion of M5](m5-completion.md) reviews that release and closes the open modelling, variant and export issues.
+For the current candidate see the [M5 and M6 RC2 review](m5-m6-rc2.md).
+Normal Chrome download over HTTP remains blocked. Staging is still on [RC1](m5-m6-rc1.md).
+The RC2 review includes the tested application SHA, GMK receipts, screenshots and operator checks.
+The [completion of M5](m5-completion.md) describes the earlier modelling, variant and export fixes.
 
 | Part | State | Issue |
 |---|---|---|
