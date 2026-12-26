@@ -602,6 +602,11 @@ ENTRYPOINT ["/bin/bash","-c"]
         if series == "naca-grid":
             cases = [(size, 10.12, f"--wake --mesh-only --stride-j {stride}") for size, stride in
                      (("225-65", 1), ("449-129", 2), ("449-129", 1), ("897-257", 4), ("897-257", 2))]
+        if series == "naca-fine":
+            cases = [("449-129", 10.12, "--fixed-steps --steps 3200 --wake")]
+        if series == "naca-model":
+            fixed = "--fixed-steps --steps 3200 --wake --low-re"
+            cases = [("225-65", 10.12, fixed + " --model " + model) for model in ("sst", "sa", "sustained")]
         for size, angle, options in cases:
             print("GMK-NACA-INPUT", size, angle, options, flush=True)
             path = job.work / ("n0012_" + size + ".p2dfmt")

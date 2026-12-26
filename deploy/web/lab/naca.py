@@ -157,7 +157,7 @@ def grid(path, trim, stride_j, redistribute):
     return (ni - 1) * (nj - 1), flagged_cells, details
 
 
-def case(angle, steps, fixed_steps, low_re, reynolds):
+def case(angle, steps, fixed_steps, low_re, reynolds, model):
     alpha = math.radians(angle)
     c, s = math.cos(alpha), math.sin(alpha)
     u = 50
@@ -165,8 +165,11 @@ def case(angle, steps, fixed_steps, low_re, reynolds):
     k = 1.5 * (u * 0.00052) ** 2
     omega = k / (nu * 0.009)
     write("constant/transportProperties", f"transportModel Newtonian;\nnu {nu};")
+    closure = "SpalartAllmaras" if model == "sa" else "kOmegaSST"
+    sustain = (f"kOmegaSSTCoeffs {{ decayControl yes; kInf {k}; omegaInf {omega}; }}"
+               if model == "sustained" else "")
     write("constant/turbulenceProperties",
-          "simulationType RAS;\nRAS { RASModel kOmegaSST; turbulence on; printCoeffs on; }")
+          f"simulationType RAS;\nRAS {{ RASModel {closure}; turbulence on; printCoeffs on; {sustain} }}")
     write("system/controlDict", f"""
 application simpleFoam;
 startFrom startTime;
@@ -227,6 +230,7 @@ divSchemes
     div(phi,U) bounded Gauss linearUpwind grad(U);
     div(phi,k) bounded Gauss upwind;
     div(phi,omega) bounded Gauss upwind;
+    div(phi,nuTilda) bounded Gauss upwind;
     div((nuEff*dev2(T(grad(U))))) Gauss linear;
 }
 laplacianSchemes { default Gauss linear limited corrected 0.5; }
@@ -234,34 +238,37 @@ interpolationSchemes { default linear; }
 snGradSchemes { default limited corrected 0.5; }
 wallDist { method meshWave; }
 """)
-    stop = "" if fixed_steps else 'residualControl { p 1e-5; U 1e-6; "(k|omega)" 1e-6; }'
+    stop = "" if fixed_steps else 'residualControl { p 1e-5; U 1e-6; "(k|omega|nuTilda)" 1e-6; }'
     write("system/fvSolution", """
 solvers
 {
     p { solver GAMG; smoother GaussSeidel; tolerance 1e-8; relTol 0.01; }
-    "(U|k|omega)" { solver smoothSolver; smoother symGaussSeidel; tolerance 1e-9; relTol 0.1; }
+    "(U|k|omega|nuTilda)" { solver smoothSolver; smoother symGaussSeidel; tolerance 1e-9; relTol 0.1; }
 }
 SIMPLE
 {
     nNonOrthogonalCorrectors 1;
     STOP
 }
-relaxationFactors { fields { p 0.3; } equations { U 0.7; k 0.6; omega 0.6; } }
+relaxationFactors { fields { p 0.3; } equations { U 0.7; k 0.6; omega 0.6; nuTilda 0.6; } }
 """.replace("STOP", stop))
     for field, dims, value, wall in [
         ("U", "0 1 -1", f"({c*u} {s*u} 0)", "noSlip"),
         ("p", "0 2 -2", "0", "zeroGradient"),
         ("k", "0 2 -2", k, "kqRWallFunction"),
         ("omega", "0 0 -1", omega, "omegaWallFunction"),
+        ("nuTilda", "0 2 -1", nu * 3, "fixedValue"),
         ("nut", "0 2 -1", nu * 0.009, "nutUSpaldingWallFunction"),
     ]:
+        if (field == "nuTilda" and model != "sa") or (field in ("k", "omega") and model == "sa"):
+            continue
         far = "inletOutlet; inletValue $internalField"
         outlet = "zeroGradient"
         if field == "p":
             far, outlet = "zeroGradient", "fixedValue"
         if field == "nut":
             far = outlet = "calculated"
-        wall_value = "$internalField"
+        wall_value = "uniform 0" if field == "nuTilda" else "$internalField"
         if low_re and field in ("k", "nut"):
             wall = "fixedValue" if field == "k" else "nutLowReWallFunction"
             wall_value = "uniform 0"
@@ -286,10 +293,10 @@ def execute(binary):
     return output
 
 
-def solve(path, angle, steps, fixed_steps, low_re, reynolds, trim, stride_j, redistribute, mesh_only):
+def solve(path, angle, steps, fixed_steps, low_re, reynolds, trim, stride_j, redistribute, mesh_only, model):
     started = time.monotonic()
     cells, flagged_cells, geometry = grid(path, trim, stride_j, redistribute)
-    case(angle, steps, fixed_steps, low_re, reynolds)
+    case(angle, steps, fixed_steps, low_re, reynolds, model)
     check = execute("checkMesh")
     print(check[-850:], flush=True)
     # The published C-grid joins a y+ wall spacing to a 500-chord wake. Preserve the
@@ -313,8 +320,11 @@ def solve(path, angle, steps, fixed_steps, low_re, reynolds, trim, stride_j, red
     last = re.split(r"(?m)^Time = \d+\s*$", log)[-1]
     for key, value in re.findall(r"Solving for (\w+), Initial residual = ([^,]+)", last):
         residuals.setdefault(key, float(value))
-    if not {"Ux", "Uy", "p", "k", "omega"}.issubset(residuals):
+    variables = {"nuTilda"} if model == "sa" else {"k", "omega"}
+    if not ({"Ux", "Uy", "p"} | variables).issubset(residuals):
         raise ValueError("Incomplete final solver log")
+    if model == "sustained" and not re.search(r"decayControl\s+(yes|true|on|1);", log):
+        raise ValueError("SST sustainment was not echoed by the solver")
     table = Path("postProcessing/forceCoeffs/0/coefficient.dat").read_text().splitlines()
     header = next(row[1:].split() for row in table if re.match(r"#\s*Time\s", row))
     # The final write on a SIMPLE stop can repeat the last iteration.
@@ -369,6 +379,7 @@ def solve(path, angle, steps, fixed_steps, low_re, reynolds, trim, stride_j, red
     result["yPlus"] = list(map(float, next(row.split()[-3:] for row in reversed(wall.splitlines())
                                           if "foil" in row)))
     result.update(flagLocations=locations, reynolds=reynolds, fixedSteps=fixed_steps, lowReWall=low_re,
+                  model=model,
                   meshDetail=[line.strip() for line in check.splitlines()
                               if re.search("non-orthog|aspect ratio|skewness", line, re.I)])
     result["geometry"] = geometry
@@ -394,6 +405,7 @@ if __name__ == "__main__":
     parser.add_argument("--wake", action="store_true")
     parser.add_argument("--stride-j", type=int, choices=(1, 2, 4), default=1)
     parser.add_argument("--mesh-only", action="store_true")
+    parser.add_argument("--model", choices=("sst", "sa", "sustained"), default="sst")
     args = parser.parse_args()
     if os.environ.get("WM_PROJECT_VERSION") != "v2506":
         raise RuntimeError("Run inside the GMK OpenFOAM v2506 lab")
@@ -401,4 +413,4 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as work:
         os.chdir(work)
         solve(source, args.angle, args.steps, args.fixed_steps, args.low_re, args.reynolds,
-              args.trim, args.stride_j, args.wake, args.mesh_only)
+              args.trim, args.stride_j, args.wake, args.mesh_only, args.model)

@@ -619,7 +619,8 @@ def cli():
         cmd.add_argument("--jobs", type=int, choices=range(1, 9), default=5)
         cmd.add_argument("--previous")
         if name == "study":
-            cmd.add_argument("--series", choices=("baseline", "naca-axis", "naca-wake", "naca-grid", "ahmed-domain",
+            cmd.add_argument("--series", choices=("baseline", "naca-axis", "naca-wake", "naca-grid",
+                                                  "naca-fine", "naca-model", "ahmed-domain",
                                                   "ahmed-pair", "ahmed-fine", "ahmed-model", "load-checks"),
                              default="baseline")
         cmd.add_argument(
