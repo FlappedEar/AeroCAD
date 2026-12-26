@@ -1485,7 +1485,7 @@ def test_verify_finds_damage_in_a_copy_of_the_data(start, settings):
     api.create("Never saved")
     start.stop(api)
     result = asyncio.run(verify.verify(settings, settings.data))
-    assert result == {"ok": True, "projects": 2, "opened": 1, "files": 2, "problems": []}
+    assert result == {"ok": True, "projects": 2, "opened": 1, "files": 2, "runs": 0, "copies": 0, "problems": []}
     file = next((settings.data / "projects" / id).iterdir())
     os.truncate(file, 100)
     result = asyncio.run(verify.verify(settings, settings.data))
@@ -1539,7 +1539,8 @@ def test_verify_finds_a_save_the_catalogue_lost(start, settings):
         done = subprocess.run(command, check=False, capture_output=True, text=True, env=environment)
         return done.returncode, json.loads(done.stdout)
 
-    assert check() == (0, {"ok": True, "projects": 3, "opened": 2, "files": 4, "problems": []})
+    counts = {"projects": 3, "opened": 2, "files": 4, "runs": 0, "copies": 0}
+    assert check() == (0, {"ok": True, **counts, "problems": []})
     with contextlib.closing(sqlite3.connect(settings.data / "catalogue.sqlite")) as db, db:
         db.execute("DELETE FROM revisions WHERE project = ?", (lost,))
     code, result = check()
@@ -1856,7 +1857,7 @@ def test_a_surface_is_fitted_to_the_selected_area(api):
     assert (result["id"], result["name"]) == (surface["id"], surface["name"])
     assert result["withinTolerance"] and 0 < result["maxDeviation"] < 0.5
     assert surface["exact"] and surface["fit"]["maxDeviation"] == result["maxDeviation"]
-    assert scan == state["parts"][0] | {"selection": scan["selection"]}  # the scan is as it was
+    assert scan == state["parts"][0] | {"visible": False}  # hidden, with nothing selected, and else as it was
 
     saved = api.ok(api.save(id, 3))
     api.kill_worker(id)
@@ -1906,7 +1907,7 @@ def test_a_surface_is_offset_and_thickened_in_one_step_each(api):
     made = next(p for p in solid["project"]["parts"] if p["id"] == solid["result"]["id"])
     assert made["bounds"]["max"][2] == pytest.approx(height + 1.5, abs=0.05)
     # The surface inside the solid is hidden, and one undo takes both back.
-    assert [p["visible"] for p in solid["project"]["parts"]] == [True, False, True]
+    assert [p["visible"] for p in solid["project"]["parts"]] == [False, False, True]
     assert do("undo") and parts() == before
     assert do("redo")["project"]["parts"][1]["visible"] is False
 

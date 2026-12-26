@@ -23,10 +23,14 @@ network throughput and project opening time. Measure it with the weekly drill.
 The 10% sample does not provide complete repository coverage.
 
 The backup includes the catalogue, all referenced saved revisions and uploads, empty project folders,
-the data marker and `release.json`. It keeps the release tool's host and tag `aerocad-staging`.
+the data marker, the simulations that have ended (`jobs/`), the last copies of unsaved work (`autosave/`)
+and `release.json` with the commit, the settings and the counts. It keeps the release tool's host and tag
+`aerocad-staging`.
 The consistent copy uses hard links on the data filesystem in a private scratch tree so the release
 tool's normal rotation cannot remove existing local rollback snapshots. A change saved after the
-SQLite copy waits for the next run. See [additional data](#additional-data-and-capacity) for exclusions.
+SQLite copy waits for the next run. A simulation that waits or runs is left out and named under
+`unfinished` in `release.json`: the solver still writes it. The next backup takes it when it has ended.
+See [data and capacity](#data-and-capacity) for the sizes and what stays outside.
 
 ## Install or update
 
@@ -139,73 +143,64 @@ grouping by host because snapshot paths vary. It proposes 7 daily, 4 weekly and 
 Read `keep` and the full IDs in `wouldRemove`. Restic can retain extra boundary points.
 There is no timer, apply option or prune command. Space use will keep growing with unique data.
 
-## Disaster recovery
+## Bring a backup back
 
-1. Stop promotion. Preserve the affected data, failed checks and logs. Work on a separate recovery
-   host with private storage and no live service mounts. Obtain the escrowed key, known repository
-   ID, rclone credentials and compatible image and manifest. A backup may predate the current
-   project or catalogue format.
-2. In a root shell, set the three variables below from protected recovery material. Compare the ID
-   from `cat config` with the independently recorded ID. Choose a full snapshot ID from the last
-   successful drill or a later checked backup. Record the expected recovery point and available
-   space. If the ID or contents differ, stop.
-3. Restore only into a new empty directory. The commands below assume the offline image has
-   already been checked against its release manifest. Set `IMAGE` to its immutable local image ID.
+The release tool puts a backup in the place of the present data. It needs a full snapshot ID, from the output of
+`backup`, a scheduler receipt or `restic snapshots`:
 
 ```bash
-set -eu
-umask 077
-export RESTIC_REPOSITORY='<dedicated repository from escrow>'
-export RESTIC_PASSWORD_FILE=/root/recovery/restic.key
-export RCLONE_CONFIG=/root/recovery/rclone.conf
-restic cat config
-restic snapshots --host aerocad-staging --tag aerocad-staging
-# Continue only after verifying the ID and selecting the recovery point.
-ID='<full snapshot ID>'
-IMAGE='sha256:<verified image ID>'
-restic stats --mode restore-size "$ID"
-df -h /srv/recovery
-copy=$(mktemp -d /srv/recovery/aerocad.XXXXXXXX)
-restic restore "$ID" --target "$copy" --verify
-test -f "$copy/.aerocad-data"
-test -z "$(find "$copy" -type l -print -quit)"
-cat "$copy/release.json"
-chown -R --no-dereference 10001:10001 "$copy"
-docker run --rm --pull=never --network none --read-only --cap-drop ALL \
-  --security-opt no-new-privileges --tmpfs /tmp:size=1g,mode=1777 \
-  --mount "type=bind,source=$copy,target=/copy,readonly" \
-  "$IMAGE" python -m aerocad_server.verify /copy
+sudo python3 -I ./aerocad_release.py restore --snapshot '<full snapshot ID>'
 ```
 
-4. Require exit 0 and `ok: true`. The verifier checks SQLite integrity, every referenced file's hash
-   and the latest saved revision of each project in the engine. A project with no save has nothing
-   to open. Compare project and file counts with expectations. On failure retain evidence and
-   repeat with an older ID or another compatible release.
-5. On a separate writable copy, start an isolated test installation without the solver, recreate
-   access settings and check login, geometry, save and reopen after a restart. Confirm how much
-   work would be lost and obtain cutover authorisation. Only then drain writes, preserve the
-   original directory, switch to a verified replacement and check readiness, image and projects.
-   If verification fails, isolate the replacement and return to the preserved compatible
-   installation. Never merge catalogues or overwrite a live data directory during recovery.
-   Re-establish the timers and rehearse a new backup after recovery.
+1. It checks that the disk has room, restores into a new folder with `--verify`, and lets the installed engine open
+   every project, every copy of unsaved work and every simulation result. Nothing has changed up to here.
+2. It refuses while a simulation runs. Cancel it or wait.
+3. It stops the application and the solver, moves the present `data/` and `jobs/` to `replaced/<time>/`, puts the
+   restored folders in their place, and starts again.
+4. If that does not start, or the command is cut off, the data from before comes back. After a cut-off run every other
+   command stops with a message until `restore` has been repeated.
 
-## Additional data and capacity
+Nothing is deleted and backups are never merged: what was made after the backup is only in `replaced/<time>/`. Remove
+that folder by hand when nobody misses anything. The folder takes no part in backups.
 
-These recommendations do not extend the current snapshot format. Estimates use decimal MB/GB
-before compression or deduplication. No private project data or NAS inventory is needed.
+### After the loss of the server
 
-| Data | Current scope and recommendation | Example incremental budget |
+1. Install the same release or a newer one with `deploy-staging` ([deployment](deployment.md)), with its address, login
+   and solver choice. `release.json` in the backup names the commit and those settings.
+2. Copy the escrowed key to `/srv/apps/aerocad-staging/config/restic.key`, owned by root with mode 0600.
+3. Run `restore` with the repository as well. It compares nothing with an earlier ID, because there is none here: check
+   the printed repository against the escrowed one.
+
+```bash
+sudo python3 -I ./aerocad_release.py restore --snapshot '<full snapshot ID>' \
+  --repository '<repository from escrow>' --rclone-config /root/recovery/rclone.conf
+```
+
+4. Set the login password again, check a project and a simulation in the browser, make a new backup and install the
+   timers and, if used, [HTTPS](https.md).
+
+To look at a backup without touching the installation, use `restore-check --snapshot '<full snapshot ID>'`. For a
+repository that this tool refuses, work on a separate machine: `restic restore` into an empty folder, then
+`python -m aerocad_server.verify /copy` in the release image without network and with the copy mounted read-only.
+
+## Data and capacity
+
+| Data | In the backup | Size |
 | --- | --- | --- |
-| CFD | `jobs/` is excluded. Archive completed run inputs, request, geometry digest, image/version, final solver report, force traces and summaries as one immutable set. Opt in to full fields for accepted A/B studies or expensive runs. Exclude active cases, queues, heartbeats, locks and cancellation markers. Restore as read-only history so nothing is requeued. | [Measured small case](solver.md#what-has-been-checked) at 17/66/803 MB per coarse/medium/fine run. Thirty new fine runs add about 24.1 GB. Ten full fine A/B pairs add about 16.1 GB. Budget compact records from measured trace sizes separately. |
-| Settings | Project data in saved revisions is covered. Host settings, credentials and browser-local navigation preferences are outside the snapshot. Export a small allowlist of non-secret settings and release identifiers on change. Escrow secrets separately, recreate login and check bind addresses before access. Never put the only key in its own repository. | At an assumed 100 KB per changed configuration, 30 versions add 3 MB. Image bundles and secret escrow require separate space. |
-| Unsaved work | `data/autosave/` is excluded. Offer opt-in, short-lived recovery archives of complete published copies, with project ID, revision and timestamp. Coordinate with the gateway during file replacement and discard. Keep separate from committed saves and require explicit recovery. A nightly copy misses intraday edits. | At an assumed 150 MB per changed archive, 5 projects once daily for 7 days add 5.25 GB. Capturing 24 versions daily would add 126 GB in the same week. |
+| Saved projects, uploads, catalogue | Yes | An upload is stored once. Every save adds what restic finds new in it |
+| Simulations that have ended | Yes: request, case, mesh, last fields, logs and forces. Without `processor*/`, the solver's own copy of the same fields per process | On disk, with `processor*/`, small bodies took 26 MB coarse, 61 MB medium and 803 MB fine; without it the medium run is 35 MB. Results never change, so each is uploaded once |
+| Simulations that wait or run | No, named in `release.json` | The next backup takes them |
+| Unsaved work | Yes, as the server copied it last | One project file for each project with unsaved changes |
+| Address, port, login choice, solver choice | Yes, in `release.json` | |
+| Passwords, restic key, rclone configuration | **No.** Keep them outside the server | |
+| Mouse and view choices of a browser | No, they are in the browser | |
+| The certificate authority of [HTTPS](https.md) | No. A new installation makes a new one | |
 
-Keep the default focused on saved data. Prioritise settings and compact CFD records, then measure
-copy churn before enabling any extra tier. With deletion disabled, a seven-day example describes
-growth over seven days, not a storage cap. Budget the initial protected data plus unique additions,
-repository overhead and a safety margin on the NAS. Measure representative increments before
-approving retention. Keep local headroom for a full restore, any failed drills, scratch and the
-2 GiB reserve. A second independent offline copy protects against losing both server and NAS.
+Local snapshots are hard links, so they add nothing for uploads, saves or simulations as long as the originals exist.
+A restore needs the full size of the backup on the staging disk, and the data from before stays until somebody
+removes it. Thirty fine runs of the size above need at most 24 GB on the NAS before compression.
+The NAS retention is not changed by any of this: nothing is ever forgotten or pruned, so watch its free space.
+A second independent offline copy protects against losing both server and NAS.
 
 ## Isolated verification
 

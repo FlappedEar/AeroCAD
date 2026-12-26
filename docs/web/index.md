@@ -23,6 +23,7 @@ The [completion of M5](m5-completion.md) describes the earlier modelling, varian
 | Browser viewport, first working path | in review, see [Browser client](client.md) | CAD-310 |
 | Staging container and release tool | in review, check the deployed revision independently using [Staging deployment](deployment.md) | CAD-311 |
 | Scheduled backup and restore checks | [Timer setup and recovery](automated-backup.md), installation requires a separate maintenance window | CAD-333 |
+| HTTPS for the private network and downloads in Chrome | [Setup, trust, renewal and removal](https.md), installed by the operator | CAD-454 |
 | GMK lab and desktop verification | [Pinned builds and manual GUI run](remote.md), isolated from staging | CAD-341 |
 | Mesh compression | in review, see [Loading time](client.md#loading-time) | CAD-318 |
 | ViewCube, isolate, part actions | in review, see [Browser client](client.md) | CAD-319 |

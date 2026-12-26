@@ -10,9 +10,9 @@ The page asks for a password unless it was installed with `--login none`, which 
 that network** can open and change every project; requests started by other web sites are still refused.
 `--login password` turns the login on again.
 
-There is no HTTPS yet, so everything crosses the private network unencrypted. Do not forward this port to the internet.
-Chrome may block exported files on HTTP (CAD-454). Leave browser protection enabled.
-Check ordinary delivery separately on the intended client and trusted origin.
+This port is plain HTTP: everything crosses the private network unencrypted, and Chrome holds back exported files
+(CAD-454). [HTTPS](https.md) adds a second address without both. Leave browser protection enabled, and do not forward
+either port to the internet.
 
 ## Install or update
 
@@ -58,8 +58,8 @@ build of the installed commit is refused, because its image would replace the on
 
 ## Prepared M5 and M6 update
 
-Use the reviewed, combined Web commit and its full build from the installed version. Since 26 December 2026 that is
-`fb476d1`, no longer M4. `status` tells; `ship --apply` refuses a build that was rehearsed from another one.
+Use the reviewed, combined Web commit and its full build from the installed version. Since the
+evening of 26 December 2026 that is RC2, `b5192ff`. `status` tells; `ship --apply` refuses a build that was rehearsed from another one.
 Run `deploy/web/remote gmk ship "$job" "$sha"` first. Add `--prepare` to keep a private
 copy under the operator's home directory on GMK. Both commands leave staging untouched.
 The preparation prints the installer checksum and a single operator command for that copy.
@@ -140,6 +140,7 @@ sudo python3 -I /srv/apps/aerocad-staging/releases/<commit>/aerocad_release.py <
 | `update <bundle> --previous <SHA>` | Guarded update with backup, verified restore by ID and post-start checks |
 | `backup` | Snapshot, store in restic, verify the returned ID and report that full ID |
 | `restore-check [--snapshot <ID>]` | Restore and verify that snapshot, defaulting to the latest staging backup, in a **new** folder. Open every saved project in the engine. After a failure the folder stays in `checks/` |
+| `restore --snapshot <ID> [--repository … --rclone-config …]` | Put that backup in the place of the present projects and simulations. What was there is kept in `replaced/`. See [Bring a backup back](automated-backup.md#bring-a-backup-back) |
 | `rollback` | Snapshot, let the previous version open every saved project of that copy, then start it. A second rollback returns. `--accept-parts` goes back although projects open there with another number of parts |
 | `set-password` | Change the password of the page and log every browser out |
 
@@ -154,12 +155,13 @@ refuses one that this key does not open. For daily backups and weekly restore ch
 | Path in `/srv/apps/aerocad-staging` | Content |
 |---|---|
 | `data/` | Catalogue, saved revisions, uploads. Owner 10001, marker `.aerocad-data` |
-| `data/autosave/` | Copies of unsaved changes, one per open project and those not decided about. **Not** in snapshots and backups |
-| `jobs/` | Simulations, shared with the solver. **Not** in snapshots and backups |
+| `data/autosave/` | Copies of unsaved changes, one per open project and those not decided about. In snapshots and backups as they are at that moment |
+| `jobs/` | Simulations, shared with the solver. Those that have ended are in snapshots and backups, without `processor*/` |
 | `solver/` | The script of the solver, one folder per version |
 | `config/` | Password hash, backup target and key |
 | `releases/<commit>/` | Compose file, manifest and release tool of installed versions, the last three |
 | `snapshots/` | The one from before the last update and the last three others. Saved files are hard links, so they cost no space and are **no** backup |
+| `replaced/<time>/` | What a `restore` took out of use. Nothing removes it; delete it by hand |
 | `state.json` | Current and previous version, history |
 
 A snapshot, and so every backup, also holds the empty folders of projects that were never saved. The check of a copy
@@ -173,7 +175,8 @@ A missing marker stops the start: an unmounted disk must not look like an empty 
 
 1. Restore the backup from before the update into a new folder: `restic restore <id> --target <new folder>`.
 2. Check it: run `python -m aerocad_server.verify` of the old image on that folder.
-3. Decide by hand which data to keep. The tool never writes a backup over `data/`.
+3. Decide which data to keep. With the older version installed, `restore --snapshot <id>` puts that backup in place and
+   keeps the present data in `replaced/`.
 
 ## Limits of the container
 

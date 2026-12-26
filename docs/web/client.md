@@ -74,7 +74,7 @@ with Three.js (WebGL 2). It holds no geometry kernel: every number comes from th
   area (or the whole scan) at its sharp edges and sews the surfaces together; a closed scan becomes a solid. You choose the
   tolerance and see the largest distance to the scan when it is ready and in the properties of the part. A bar shows the
   progress and has *Cancel*; work in the project goes on, and the fit goes on when the browser is closed. As in the desktop
-  application the scan is hidden after *Smooth surface*. Cancelling patches of a whole scan can take some seconds: patches
+  application the scan is hidden after *Smooth surface* and its area is no longer selected; one undo takes all of it back. Cancelling patches of a whole scan can take some seconds: patches
   that were begun are ended first.
 - What the fit offers besides the tolerance: the angle at which patches split, *Blend rings* (how far patches reach past
   their seams to meet smoothly) and the *Method* that lays the area flat for a smooth surface.
