@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess as sp
 import time
+import urllib.error
 import urllib.request
 import uuid
 
@@ -575,6 +576,21 @@ def exercise_restore(job, port, root, release):
             time.sleep(0.3)
         raise RuntimeError(f"The run stays {now}")
 
+    # As the operator does. Four projects with unsaved changes also leave no room for another one.
+    waiting = ["/" + p["id"] for p in project_request(port, "")["projects"]]
+    for _ in range(2 * len(waiting)):
+        if not waiting:
+            break
+        path = waiting.pop(0)
+        try:
+            opened = project_request(port, path)
+        except urllib.error.HTTPError as e:
+            require(e.code == 503, f"A project does not open: {e}")
+            waiting.append(path)  # its place comes free when one of the others is saved
+            continue
+        if opened["dirty"]:
+            project_request(port, path + "/save", {"expectedRevision": opened["revision"]})
+    require(not waiting, "Projects with unsaved changes stay open")
     project = "/" + project_request(port, "", {"name": "Restore fixture"})["id"]
     box = {"type": "box", "params": {"size": [480, 200, 125]}}
     made = project_request(port, project + "/commands", {
