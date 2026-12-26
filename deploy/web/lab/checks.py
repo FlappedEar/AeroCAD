@@ -722,8 +722,13 @@ ENTRYPOINT ["/bin/bash","-c"]
                      for option in ("", " --trim 16", " --trim 32", " --reynolds 5950000")]
 
         if series == "naca-closure":
+            # Compare the same cold-start SST cases at twice the budget before
+            # assigning the 3,200-step shift to grid spacing or closure.
+            long = "--fixed-steps --steps 6400 --wake"
+            cases = [("897-257", 10.12, long + " --stride-j 2")]
             fixed = "--fixed-steps --steps 3200 --wake --low-re"
-            cases = [("897-257", 10.12, fixed + " --stride-j 2 --model sa")]
+            cases += [("897-257", 10.12, fixed + " --stride-j 2 --model sa"),
+                      ("449-129", 10.12, long), ("897-257", 10.12, long + " --stride-j 4")]
             cases += [("897-257", angle, fixed + " --stride-j 4 --model sa") for angle in (4.04, 10.12)]
             cases += [("897-257", 10.12, fixed + " --stride-j 4")]
             cases += [("225-65", angle, fixed + " --model sa") for angle in (4.04, 10.12)]
@@ -732,13 +737,14 @@ ENTRYPOINT ["/bin/bash","-c"]
 
         def execute(case):
             size, angle, options = case
+            timeout = 5000 if "--steps 6400" in options else 2800 if size == "897-257" else 1300
             path = job.work / ("n0012_" + size + ".p2dfmt")
             proc = sp.run(["docker", "run", "--rm", "--label", "aerolab=" + job.key, "--network", "none",
                            "--cpus", "1" if concurrent_runs else "2", "--memory", memory, "--pids-limit", "384",
                            "-v", f"{path}:/tmp/{path.name}:ro", tag,
                            "source /usr/lib/openfoam/openfoam2506/etc/bashrc > /dev/null && "
                            f"python3 naca.py {path.name} --angle {angle} {options}"],
-                          timeout=2800 if size == "897-257" else 1300,
+                          timeout=timeout,
                           stdout=sp.PIPE, stderr=sp.STDOUT, text=True)
             return proc
 

@@ -350,7 +350,7 @@ def solve(path, angle, steps, fixed_steps, low_re, reynolds, trim, stride_j, red
         print("GMK-MESH", json.dumps(dict(geometry=geometry, locations=locations, warnings=defects,
               checks=[s.strip() for s in check.splitlines() if re.search("non-orthog|aspect ratio|skewness", s, re.I)])))
         return
-    log = execute("simpleFoam", timeout=2700 if geometry["ni"] > 800 else 1200)
+    log = execute("simpleFoam", timeout=4800 if steps > 4800 else 2700 if geometry["ni"] > 800 else 1200)
     # Use the first pressure correction at the last iteration.
     residuals = {}
     last = re.split(r"(?m)^Time = \d+\s*$", log)[-1]
