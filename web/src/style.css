@@ -359,7 +359,7 @@ dialog::backdrop { background: rgb(0 0 0 / 30%); }
 .wind-numbers td:last-child { min-width: 115px; font-size: 12px; }
 .wind-report td, .wind-report th { text-align: right; border-bottom: 1px solid var(--border); padding: 5px 4px; }
 .wind-report th:first-child { text-align: left; }
-.wind-report details { max-height: 165px; overflow: auto; }
+.wind-report details { overflow-wrap: anywhere; }
 .wind-report details p { padding-bottom: 5px; }
 .wind-report .history-plot { max-width: 448px; }
 .wind-compare { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-bottom: 10px; }

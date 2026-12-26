@@ -132,7 +132,7 @@ function Comparison({ project, pair, other, close }: {
         <p className="muted">{limits}</p>
       </div>
       <div>
-        <p>Solid A · dashed B · shared iteration and value scales</p>
+        {a.results.history && b.results.history && <p>Solid A · dashed B · shared iteration and value scales</p>}
         {a.results.history && <HistoryPlot history={a.results.history} other={b.results.history}
           provisional={[a, b].some(s => !s.results.summary || !s.results.finalResults?.available)} />}
         <details open={!matched || !!review || !!control}>

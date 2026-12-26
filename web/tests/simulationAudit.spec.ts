@@ -249,6 +249,12 @@ test("the GMK Ahmed reductions reverse lift and leave drag unresolved in both re
     const rows = report.locator("tbody tr");
     await expect(rows.nth(4)).toContainText("Unresolved");
     await expect(rows.nth(5)).toContainText("Sign reversal");
+    // Let the whole report scroll. A nested 165px viewport used to hide
+    // warning details while most of this column remained empty.
+    const checks = report.locator("details");
+    await expect(checks).toContainText("Control B · Solver checks");
+    expect(await checks.evaluate(node => node.scrollHeight - node.clientHeight)).toBeLessThanOrEqual(1);
+    await expect(report.getByText(/Solid A · dashed B/)).toHaveCount(0);
     if (first === 0) {
       await expect(rows.nth(4)).toContainText("0.0034102");
       await app.screenshot({ path: test.info().outputPath("ahmed.png") });
