@@ -600,6 +600,8 @@ def ahmed_sweep(job, src, series):
     elif series == "ahmed-aligned":
         cases = [(level, 25, scale, "aligned" if scale > 1 else "centred")
                  for level in ("medium", "surface") for scale in (1, 1.5, 2)]
+    elif series == "ahmed-floor":
+        cases = [("surface", 25, 1, probe) for probe in ("profile", "floor", "passage", "combined")]
     else:
         levels = ("fine",) if series == "ahmed-fine" else ("coarse", "medium", "surface", "medium", "surface")
         cases = [(level, angle, 1, "") for level in levels for angle in (25, 26)]

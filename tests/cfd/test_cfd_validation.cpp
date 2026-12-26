@@ -12,6 +12,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -126,6 +127,37 @@ private:
     fs::path m_path;
 };
 
+/// Read cell samples without point interpolation. Adjacent equal velocities
+/// help expose how few independent cells represent a vertical profile.
+nlohmann::json floorProfile(const fs::path& dir, const std::string& line, std::size_t count)
+{
+    const auto folder = dir / "postProcessing/floorProbes/500";
+    REQUIRE(fs::is_directory(folder));
+    fs::path path;
+    for (const auto& entry : fs::directory_iterator(folder)) {
+        std::cout << "GMK-PROFILE " << entry.path().filename() << std::endl;
+        if (entry.path().stem() == line + "_U")
+            path = entry.path();
+    }
+    INFO(path);
+    std::ifstream raw(path);
+    REQUIRE(raw.good());
+    auto samples = nlohmann::json::array();
+    for (std::string row; std::getline(raw, row);) {
+        std::replace(row.begin(), row.end(), '(', ' ');
+        std::replace(row.begin(), row.end(), ')', ' ');
+        std::istringstream input(row);
+        double z, u, v, w;
+        if (input >> z >> u >> v >> w) {
+            REQUIRE(std::isfinite(u));
+            samples.push_back({{"heightMm", (z + 0.194) * 1000}, {"ux", u}});
+        } else if (!row.empty() && row.front() != '#')
+            std::cout << "Unexpected profile row " << row << std::endl;
+    }
+    REQUIRE(samples.size() == count);
+    return samples;
+}
+
 } // namespace
 
 TEST_CASE("Ahmed body geometry", "[cfd][validation-geometry]")
@@ -197,7 +229,8 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
         if (design)
             s.processes = 4;
         const std::string variant = probe ? probe : "preset";
-        if (variant == "fixed")
+        const bool floorStudy = variant == "profile" || variant == "floor" || variant == "passage" || variant == "combined";
+        if (variant == "fixed" || floorStudy)
             s.fixedIterations = true;
         if (variant == "omega")
             s.turbulenceModel = "kOmega";
@@ -247,6 +280,36 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
                 REQUIRE(level == "medium");
                 replace("snappyHexMeshDict", "part { level (4 5)", "part { level (5 6)");
                 replace("snappyHexMeshDict", "part.eMesh\"; level 5", "part.eMesh\"; level 6");
+            } else if (floorStudy) {
+                REQUIRE(level == "surface");
+                // x = -1.444 m from the base, then just off the midplane
+                // under the flat floor. Stay clear of cell/processor seams.
+                replace("controlDict", "    solverInfo\n", R"(    floorProbes
+    {
+        type sets;
+        libs (sampling);
+        writeControl writeTime;
+        setFormat raw;
+        interpolationScheme cell;
+        fields (U);
+        sets
+        {
+            approach { type uniform; axis z; start (-0.922 0.0001 -0.193); end (-0.922 0.0001 -0.093); nPoints 21; }
+            gap { type uniform; axis z; start (0.0001 0.0001 -0.193); end (0.0001 0.0001 -0.145); nPoints 25; }
+        }
+    }
+    solverInfo
+)");
+                if (variant == "floor" || variant == "combined")
+                    replace("snappyHexMeshDict", "part { nSurfaceLayers 2; }",
+                            "part { nSurfaceLayers 2; }\n        ground { nSurfaceLayers 4; }");
+                if (variant == "passage" || variant == "combined") {
+                    replace("snappyHexMeshDict", "    near { type box;",
+                            "    passage { type box; min (-1.35 -0.35 -0.21); max (0.8 0.35 -0.136); }\n"
+                            "    near { type box;");
+                    replace("snappyHexMeshDict", "        near { mode inside;",
+                            "        passage { mode inside; levels ((1e15 5)); }\n        near { mode inside;");
+                }
             } else if (std::string_view(probe) == "gap") {
                 REQUIRE(level == "medium");
                 // This benchmark alone has a fixed ground at z=-0.194 and a 50 mm
@@ -321,7 +384,7 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
             std::istringstream row(line);
             std::string patch;
             double faces, layers;
-            if (row >> patch >> faces >> layers && patch == "part" && !headerLines)
+            if (row >> patch >> faces >> layers && (patch == "part" || patch == "ground") && !headerLines)
                 layerRows.push_back(line);
             if (line.find("Extruding ") != std::string::npos && line.find("faces") != std::string::npos)
                 layerRows.push_back(line);
@@ -337,10 +400,15 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
         const double cl = sum.at("cl").get<double>();
         const auto& conditions = r.at("conditions");
         const auto& indicator = sum.at("iterationIndicator");
-        if (variant == "fixed") {
+        nlohmann::json profiles;
+        if (s.fixedIterations) {
             REQUIRE(conditions.at("settings").at("fixedIterations").get<bool>());
             REQUIRE(q.at("checks").at("iterationBudget") == "passed");
             REQUIRE(sum.at("iterations") == 500);
+            if (floorStudy) {
+                profiles["approach"] = floorProfile(tmp.path() / id, "approach", 21);
+                profiles["gap"] = floorProfile(tmp.path() / id, "gap", 25);
+            }
         }
         if (design) {
             REQUIRE(wall.at("part").at("step") == sum.at("iterations"));
@@ -352,7 +420,7 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
                   << nlohmann::json{{"probe", variant}, {"domainScale", s.domainScale}, {"level", level},
                                     {"domain", conditions.at("domain")}, {"conditions", conditions}, {"slant", slant},
                                     {"cost", costs(tmp.path() / id, minutes * 60)}, {"yPlus", wall},
-                                    {"layerRows", layerRows}, {"summary", sum}, {"quality", q}}.dump()
+                                    {"layerRows", layerRows}, {"profiles", profiles}, {"summary", sum}, {"quality", q}}.dump()
                   << std::endl;
         REQUIRE(indicator.at("cd").is_number());
         REQUIRE(indicator.at("liftN").is_number());
