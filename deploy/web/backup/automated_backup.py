@@ -43,7 +43,8 @@ def trusted(path: Path):
     need(path.is_absolute() and ".." not in path.parts, "Unsafe path")
     for item in (*reversed(path.parents), path):
         info = item.lstat()
-        need(info.st_uid == 0 and not info.st_mode & 0o022 and not stat.S_ISLNK(info.st_mode), "Unsafe path")
+        safe = info.st_uid == 0 and not info.st_mode & 0o022 and not stat.S_ISLNK(info.st_mode)
+        need(safe, f"Unsafe path: only root may be able to change {item}")
 
 
 def configured(staging):

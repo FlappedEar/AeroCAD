@@ -34,6 +34,17 @@ backups() {
         chmod -R go-w "$copy"
         cd "$copy"
         grep -E " (backup/|aerocad_release.py$)" SHA256SUMS | sha256sum --quiet -c -
+        # A timer without a usable target would only fail every day.
+        mkdir check
+        cp aerocad_release.py backup/automated_backup.py check
+        python3 -I -S -B -c "if True:
+            import sys
+            sys.path.insert(0, \"check\")
+            import automated_backup as tool
+            try:
+                tool.configured(tool.Staging(tool.ROOT))
+            except (tool.Problem, OSError, ValueError, LookupError) as e:
+                sys.exit(f\"No timer was installed: {e}. See docs/web/automated-backup.md\")"
         systemd-analyze verify ./backup/aerocad-backup@backup.service ./backup/*.timer
         python3 -I -S -B ./backup/install.py install
         echo "The first backup and the first restore drill. This takes minutes"
