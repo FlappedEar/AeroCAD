@@ -250,7 +250,7 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
         auto st = runs.status(id);
         while (st->state == cfd::RunState::Running &&
                std::chrono::steady_clock::now() - started < std::chrono::hours(6)) {
-            std::this_thread::sleep_for(std::chrono::seconds(10));
+            std::this_thread::sleep_for(std::chrono::seconds(design ? 1 : 10));
             st = runs.status(id);
         }
         INFO(level << ": " << st->message);

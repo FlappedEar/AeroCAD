@@ -245,6 +245,7 @@ MeshPlan meshPlan(MeshLevel level)
     switch (level) {
     case MeshLevel::Coarse: return {2.0, 3, 4, 2, 1, 0};
     case MeshLevel::Medium: return {3.0, 4, 5, 3, 2, 2};
+    case MeshLevel::Surface: return {3.0, 5, 6, 3, 2, 2};
     case MeshLevel::Fine: return {4.0, 6, 7, 4, 3, 3};
     }
     return {2.0, 3, 4, 2, 1, 0};

@@ -619,7 +619,8 @@ def cli():
         cmd.add_argument("--jobs", type=int, choices=range(1, 9), default=5)
         cmd.add_argument("--previous")
         if name == "study":
-            cmd.add_argument("--series", choices=("baseline", "naca-axis", "naca-wake", "ahmed-domain", "ahmed-pair"),
+            cmd.add_argument("--series", choices=("baseline", "naca-axis", "naca-wake", "ahmed-domain",
+                                                  "ahmed-pair", "ahmed-fine", "ahmed-model"),
                              default="baseline")
         cmd.add_argument(
             "--compile-occt", action="store_true", help="rebuild pinned OCCT from Ubuntu sources"

@@ -39,7 +39,7 @@ class RunSettings(BaseModel):
     # Match the SI limits of the Web form. The intensity arrives as a fraction.
     speed: Annotated[float, Field(ge=0.1, le=150)] = 20.0
     flowDirection: Literal["+X", "-X", "+Y", "-Y"] = "+Y"
-    mesh: Literal["coarse", "medium", "fine"] = "coarse"
+    mesh: Literal["coarse", "medium", "surface", "fine"] = "coarse"
     yaw: Annotated[float, Field(ge=-30, le=30)] = 0.0
     incidence: Annotated[float, Field(ge=-30, le=30)] = 0.0
     domainScale: Annotated[float, Field(ge=1, le=2)] = 1.0

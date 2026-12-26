@@ -2091,6 +2091,10 @@ namespace {
 int meshRank(const std::string& level)
 {
     const auto parsed = parseMeshLevel(level);
+    if (parsed == MeshLevel::Surface)
+        return 2;
+    if (parsed == MeshLevel::Fine)
+        return 3;
     return parsed ? static_cast<int>(*parsed) : -1;
 }
 
@@ -2200,9 +2204,7 @@ Json RunManager::meshSensitivity(const std::string& a, const std::string& b)
         j["status"] = pending ? "pending" : "not assessed";
         if (pending)
             j["runningRuns"] = runningIds;
-        const int rank = meshRank(own);
-        const std::string next = rank < 2 ? std::string(meshLevelName(static_cast<MeshLevel>(rank + 1)))
-                                          : std::string(meshLevelName(static_cast<MeshLevel>(rank - 1)));
+        const std::string next = own == "medium" || own == "surface" ? "fine" : "medium";
         j["suggestedMesh"] = next;
         j["message"] = pending ? "Waiting for the runs on the other mesh level."
                                : "Run A and B on the " + next + " mesh too to check that the difference holds.";

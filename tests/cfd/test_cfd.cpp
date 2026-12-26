@@ -466,6 +466,27 @@ TEST_CASE("writeCase turns the wheels with the moving floor", "[cfd][wheels]")
     CHECK_THROWS_WITH(cfd::writeCase(other.path(), plain, s), Catch::Matchers::ContainsSubstring("No wheels"));
 }
 
+TEST_CASE("Surface isolates refinement with a fixed medium background (CAD-452)", "[cfd][quality]")
+{
+    TempDir first, second;
+    cfd::CaseGeometry g;
+    g.part = box({0, 0, 0}, {1044, 389, 288});
+    const auto medium = cfd::settingsFromJson({{"mesh", "medium"}});
+    const auto surface = cfd::settingsFromJson({{"mesh", "surface"}});
+    CHECK(surface.effectiveIterations() == medium.effectiveIterations());
+    const auto a = cfd::writeCase(first.path(), g, medium);
+    const auto b = cfd::writeCase(second.path(), g, surface);
+    CHECK(cfd::surfaceCellSize(b) == Approx(cfd::surfaceCellSize(a) / 2));
+    CHECK(cfd::CaseInfo::fromJson(nlohmann::json::parse(slurp(second.path() / "case.json"))).settings.mesh ==
+          cfd::MeshLevel::Surface);
+    for (const char* file : {"blockMeshDict", "fvSolution", "fvSchemes", "controlDict"})
+        CHECK(slurp(first.path() / "system" / file) == slurp(second.path() / "system" / file));
+    const auto snappy = slurp(second.path() / "system/snappyHexMeshDict");
+    CHECK(snappy.find("part { level (5 6)") != std::string::npos);
+    CHECK(snappy.find("part.eMesh\"; level 6") != std::string::npos);
+    CHECK(snappy.find("nSurfaceLayers 2") != std::string::npos);
+}
+
 TEST_CASE("writeCase writes a complete OpenFOAM case in SI units", "[cfd]")
 {
     TempDir tmp;

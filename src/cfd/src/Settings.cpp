@@ -16,7 +16,8 @@ int Settings::effectiveIterations() const
         return iterations;
     switch (mesh) {
     case MeshLevel::Coarse: return 300;
-    case MeshLevel::Medium: return 500;
+    case MeshLevel::Medium:
+    case MeshLevel::Surface: return 500;
     case MeshLevel::Fine: return 800;
     }
     return 300;
@@ -63,6 +64,7 @@ std::string_view meshLevelName(MeshLevel level)
     switch (level) {
     case MeshLevel::Coarse: return "coarse";
     case MeshLevel::Medium: return "medium";
+    case MeshLevel::Surface: return "surface";
     case MeshLevel::Fine: return "fine";
     }
     return "coarse";
@@ -74,6 +76,8 @@ std::optional<MeshLevel> parseMeshLevel(std::string_view name)
         return MeshLevel::Coarse;
     if (name == "medium")
         return MeshLevel::Medium;
+    if (name == "surface")
+        return MeshLevel::Surface;
     if (name == "fine")
         return MeshLevel::Fine;
     return std::nullopt;
@@ -166,7 +170,7 @@ Settings settingsFromJson(const Json& j)
     if (j.contains("mesh")) {
         const auto level = parseMeshLevel(j.at("mesh").get<std::string>());
         if (!level)
-            throw std::invalid_argument("mesh must be coarse, medium or fine");
+            throw std::invalid_argument("mesh must be coarse, medium, surface or fine");
         s.mesh = *level;
     }
     if (j.contains("iterations"))
@@ -214,12 +218,12 @@ Json settingsSchema()
                     "flowDirection at speed * cos(yaw), and rotating wheels roll with it.")},
         {"mesh",
          {{"type", "string"},
-          {"enum", {"coarse", "medium", "fine"}},
-          {"description", "Mesh resolution. coarse = minutes, fine = much slower but more accurate."}}},
+          {"enum", {"coarse", "medium", "surface", "fine"}},
+          {"description", "Surface refines medium around the body. Check sensitivity before interpreting loads."}}},
         {"iterations",
          {{"type", "integer"},
           {"minimum", 0},
-          {"description", "Maximum solver iterations (0 = preset default: 300/500/800)."}}},
+          {"description", "Maximum solver iterations (0 = preset default: 300/500/500/800)."}}},
         {"ground", {{"type", "boolean"}, {"description", "Add a floor below the geometry."}}},
         {"groundMoving",
          {{"type", "boolean"},

@@ -490,8 +490,12 @@ def ahmed_sweep(job, src, series):
     if series == "ahmed-domain":
         cases = [("medium", 25, scale, "") for scale in (1, 1, 1.5, 2)]
         cases.extend(("medium", 25, 1, probe) for probe in ("long", "omega", "road", "surface", "gap"))
+    elif series == "ahmed-model":
+        cases = [(level, 25, 1, "omega") for level in ("medium", "surface")]
+        cases += [("surface", 25, 1, "long"), ("surface", 25, 1.5, ""), ("surface", 25, 2, "")]
     else:
-        cases = [(level, angle, 1, "") for level in ("coarse", "medium", "fine") for angle in (25, 26)]
+        levels = ("fine",) if series == "ahmed-fine" else ("coarse", "medium", "surface", "medium", "surface")
+        cases = [(level, angle, 1, "") for level in levels for angle in (25, 26)]
     with job.step("openfoam-ahmed"):
         image = wind_image(job, src)
         for level, angle, scale, probe in cases:

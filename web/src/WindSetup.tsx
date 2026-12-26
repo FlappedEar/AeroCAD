@@ -105,10 +105,11 @@ export function WindSetup({ project, part, runs, solver, build }: {
       {floor === "road" && <label className="wide check"><input name="wheels" type="checkbox" checked={wheels}
         onChange={e => setWheels(e.target.checked)} />Rotate detected wheels</label>}
       <label className="wide">Mesh<select name="mesh" value={mesh} onChange={e => setMesh(e.target.value)}>
-        <option value="coarse">Coarse, for a first look</option><option value="medium">Medium</option><option value="fine">Fine</option>
+        <option value="coarse">Coarse, for a first look</option><option value="medium">Medium</option>
+        <option value="surface">Surface</option><option value="fine">Fine</option>
       </select></label>
       <label>Iterations<input name="iterations" type="number" min="1" max="5000" step="1"
-        placeholder={mesh === "fine" ? "800" : mesh === "medium" ? "500" : "300"} /></label>
+        placeholder={mesh === "fine" ? "800" : mesh === "coarse" ? "300" : "500"} /></label>
       <label>Domain scale<input name="scale" type="number" min="1" max="2" step="any" defaultValue="1" required /></label>
       <details className="wide"><summary>Air, turbulence and references</summary>
         <div className="wind-grid">
@@ -124,7 +125,9 @@ export function WindSetup({ project, part, runs, solver, build }: {
       </details>
       <p className="wide muted">Domain scale multiplies the clearances of 3 L upstream, 8 L downstream and 2.5 L on free sides.</p>
       <p className="wide muted">GMK solver limit · 8 GB RAM · 12 hours. {mesh === "fine" ?
-        "Fine can exceed a million cells. Check resources first." : "Refinement cost depends on curvature and gaps."}</p>
+        "Fine can exceed a million cells. Check resources first." : mesh === "surface" ?
+        "Surface halves the target spacing on the body while keeping the Medium tunnel, wake and layer count." :
+        "Refinement cost depends on curvature and gaps."}</p>
     </fieldset>
     <label className="wide">Label<input name="label" maxLength={80} /></label>
   </>;

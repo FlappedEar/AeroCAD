@@ -46,8 +46,9 @@ inline constexpr double kMaxPlausiblePartLength = 50.0;
 /// generated case changes in a way that changes results, so runs stay comparable.
 inline constexpr std::string_view kExternalFlowPreset = "external-flow-v1";
 
-/// Mesh resolution of the preset. Coarse is meant for quick A/B checks on a laptop.
-enum class MeshLevel { Coarse, Medium, Fine };
+/// Surface isolates body refinement at Medium's tunnel spacing. Keep existing
+/// ordinal values for clients that index the original three levels.
+enum class MeshLevel { Coarse, Medium, Fine, Surface };
 
 /// Settings of one run. Everything that changes the result is in here and is written to
 /// the run directory, so any run can be reproduced and two runs can be checked for

@@ -305,7 +305,7 @@ export type MeshCheck = {
 export type RunSettings = {
   speed: number;
   flowDirection: "+X" | "-X" | "+Y" | "-Y";
-  mesh: "coarse" | "medium" | "fine";
+  mesh: "coarse" | "medium" | "surface" | "fine";
   ground: boolean;
   groundMoving: boolean;
   groundHeight?: number;

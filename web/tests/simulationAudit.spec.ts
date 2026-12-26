@@ -123,6 +123,23 @@ test("wind tunnel bounds, provenance, report ownership and context lifetime", as
   await expect(app.getByRole("combobox", { name: "Run B", exact: true })).toBeEnabled();
 });
 
+test("Surface keeps the Medium tunnel when previewed on a real model", async ({ app, server }) => {
+  test.skip(!!server.external, "Public local catalogue only");
+  await createWithScan(app, "Mesh control");
+  await part(app).click();
+  await app.getByRole("button", { name: "Wind tunnel", exact: true }).click();
+  const mesh = app.locator("select[name=mesh]");
+  for (const level of ["medium", "surface"]) {
+    await mesh.selectOption(level);
+    await expect(app.locator("input[name=iterations]")).toHaveAttribute("placeholder", "500");
+    if (level === "surface") await expect(app.getByText(/Surface halves/)).toBeVisible();
+    await app.getByRole("button", { name: "Preview domain" }).click();
+    const dialog = app.getByRole("dialog", { name: "Computational domain" });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  }
+});
+
 test("matching requires an identified compatible build, design and solver", () => {
   const solver = { available: true, openfoam: "v2506", processes: 4 };
   const run = { build: { commit: "current" }, variant: { id: 1, name: "A" },
