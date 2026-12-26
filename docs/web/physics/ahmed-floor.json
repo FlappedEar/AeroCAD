@@ -1,0 +1,1661 @@
+{
+  "job": "20261226T095032-5e0ff9046b",
+  "commit": "051758717f16e0728652e2bf55d09840ecbf0371",
+  "controller": "41d5c188c06fe60ac5f42ac5ed06c90486ec56b253161d83aa69522384728dbf",
+  "series": "ahmed-floor",
+  "tests": {
+    "checkout": "passed",
+    "openfoam-ahmed": "passed"
+  },
+  "status": "passed",
+  "resources": {
+    "peakMemoryBytes": 13271175168,
+    "peakCores": 4.14,
+    "peakDiskGrowth": 545374208,
+    "cpuSeconds": 1324.94,
+    "activeSeconds": 353.33
+  },
+  "seconds": {
+    "checkout": 3.94,
+    "openfoam-ahmed": 349.37
+  },
+  "GMK-AHMED": [
+    {
+      "conditions": {
+        "axes": "drag = along the flow, lift = +Z (model up), side = 90 degrees left of the flow",
+        "baseCellSize": 0.34800000000000003,
+        "characteristicLength": 1.044,
+        "contextHash": "0",
+        "domain": {
+          "max": [
+            8.874,
+            3.1115,
+            2.938
+          ],
+          "min": [
+            -3.654,
+            -2.8045000000000004,
+            -0.194
+          ]
+        },
+        "engine": "v2506",
+        "engineTarget": "v2506",
+        "frame": {
+          "incidence": 0,
+          "origin": [
+            522,
+            0,
+            194
+          ],
+          "quarterTurns": 0,
+          "scale": 0.001,
+          "yaw": 0
+        },
+        "geometryHash": "14471234828485903162",
+        "openfoam": "v2506",
+        "referenceArea": 0.112,
+        "referenceLength": 1.044,
+        "settings": {
+          "density": 1.205,
+          "domainScale": 1,
+          "fixedIterations": true,
+          "flowDirection": "+X",
+          "ground": true,
+          "groundHeight": 0,
+          "groundMoving": false,
+          "incidence": 0,
+          "iterations": 500,
+          "kinematicViscosity": 0.000015,
+          "mesh": "surface",
+          "preset": "external-flow-v1",
+          "processes": 4,
+          "referenceArea": 0.112,
+          "referenceLength": null,
+          "rotatingWheels": false,
+          "speed": 40,
+          "turbulenceIntensity": 0.01,
+          "turbulenceModel": "kOmegaSST",
+          "viscosityRatio": 10,
+          "yaw": 0
+        },
+        "wheels": []
+      },
+      "cost": {
+        "cpu": 230.790863,
+        "diskBytes": 122361369,
+        "elapsed": 61.015254729,
+        "memoryPeakBytes": 494231552
+      },
+      "domain": {
+        "max": [
+          8.874,
+          3.1115,
+          2.938
+        ],
+        "min": [
+          -3.654,
+          -2.8045000000000004,
+          -0.194
+        ]
+      },
+      "domainScale": 1,
+      "layerRows": [
+        "patch faces    layers avg thickness[m]",
+        "                     near-wall overall",
+        "part 20062    2      0.0034    0.00711 ",
+        "Extruding 20039 out of 20062 faces (99.885355%). Removed extrusion at 5 faces.",
+        "Extruding 20028 out of 20062 faces (99.830525%). Removed extrusion at 3 faces.",
+        "Extruding 20025 out of 20062 faces (99.815572%). Removed extrusion at 1 faces.",
+        "Extruding 20025 out of 20062 faces (99.815572%). Removed extrusion at 0 faces.",
+        "patch faces        layers        overall thickness",
+        "              target   mesh     [m]       [%]",
+        "part 20062    2        1.89     0.00651   85.7    "
+      ],
+      "level": "surface",
+      "probe": "profile",
+      "profiles": {
+        "approach": [
+          {
+            "heightMm": 1.0000000000000009,
+            "ux": 35.764426
+          },
+          {
+            "heightMm": 6.000000000000005,
+            "ux": 35.764426
+          },
+          {
+            "heightMm": 11.00000000000001,
+            "ux": 35.764426
+          },
+          {
+            "heightMm": 16.000000000000014,
+            "ux": 35.764426
+          },
+          {
+            "heightMm": 21.000000000000018,
+            "ux": 35.764426
+          },
+          {
+            "heightMm": 25.999999999999996,
+            "ux": 35.764426
+          },
+          {
+            "heightMm": 31,
+            "ux": 35.764426
+          },
+          {
+            "heightMm": 36.00000000000001,
+            "ux": 35.764426
+          },
+          {
+            "heightMm": 41.00000000000001,
+            "ux": 35.764426
+          },
+          {
+            "heightMm": 46.000000000000014,
+            "ux": 35.764426
+          },
+          {
+            "heightMm": 51.000000000000014,
+            "ux": 35.764426
+          },
+          {
+            "heightMm": 55.99999999999999,
+            "ux": 35.764426
+          },
+          {
+            "heightMm": 61,
+            "ux": 35.764426
+          },
+          {
+            "heightMm": 66,
+            "ux": 35.764426
+          },
+          {
+            "heightMm": 71.00000000000001,
+            "ux": 35.764426
+          },
+          {
+            "heightMm": 76.00000000000001,
+            "ux": 35.764426
+          },
+          {
+            "heightMm": 81,
+            "ux": 35.764426
+          },
+          {
+            "heightMm": 86,
+            "ux": 35.764426
+          },
+          {
+            "heightMm": 91.00000000000001,
+            "ux": 36.609247
+          },
+          {
+            "heightMm": 96,
+            "ux": 36.609247
+          },
+          {
+            "heightMm": 101,
+            "ux": 36.609247
+          }
+        ],
+        "gap": [
+          {
+            "heightMm": 1.0000000000000009,
+            "ux": 40.899487
+          },
+          {
+            "heightMm": 3.0000000000000027,
+            "ux": 40.899487
+          },
+          {
+            "heightMm": 5.000000000000004,
+            "ux": 40.899487
+          },
+          {
+            "heightMm": 7.000000000000006,
+            "ux": 40.899487
+          },
+          {
+            "heightMm": 9.000000000000007,
+            "ux": 40.899487
+          },
+          {
+            "heightMm": 11.00000000000001,
+            "ux": 40.899487
+          },
+          {
+            "heightMm": 13.00000000000001,
+            "ux": 40.899487
+          },
+          {
+            "heightMm": 15.000000000000014,
+            "ux": 40.899487
+          },
+          {
+            "heightMm": 17.000000000000014,
+            "ux": 42.516924
+          },
+          {
+            "heightMm": 19.000000000000018,
+            "ux": 42.516924
+          },
+          {
+            "heightMm": 21.000000000000018,
+            "ux": 42.516924
+          },
+          {
+            "heightMm": 22.999999999999993,
+            "ux": 42.516924
+          },
+          {
+            "heightMm": 24.999999999999993,
+            "ux": 43.12913
+          },
+          {
+            "heightMm": 26.999999999999996,
+            "ux": 43.12913
+          },
+          {
+            "heightMm": 28.999999999999996,
+            "ux": 43.12913
+          },
+          {
+            "heightMm": 31,
+            "ux": 43.12913
+          },
+          {
+            "heightMm": 33,
+            "ux": 42.284113
+          },
+          {
+            "heightMm": 35,
+            "ux": 42.284113
+          },
+          {
+            "heightMm": 37.00000000000001,
+            "ux": 42.284113
+          },
+          {
+            "heightMm": 39.00000000000001,
+            "ux": 42.284113
+          },
+          {
+            "heightMm": 41.00000000000001,
+            "ux": 39.59467
+          },
+          {
+            "heightMm": 43.00000000000001,
+            "ux": 39.59467
+          },
+          {
+            "heightMm": 45.000000000000014,
+            "ux": 39.59467
+          },
+          {
+            "heightMm": 47.000000000000014,
+            "ux": 25.450825
+          },
+          {
+            "heightMm": 49.000000000000014,
+            "ux": 25.450825
+          }
+        ]
+      },
+      "quality": {
+        "cdDrift": 6.092306551542427e-7,
+        "cdFluctuation": 0.0000070630586937784455,
+        "cells": 159964,
+        "checks": {
+          "forceStability": "passed",
+          "iterationBudget": "passed",
+          "massBalance": "passed",
+          "mesh": "passed",
+          "residual.Ux": "passed",
+          "residual.Uy": "passed",
+          "residual.Uz": "passed",
+          "residual.k": "passed",
+          "residual.omega": "passed",
+          "residual.p": "passed",
+          "stationarity.Cd": "passed",
+          "stationarity.Cl": "passed",
+          "stationarity.Cs": "passed"
+        },
+        "continuityError": 9.6500805e-7,
+        "failedMeshChecks": 0,
+        "finalResiduals": {
+          "Ux": 9.8444014e-8,
+          "Uy": 0.0000011725161,
+          "Uz": 9.5346129e-7,
+          "k": 8.8909562e-9,
+          "omega": 8.8806757e-9,
+          "p": 9.1409333e-8
+        },
+        "forcesSettled": false,
+        "iterations": 500,
+        "meshOk": true,
+        "solverConverged": false,
+        "stationarity": {
+          "Cd": {
+            "indicator": 0.000001071700000021547,
+            "mean": 0.2987374297,
+            "peak": 0.000001071700000021547,
+            "previous": 0.2987367307899998,
+            "shift": 6.989100002074977e-7
+          },
+          "Cl": {
+            "indicator": 8.173800001842757e-7,
+            "mean": 0.2898218221699999,
+            "peak": 6.901699999284361e-7,
+            "previous": 0.2898210047899997,
+            "shift": 8.173800001842757e-7
+          },
+          "Cs": {
+            "indicator": 7.300237999988655e-7,
+            "mean": 0.0020203101693000007,
+            "peak": 5.971406999991449e-7,
+            "previous": 0.0020210401930999995,
+            "shift": 7.300237999988655e-7
+          }
+        },
+        "status": "ok",
+        "warnings": []
+      },
+      "slant": 25,
+      "summary": {
+        "averaging": "mean over the last 20 % of the iterations",
+        "cd": 0.2987374297,
+        "cl": 0.2898218221699999,
+        "cs": 0.0020203101693000007,
+        "dragN": 32.254082811,
+        "frontLiftN": null,
+        "frontShare": null,
+        "iterationIndicator": {
+          "cd": 0.000001071700000021547,
+          "cl": 8.173800001842757e-7,
+          "cs": 7.300237999988655e-7,
+          "dragN": 0.00011571100000651313,
+          "liftN": 0.00008824700000431562,
+          "momentsNm": [
+            0.000002620441400001672,
+            0.0000268610000002667,
+            0.000015106455999981672
+          ],
+          "pressureDragN": 0.00011536599999573127,
+          "sideN": 0.00007881924999997292,
+          "viscousDragN": 8.789999976777096e-7
+        },
+        "iterations": 500,
+        "liftN": 31.291482496000004,
+        "momentsNm": [
+          -0.005760009831400002,
+          -13.059707692000007,
+          0.05338137654400002
+        ],
+        "pressureDragN": 28.375113765999995,
+        "rearLiftN": null,
+        "sideN": 0.21812884832999987,
+        "spread": {
+          "cd": 0.000001054999999999806,
+          "cl": 6.59499999999813e-7,
+          "cs": 5.066549999999288e-7,
+          "dragN": 0.00011390000000233158,
+          "frontLiftN": null,
+          "liftN": 0.00007124999999952308,
+          "rearLiftN": null,
+          "sideN": 0.00005470250000000343,
+          "wheelDragN": null,
+          "wheelLiftN": null
+        },
+        "viscousDragN": 3.878969041000002,
+        "wheelDragN": null,
+        "wheelLiftN": null
+      },
+      "yPlus": {
+        "ground": {
+          "max": 11899.4982,
+          "mean": 2373.90369,
+          "min": 366.809156,
+          "step": 500
+        },
+        "part": {
+          "max": 493.382388,
+          "mean": 151.169168,
+          "min": 7.98358043,
+          "step": 500
+        }
+      }
+    },
+    {
+      "conditions": {
+        "axes": "drag = along the flow, lift = +Z (model up), side = 90 degrees left of the flow",
+        "baseCellSize": 0.34800000000000003,
+        "characteristicLength": 1.044,
+        "contextHash": "0",
+        "domain": {
+          "max": [
+            8.874,
+            3.1115,
+            2.938
+          ],
+          "min": [
+            -3.654,
+            -2.8045000000000004,
+            -0.194
+          ]
+        },
+        "engine": "v2506",
+        "engineTarget": "v2506",
+        "frame": {
+          "incidence": 0,
+          "origin": [
+            522,
+            0,
+            194
+          ],
+          "quarterTurns": 0,
+          "scale": 0.001,
+          "yaw": 0
+        },
+        "geometryHash": "14471234828485903162",
+        "openfoam": "v2506",
+        "referenceArea": 0.112,
+        "referenceLength": 1.044,
+        "settings": {
+          "density": 1.205,
+          "domainScale": 1,
+          "fixedIterations": true,
+          "flowDirection": "+X",
+          "ground": true,
+          "groundHeight": 0,
+          "groundMoving": false,
+          "incidence": 0,
+          "iterations": 500,
+          "kinematicViscosity": 0.000015,
+          "mesh": "surface",
+          "preset": "external-flow-v1",
+          "processes": 4,
+          "referenceArea": 0.112,
+          "referenceLength": null,
+          "rotatingWheels": false,
+          "speed": 40,
+          "turbulenceIntensity": 0.01,
+          "turbulenceModel": "kOmegaSST",
+          "viscosityRatio": 10,
+          "yaw": 0
+        },
+        "wheels": []
+      },
+      "cost": {
+        "cpu": 247.189402,
+        "diskBytes": 131179462,
+        "elapsed": 65.015691662,
+        "memoryPeakBytes": 510476288
+      },
+      "domain": {
+        "max": [
+          8.874,
+          3.1115,
+          2.938
+        ],
+        "min": [
+          -3.654,
+          -2.8045000000000004,
+          -0.194
+        ]
+      },
+      "domainScale": 1,
+      "layerRows": [
+        "patch  faces    layers avg thickness[m]",
+        "                       near-wall overall",
+        "ground 4146     4      0.0222    0.119   ",
+        "part   20062    2      0.0034    0.00711 ",
+        "Extruding 24186 out of 24208 faces (99.909121%). Removed extrusion at 5 faces.",
+        "Extruding 24173 out of 24208 faces (99.85542%). Removed extrusion at 4 faces.",
+        "Extruding 24173 out of 24208 faces (99.85542%). Removed extrusion at 0 faces.",
+        "patch  faces        layers        overall thickness",
+        "                target   mesh     [m]       [%]",
+        "ground 4146     4        4        0.102     66.2    ",
+        "part   20062    2        1.89     0.00599   80.5    "
+      ],
+      "level": "surface",
+      "probe": "floor",
+      "profiles": {
+        "approach": [
+          {
+            "heightMm": 1.0000000000000009,
+            "ux": 35.1324
+          },
+          {
+            "heightMm": 6.000000000000005,
+            "ux": 35.1324
+          },
+          {
+            "heightMm": 11.00000000000001,
+            "ux": 35.1324
+          },
+          {
+            "heightMm": 16.000000000000014,
+            "ux": 35.1324
+          },
+          {
+            "heightMm": 21.000000000000018,
+            "ux": 35.806342
+          },
+          {
+            "heightMm": 25.999999999999996,
+            "ux": 35.806342
+          },
+          {
+            "heightMm": 31,
+            "ux": 35.806342
+          },
+          {
+            "heightMm": 36.00000000000001,
+            "ux": 35.806342
+          },
+          {
+            "heightMm": 41.00000000000001,
+            "ux": 36.167729
+          },
+          {
+            "heightMm": 46.000000000000014,
+            "ux": 36.167729
+          },
+          {
+            "heightMm": 51.000000000000014,
+            "ux": 36.167729
+          },
+          {
+            "heightMm": 55.99999999999999,
+            "ux": 36.167729
+          },
+          {
+            "heightMm": 61,
+            "ux": 36.167729
+          },
+          {
+            "heightMm": 66,
+            "ux": 36.382299
+          },
+          {
+            "heightMm": 71.00000000000001,
+            "ux": 36.382299
+          },
+          {
+            "heightMm": 76.00000000000001,
+            "ux": 36.382299
+          },
+          {
+            "heightMm": 81,
+            "ux": 36.382299
+          },
+          {
+            "heightMm": 86,
+            "ux": 36.382299
+          },
+          {
+            "heightMm": 91.00000000000001,
+            "ux": 36.500627
+          },
+          {
+            "heightMm": 96,
+            "ux": 36.500627
+          },
+          {
+            "heightMm": 101,
+            "ux": 36.500627
+          }
+        ],
+        "gap": [
+          {
+            "heightMm": 1.0000000000000009,
+            "ux": 29.798785
+          },
+          {
+            "heightMm": 3.0000000000000027,
+            "ux": 29.798785
+          },
+          {
+            "heightMm": 5.000000000000004,
+            "ux": 38.18607
+          },
+          {
+            "heightMm": 7.000000000000006,
+            "ux": 38.18607
+          },
+          {
+            "heightMm": 9.000000000000007,
+            "ux": 41.846587
+          },
+          {
+            "heightMm": 11.00000000000001,
+            "ux": 41.846587
+          },
+          {
+            "heightMm": 13.00000000000001,
+            "ux": 42.813093
+          },
+          {
+            "heightMm": 15.000000000000014,
+            "ux": 42.813093
+          },
+          {
+            "heightMm": 17.000000000000014,
+            "ux": 42.813093
+          },
+          {
+            "heightMm": 19.000000000000018,
+            "ux": 43.032359
+          },
+          {
+            "heightMm": 21.000000000000018,
+            "ux": 43.032359
+          },
+          {
+            "heightMm": 22.999999999999993,
+            "ux": 43.032359
+          },
+          {
+            "heightMm": 24.999999999999993,
+            "ux": 43.099875
+          },
+          {
+            "heightMm": 26.999999999999996,
+            "ux": 43.099875
+          },
+          {
+            "heightMm": 28.999999999999996,
+            "ux": 42.954326
+          },
+          {
+            "heightMm": 31,
+            "ux": 42.954326
+          },
+          {
+            "heightMm": 33,
+            "ux": 42.954326
+          },
+          {
+            "heightMm": 35,
+            "ux": 42.954326
+          },
+          {
+            "heightMm": 37.00000000000001,
+            "ux": 42.954326
+          },
+          {
+            "heightMm": 39.00000000000001,
+            "ux": 40.445213
+          },
+          {
+            "heightMm": 41.00000000000001,
+            "ux": 40.445213
+          },
+          {
+            "heightMm": 43.00000000000001,
+            "ux": 40.445213
+          },
+          {
+            "heightMm": 45.000000000000014,
+            "ux": 32.354566
+          },
+          {
+            "heightMm": 47.000000000000014,
+            "ux": 32.354566
+          },
+          {
+            "heightMm": 49.000000000000014,
+            "ux": 23.416012
+          }
+        ]
+      },
+      "quality": {
+        "cdDrift": 1.4867974596382583e-7,
+        "cdFluctuation": 5.819365615865788e-7,
+        "cells": 176524,
+        "checks": {
+          "forceStability": "passed",
+          "iterationBudget": "passed",
+          "massBalance": "passed",
+          "mesh": "passed",
+          "residual.Ux": "passed",
+          "residual.Uy": "passed",
+          "residual.Uz": "passed",
+          "residual.k": "passed",
+          "residual.omega": "passed",
+          "residual.p": "passed",
+          "stationarity.Cd": "passed",
+          "stationarity.Cl": "passed",
+          "stationarity.Cs": "passed"
+        },
+        "continuityError": 3.7474138e-7,
+        "failedMeshChecks": 0,
+        "finalResiduals": {
+          "Ux": 3.051148e-7,
+          "Uy": 0.000001638774,
+          "Uz": 0.0000026970312,
+          "k": 9.6156475e-9,
+          "omega": 9.5609792e-9,
+          "p": 3.2311391e-7
+        },
+        "forcesSettled": false,
+        "iterations": 500,
+        "meshOk": true,
+        "solverConverged": false,
+        "stationarity": {
+          "Cd": {
+            "indicator": 1.0017999990674653e-7,
+            "mean": 0.2972832631799999,
+            "peak": 1.0017999990674653e-7,
+            "previous": 0.29728334662,
+            "shift": 8.344000007598495e-8
+          },
+          "Cl": {
+            "indicator": 0.00000262014000002031,
+            "mean": 0.29911087520999996,
+            "peak": 4.907900000294951e-7,
+            "previous": 0.29911349535,
+            "shift": 0.00000262014000002031
+          },
+          "Cs": {
+            "indicator": 0.0000023478765000003836,
+            "mean": -0.0020386481815999995,
+            "peak": 5.10698400000599e-7,
+            "previous": -0.0020409960581,
+            "shift": 0.0000023478765000003836
+          }
+        },
+        "status": "ok",
+        "warnings": []
+      },
+      "slant": 25,
+      "summary": {
+        "averaging": "mean over the last 20 % of the iterations",
+        "cd": 0.2972832631799999,
+        "cl": 0.29911087520999996,
+        "cs": -0.0020386481815999995,
+        "dragN": 32.09707936100001,
+        "frontLiftN": null,
+        "frontShare": null,
+        "iterationIndicator": {
+          "cd": 1.0017999990674653e-7,
+          "cl": 0.00000262014000002031,
+          "cs": 0.0000023478765000003836,
+          "dragN": 0.000010861000014017463,
+          "liftN": 0.0002828930000120522,
+          "momentsNm": [
+            0.000006918061000012188,
+            0.00008717899999943768,
+            0.00000963813599999877
+          ],
+          "pressureDragN": 0.000010707000001275446,
+          "sideN": 0.00025349555000001023,
+          "viscousDragN": 0.00000452890000168793
+        },
+        "iterations": 500,
+        "liftN": 32.294402977,
+        "momentsNm": [
+          -0.016172440786999996,
+          -13.091240850000004,
+          -0.020468167835999997
+        ],
+        "pressureDragN": 28.203446607,
+        "rearLiftN": null,
+        "sideN": -0.22010876688,
+        "spread": {
+          "cd": 8.649999999610358e-8,
+          "cl": 4.204999999868342e-7,
+          "cs": 4.078600000000446e-7,
+          "dragN": 0.000009399999999715192,
+          "frontLiftN": null,
+          "liftN": 0.00004539999999764177,
+          "rearLiftN": null,
+          "sideN": 0.00004403549999999756,
+          "wheelDragN": null,
+          "wheelLiftN": null
+        },
+        "viscousDragN": 3.893632755099999,
+        "wheelDragN": null,
+        "wheelLiftN": null
+      },
+      "yPlus": {
+        "ground": {
+          "max": 4456.05527,
+          "mean": 778.331049,
+          "min": 81.6374663,
+          "step": 500
+        },
+        "part": {
+          "max": 442.832119,
+          "mean": 138.848503,
+          "min": 8.11445904,
+          "step": 500
+        }
+      }
+    },
+    {
+      "conditions": {
+        "axes": "drag = along the flow, lift = +Z (model up), side = 90 degrees left of the flow",
+        "baseCellSize": 0.34800000000000003,
+        "characteristicLength": 1.044,
+        "contextHash": "0",
+        "domain": {
+          "max": [
+            8.874,
+            3.1115,
+            2.938
+          ],
+          "min": [
+            -3.654,
+            -2.8045000000000004,
+            -0.194
+          ]
+        },
+        "engine": "v2506",
+        "engineTarget": "v2506",
+        "frame": {
+          "incidence": 0,
+          "origin": [
+            522,
+            0,
+            194
+          ],
+          "quarterTurns": 0,
+          "scale": 0.001,
+          "yaw": 0
+        },
+        "geometryHash": "14471234828485903162",
+        "openfoam": "v2506",
+        "referenceArea": 0.112,
+        "referenceLength": 1.044,
+        "settings": {
+          "density": 1.205,
+          "domainScale": 1,
+          "fixedIterations": true,
+          "flowDirection": "+X",
+          "ground": true,
+          "groundHeight": 0,
+          "groundMoving": false,
+          "incidence": 0,
+          "iterations": 500,
+          "kinematicViscosity": 0.000015,
+          "mesh": "surface",
+          "preset": "external-flow-v1",
+          "processes": 4,
+          "referenceArea": 0.112,
+          "referenceLength": null,
+          "rotatingWheels": false,
+          "speed": 40,
+          "turbulenceIntensity": 0.01,
+          "turbulenceModel": "kOmegaSST",
+          "viscosityRatio": 10,
+          "yaw": 0
+        },
+        "wheels": []
+      },
+      "cost": {
+        "cpu": 347.843806,
+        "diskBytes": 144413740,
+        "elapsed": 90.021529546,
+        "memoryPeakBytes": 602771456
+      },
+      "domain": {
+        "max": [
+          8.874,
+          3.1115,
+          2.938
+        ],
+        "min": [
+          -3.654,
+          -2.8045000000000004,
+          -0.194
+        ]
+      },
+      "domainScale": 1,
+      "layerRows": [
+        "patch faces    layers avg thickness[m]",
+        "                     near-wall overall",
+        "part 20062    2      0.0034    0.00711 ",
+        "Extruding 20039 out of 20062 faces (99.885355%). Removed extrusion at 5 faces.",
+        "Extruding 20028 out of 20062 faces (99.830525%). Removed extrusion at 3 faces.",
+        "Extruding 20025 out of 20062 faces (99.815572%). Removed extrusion at 1 faces.",
+        "Extruding 20025 out of 20062 faces (99.815572%). Removed extrusion at 0 faces.",
+        "patch faces        layers        overall thickness",
+        "              target   mesh     [m]       [%]",
+        "part 20062    2        1.89     0.00651   85.7    "
+      ],
+      "level": "surface",
+      "probe": "passage",
+      "profiles": {
+        "approach": [
+          {
+            "heightMm": 1.0000000000000009,
+            "ux": 34.475144
+          },
+          {
+            "heightMm": 6.000000000000005,
+            "ux": 34.475144
+          },
+          {
+            "heightMm": 11.00000000000001,
+            "ux": 36.154658
+          },
+          {
+            "heightMm": 16.000000000000014,
+            "ux": 36.154658
+          },
+          {
+            "heightMm": 21.000000000000018,
+            "ux": 36.411324
+          },
+          {
+            "heightMm": 25.999999999999996,
+            "ux": 36.411324
+          },
+          {
+            "heightMm": 31,
+            "ux": 36.411324
+          },
+          {
+            "heightMm": 36.00000000000001,
+            "ux": 36.471598
+          },
+          {
+            "heightMm": 41.00000000000001,
+            "ux": 36.471598
+          },
+          {
+            "heightMm": 46.000000000000014,
+            "ux": 36.52274
+          },
+          {
+            "heightMm": 51.000000000000014,
+            "ux": 36.52274
+          },
+          {
+            "heightMm": 55.99999999999999,
+            "ux": 36.55712
+          },
+          {
+            "heightMm": 61,
+            "ux": 36.55712
+          },
+          {
+            "heightMm": 66,
+            "ux": 36.659806
+          },
+          {
+            "heightMm": 71.00000000000001,
+            "ux": 36.659806
+          },
+          {
+            "heightMm": 76.00000000000001,
+            "ux": 36.659806
+          },
+          {
+            "heightMm": 81,
+            "ux": 36.659806
+          },
+          {
+            "heightMm": 86,
+            "ux": 36.712184
+          },
+          {
+            "heightMm": 91.00000000000001,
+            "ux": 36.712184
+          },
+          {
+            "heightMm": 96,
+            "ux": 36.712184
+          },
+          {
+            "heightMm": 101,
+            "ux": 36.712184
+          }
+        ],
+        "gap": [
+          {
+            "heightMm": 1.0000000000000009,
+            "ux": 37.307085
+          },
+          {
+            "heightMm": 3.0000000000000027,
+            "ux": 37.307085
+          },
+          {
+            "heightMm": 5.000000000000004,
+            "ux": 37.307085
+          },
+          {
+            "heightMm": 7.000000000000006,
+            "ux": 37.307085
+          },
+          {
+            "heightMm": 9.000000000000007,
+            "ux": 42.175409
+          },
+          {
+            "heightMm": 11.00000000000001,
+            "ux": 42.175409
+          },
+          {
+            "heightMm": 13.00000000000001,
+            "ux": 42.175409
+          },
+          {
+            "heightMm": 15.000000000000014,
+            "ux": 42.175409
+          },
+          {
+            "heightMm": 17.000000000000014,
+            "ux": 43.236988
+          },
+          {
+            "heightMm": 19.000000000000018,
+            "ux": 43.236988
+          },
+          {
+            "heightMm": 21.000000000000018,
+            "ux": 43.236988
+          },
+          {
+            "heightMm": 22.999999999999993,
+            "ux": 43.236988
+          },
+          {
+            "heightMm": 24.999999999999993,
+            "ux": 43.249436
+          },
+          {
+            "heightMm": 26.999999999999996,
+            "ux": 43.249436
+          },
+          {
+            "heightMm": 28.999999999999996,
+            "ux": 43.249436
+          },
+          {
+            "heightMm": 31,
+            "ux": 43.249436
+          },
+          {
+            "heightMm": 33,
+            "ux": 42.054222
+          },
+          {
+            "heightMm": 35,
+            "ux": 42.054222
+          },
+          {
+            "heightMm": 37.00000000000001,
+            "ux": 42.054222
+          },
+          {
+            "heightMm": 39.00000000000001,
+            "ux": 42.054222
+          },
+          {
+            "heightMm": 41.00000000000001,
+            "ux": 38.76797
+          },
+          {
+            "heightMm": 43.00000000000001,
+            "ux": 38.76797
+          },
+          {
+            "heightMm": 45.000000000000014,
+            "ux": 38.76797
+          },
+          {
+            "heightMm": 47.000000000000014,
+            "ux": 24.072086
+          },
+          {
+            "heightMm": 49.000000000000014,
+            "ux": 24.072086
+          }
+        ]
+      },
+      "quality": {
+        "cdDrift": 3.174346680459855e-7,
+        "cdFluctuation": 0.000003864813890037317,
+        "cells": 225239,
+        "checks": {
+          "forceStability": "passed",
+          "iterationBudget": "passed",
+          "massBalance": "passed",
+          "mesh": "passed",
+          "residual.Ux": "passed",
+          "residual.Uy": "passed",
+          "residual.Uz": "passed",
+          "residual.k": "passed",
+          "residual.omega": "passed",
+          "residual.p": "passed",
+          "stationarity.Cd": "passed",
+          "stationarity.Cl": "passed",
+          "stationarity.Cs": "passed"
+        },
+        "continuityError": 1.2864158e-7,
+        "failedMeshChecks": 0,
+        "finalResiduals": {
+          "Ux": 2.2400326e-7,
+          "Uy": 7.4274008e-7,
+          "Uz": 6.1372429e-7,
+          "k": 1.6311129e-8,
+          "omega": 8.2290246e-9,
+          "p": 1.0300701e-7
+        },
+        "forcesSettled": false,
+        "iterations": 500,
+        "meshOk": true,
+        "solverConverged": false,
+        "stationarity": {
+          "Cd": {
+            "indicator": 6.326099999398593e-7,
+            "mean": 0.2885003086099999,
+            "peak": 6.326099999398593e-7,
+            "previous": 0.28850030326000003,
+            "shift": 5.3499998875494725e-9
+          },
+          "Cl": {
+            "indicator": 4.67810000182034e-7,
+            "mean": 0.29466315281000016,
+            "peak": 4.67810000182034e-7,
+            "previous": 0.29466327051,
+            "shift": 1.1769999985755675e-7
+          },
+          "Cs": {
+            "indicator": 7.302264999999638e-8,
+            "mean": 0.00046870213965,
+            "peak": 7.302264999999638e-8,
+            "previous": 0.00046869377432,
+            "shift": 8.365329999993239e-9
+          }
+        },
+        "status": "ok",
+        "warnings": []
+      },
+      "slant": 25,
+      "summary": {
+        "averaging": "mean over the last 20 % of the iterations",
+        "cd": 0.2885003086099999,
+        "cl": 0.29466315281000016,
+        "cs": 0.00046870213965,
+        "dragN": 31.148801313,
+        "frontLiftN": null,
+        "frontShare": null,
+        "iterationIndicator": {
+          "cd": 6.326099999398593e-7,
+          "cl": 4.67810000182034e-7,
+          "cs": 7.302264999999638e-8,
+          "dragN": 0.0000683129999998755,
+          "liftN": 0.00005048599998502823,
+          "momentsNm": [
+            8.566107000001523e-7,
+            0.000021776000005857554,
+            0.000003560348600000103
+          ],
+          "pressureDragN": 0.00006781800000155158,
+          "sideN": 0.00000788411200000616,
+          "viscousDragN": 7.862999993335507e-7
+        },
+        "iterations": 500,
+        "liftN": 31.814191285999986,
+        "momentsNm": [
+          -0.0035264036493,
+          -13.317018076000005,
+          0.0062451705686
+        ],
+        "pressureDragN": 27.319898918,
+        "rearLiftN": null,
+        "sideN": 0.05060483261200001,
+        "spread": {
+          "cd": 5.574999999979902e-7,
+          "cl": 4.620000000066238e-7,
+          "cs": 6.495450000001263e-8,
+          "dragN": 0.000060200000000065756,
+          "frontLiftN": null,
+          "liftN": 0.00004984999999990691,
+          "rearLiftN": null,
+          "sideN": 0.000007013049999997356,
+          "wheelDragN": null,
+          "wheelLiftN": null
+        },
+        "viscousDragN": 3.828902403700001,
+        "wheelDragN": null,
+        "wheelLiftN": null
+      },
+      "yPlus": {
+        "ground": {
+          "max": 12205.7583,
+          "mean": 1017.07874,
+          "min": 311.146334,
+          "step": 500
+        },
+        "part": {
+          "max": 480.4631,
+          "mean": 150.569882,
+          "min": 7.98185779,
+          "step": 500
+        }
+      }
+    },
+    {
+      "conditions": {
+        "axes": "drag = along the flow, lift = +Z (model up), side = 90 degrees left of the flow",
+        "baseCellSize": 0.34800000000000003,
+        "characteristicLength": 1.044,
+        "contextHash": "0",
+        "domain": {
+          "max": [
+            8.874,
+            3.1115,
+            2.938
+          ],
+          "min": [
+            -3.654,
+            -2.8045000000000004,
+            -0.194
+          ]
+        },
+        "engine": "v2506",
+        "engineTarget": "v2506",
+        "frame": {
+          "incidence": 0,
+          "origin": [
+            522,
+            0,
+            194
+          ],
+          "quarterTurns": 0,
+          "scale": 0.001,
+          "yaw": 0
+        },
+        "geometryHash": "14471234828485903162",
+        "openfoam": "v2506",
+        "referenceArea": 0.112,
+        "referenceLength": 1.044,
+        "settings": {
+          "density": 1.205,
+          "domainScale": 1,
+          "fixedIterations": true,
+          "flowDirection": "+X",
+          "ground": true,
+          "groundHeight": 0,
+          "groundMoving": false,
+          "incidence": 0,
+          "iterations": 500,
+          "kinematicViscosity": 0.000015,
+          "mesh": "surface",
+          "preset": "external-flow-v1",
+          "processes": 4,
+          "referenceArea": 0.112,
+          "referenceLength": null,
+          "rotatingWheels": false,
+          "speed": 40,
+          "turbulenceIntensity": 0.01,
+          "turbulenceModel": "kOmegaSST",
+          "viscosityRatio": 10,
+          "yaw": 0
+        },
+        "wheels": []
+      },
+      "cost": {
+        "cpu": 485.99580399999996,
+        "diskBytes": 175865772,
+        "elapsed": 125.025783608,
+        "memoryPeakBytes": 714551296
+      },
+      "domain": {
+        "max": [
+          8.874,
+          3.1115,
+          2.938
+        ],
+        "min": [
+          -3.654,
+          -2.8045000000000004,
+          -0.194
+        ]
+      },
+      "domainScale": 1,
+      "layerRows": [
+        "patch  faces    layers avg thickness[m]",
+        "                       near-wall overall",
+        "ground 15255    4      0.00845   0.0454  ",
+        "part   20062    2      0.0034    0.00711 ",
+        "Extruding 35295 out of 35317 faces (99.937707%). Removed extrusion at 5 faces.",
+        "Extruding 35282 out of 35317 faces (99.900898%). Removed extrusion at 4 faces.",
+        "Extruding 35282 out of 35317 faces (99.900898%). Removed extrusion at 0 faces.",
+        "patch  faces        layers        overall thickness",
+        "                target   mesh     [m]       [%]",
+        "ground 15255    4        4        0.0384    82.5    ",
+        "part   20062    2        1.89     0.00598   80.4    "
+      ],
+      "level": "surface",
+      "probe": "combined",
+      "profiles": {
+        "approach": [
+          {
+            "heightMm": 1.0000000000000009,
+            "ux": 25.613882
+          },
+          {
+            "heightMm": 6.000000000000005,
+            "ux": 31.634672
+          },
+          {
+            "heightMm": 11.00000000000001,
+            "ux": 34.456242
+          },
+          {
+            "heightMm": 16.000000000000014,
+            "ux": 35.543087
+          },
+          {
+            "heightMm": 21.000000000000018,
+            "ux": 36.089331
+          },
+          {
+            "heightMm": 25.999999999999996,
+            "ux": 36.089331
+          },
+          {
+            "heightMm": 31,
+            "ux": 36.256704
+          },
+          {
+            "heightMm": 36.00000000000001,
+            "ux": 36.256704
+          },
+          {
+            "heightMm": 41.00000000000001,
+            "ux": 36.388701
+          },
+          {
+            "heightMm": 46.000000000000014,
+            "ux": 36.388701
+          },
+          {
+            "heightMm": 51.000000000000014,
+            "ux": 36.44251
+          },
+          {
+            "heightMm": 55.99999999999999,
+            "ux": 36.44251
+          },
+          {
+            "heightMm": 61,
+            "ux": 36.519249
+          },
+          {
+            "heightMm": 66,
+            "ux": 36.519249
+          },
+          {
+            "heightMm": 71.00000000000001,
+            "ux": 36.56498
+          },
+          {
+            "heightMm": 76.00000000000001,
+            "ux": 36.56498
+          },
+          {
+            "heightMm": 81,
+            "ux": 36.674302
+          },
+          {
+            "heightMm": 86,
+            "ux": 36.674302
+          },
+          {
+            "heightMm": 91.00000000000001,
+            "ux": 36.674302
+          },
+          {
+            "heightMm": 96,
+            "ux": 36.674302
+          },
+          {
+            "heightMm": 101,
+            "ux": 36.736861
+          }
+        ],
+        "gap": [
+          {
+            "heightMm": 1.0000000000000009,
+            "ux": 26.196067
+          },
+          {
+            "heightMm": 3.0000000000000027,
+            "ux": 32.545296
+          },
+          {
+            "heightMm": 5.000000000000004,
+            "ux": 36.431695
+          },
+          {
+            "heightMm": 7.000000000000006,
+            "ux": 39.759757
+          },
+          {
+            "heightMm": 9.000000000000007,
+            "ux": 42.606753
+          },
+          {
+            "heightMm": 11.00000000000001,
+            "ux": 42.606753
+          },
+          {
+            "heightMm": 13.00000000000001,
+            "ux": 42.606753
+          },
+          {
+            "heightMm": 15.000000000000014,
+            "ux": 42.606753
+          },
+          {
+            "heightMm": 17.000000000000014,
+            "ux": 43.292209
+          },
+          {
+            "heightMm": 19.000000000000018,
+            "ux": 43.292209
+          },
+          {
+            "heightMm": 21.000000000000018,
+            "ux": 43.292209
+          },
+          {
+            "heightMm": 22.999999999999993,
+            "ux": 43.398335
+          },
+          {
+            "heightMm": 24.999999999999993,
+            "ux": 43.398335
+          },
+          {
+            "heightMm": 26.999999999999996,
+            "ux": 43.398335
+          },
+          {
+            "heightMm": 28.999999999999996,
+            "ux": 43.055516
+          },
+          {
+            "heightMm": 31,
+            "ux": 43.055516
+          },
+          {
+            "heightMm": 33,
+            "ux": 43.055516
+          },
+          {
+            "heightMm": 35,
+            "ux": 43.055516
+          },
+          {
+            "heightMm": 37.00000000000001,
+            "ux": 43.055516
+          },
+          {
+            "heightMm": 39.00000000000001,
+            "ux": 40.293286
+          },
+          {
+            "heightMm": 41.00000000000001,
+            "ux": 40.293286
+          },
+          {
+            "heightMm": 43.00000000000001,
+            "ux": 40.293286
+          },
+          {
+            "heightMm": 45.000000000000014,
+            "ux": 32.206533
+          },
+          {
+            "heightMm": 47.000000000000014,
+            "ux": 32.206533
+          },
+          {
+            "heightMm": 49.000000000000014,
+            "ux": 22.195699
+          }
+        ]
+      },
+      "quality": {
+        "cdDrift": 0.00032028353084314313,
+        "cdFluctuation": 0.011158938743525373,
+        "cells": 286361,
+        "checks": {
+          "forceStability": "passed",
+          "iterationBudget": "passed",
+          "massBalance": "passed",
+          "mesh": "passed",
+          "residual.Ux": "failed",
+          "residual.Uy": "failed",
+          "residual.Uz": "failed",
+          "residual.k": "failed",
+          "residual.omega": "passed",
+          "residual.p": "failed",
+          "stationarity.Cd": "passed",
+          "stationarity.Cl": "failed",
+          "stationarity.Cs": "passed"
+        },
+        "continuityError": 0.000015031138,
+        "failedMeshChecks": 0,
+        "finalResiduals": {
+          "Ux": 0.0001384133,
+          "Uy": 0.0013838495,
+          "Uz": 0.0013800661,
+          "k": 0.000058771963,
+          "omega": 0.0000037190126,
+          "p": 0.00026158302
+        },
+        "forcesSettled": false,
+        "iterations": 500,
+        "meshOk": true,
+        "solverConverged": false,
+        "stationarity": {
+          "Cd": {
+            "indicator": 0.0016335932000001163,
+            "mean": 0.2909649452000001,
+            "peak": 0.0016335932000001163,
+            "previous": 0.29098140133,
+            "shift": 0.000016456129999897762
+          },
+          "Cl": {
+            "indicator": 0.007491314519999959,
+            "mean": 0.30856028451999995,
+            "peak": 0.007491314519999959,
+            "previous": 0.3084525203299999,
+            "shift": 0.0001077641900000259
+          },
+          "Cs": {
+            "indicator": 0.00005566216372999993,
+            "mean": 0.00035809889172999995,
+            "peak": 0.00005566216372999993,
+            "previous": 0.00035550845209999995,
+            "shift": 0.0000025904396300000074
+          }
+        },
+        "status": "warning",
+        "warnings": [
+          "Ux: residual has not reached the preset target 1e-5",
+          "Uy: residual has not reached the preset target 1e-5",
+          "Uz: residual has not reached the preset target 1e-5",
+          "p: residual has not reached the preset target 1e-4",
+          "k: residual has not reached the preset target 1e-5",
+          "Cl: large excursion about the final mean. Inspect the trace."
+        ]
+      },
+      "slant": 25,
+      "summary": {
+        "averaging": "mean over the last 20 % of the iterations",
+        "cd": 0.2909649452000001,
+        "cl": 0.30856028451999995,
+        "cs": 0.00035809889172999995,
+        "dragN": 31.414903208000005,
+        "frontLiftN": null,
+        "frontShare": null,
+        "iterationIndicator": {
+          "cd": 0.0016335932000001163,
+          "cl": 0.007491314519999959,
+          "cs": 0.00005566216372999993,
+          "dragN": 0.17637580800000663,
+          "liftN": 0.8088222940000094,
+          "momentsNm": [
+            0.0010442092140000008,
+            0.2702195040000017,
+            0.0013661690833999974
+          ],
+          "pressureDragN": 0.17687718900000604,
+          "sideN": 0.0060097325409999985,
+          "viscousDragN": 0.0005256448999997332
+        },
+        "iterations": 500,
+        "liftN": 33.31463679400001,
+        "momentsNm": [
+          -0.004660090705999999,
+          -13.558056304,
+          -0.0060410790433999976
+        ],
+        "pressureDragN": 27.619509989000004,
+        "rearLiftN": null,
+        "sideN": 0.038663221141,
+        "spread": {
+          "cd": 0.001623430000000009,
+          "cl": 0.007421039500000004,
+          "cs": 0.0000534253485,
+          "dragN": 0.175278500000001,
+          "frontLiftN": null,
+          "liftN": 0.8012347999999996,
+          "rearLiftN": null,
+          "sideN": 0.0057682280499999974,
+          "wheelDragN": null,
+          "wheelLiftN": null
+        },
+        "viscousDragN": 3.7953932151000003,
+        "wheelDragN": null,
+        "wheelLiftN": null
+      },
+      "yPlus": {
+        "ground": {
+          "max": 4456.59044,
+          "mean": 314.272619,
+          "min": 63.7206338,
+          "step": 500
+        },
+        "part": {
+          "max": 409.034411,
+          "mean": 137.056379,
+          "min": 7.97045347,
+          "step": 500
+        }
+      }
+    }
+  ]
+}
