@@ -477,10 +477,13 @@ RUN --mount=type=bind,from=occt,source=/packages,target=/packages \
 
 def study(job, src):
     """Repeat the two public references without a release image or a staging project."""
-    import gzip
-    import io
-    import zipfile
+    series = job.state.get("series") or "baseline"
+    if series == "baseline":
+        ahmed_study(job, src)
+    naca_study(job, src, series)
 
+
+def ahmed_study(job, src):
     with job.step("openfoam-ahmed"):
         image = wind_image(job, src)
         for levels, scale in (("coarse,medium,medium", "1"), ("medium", "1.5")):
@@ -496,6 +499,13 @@ def study(job, src):
             for levels, probe in probes:
                 run(*job.container(image, "env", "AEROCAD_VALIDATION_MESH=" + levels,
                                    "AEROCAD_VALIDATION_PROBE=" + probe, "/usr/bin/test_cfd_validation", "[validation]"))
+
+
+def naca_study(job, src, series):
+    import gzip
+    import io
+    import zipfile
+
     with job.step("naca-grids"):
         # Only the three fixed files are used. No archive paths become host paths.
         url = "https://www.nasa.gov/wp-content/uploads/2026/02/naca0012-grids.zip"
@@ -542,7 +552,12 @@ ENTRYPOINT ["/bin/bash","-c"]
             fixed = "--fixed-steps --steps 3200"
             cases.extend([("225-65", 10.12, fixed + " --reynolds 5950000"),
                           ("113-33", 10.12, fixed), ("449-129", 10.12, fixed)])
+        if series == "naca-axis":
+            fixed = "--fixed-steps --steps 3200"
+            cases = [("225-65", 10.12, fixed + " --trim " + str(trim)) for trim in (4, 8, 0)]
+            cases += [("449-129", 10.12, fixed + " --stride-j 2")]
         for size, angle, options in cases:
+            print("GMK-NACA-INPUT", size, angle, options, flush=True)
             path = job.work / ("n0012_" + size + ".p2dfmt")
             # A reference sample can miss convergence. naca.py records it as such.
             run("docker", "run", "--rm", "--label", "aerolab=" + job.key, "--network", "none",

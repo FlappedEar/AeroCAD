@@ -119,6 +119,7 @@ class Job:
             jobs=args.jobs,
             compileOcct=args.compile_occt,
             mode=args.command,
+            series=getattr(args, "series", None),
             previous=args.previous,
             controller=SELF.name,
             status="queued",
@@ -617,6 +618,8 @@ def cli():
         cmd.add_argument("commit")
         cmd.add_argument("--jobs", type=int, choices=range(1, 9), default=5)
         cmd.add_argument("--previous")
+        if name == "study":
+            cmd.add_argument("--series", choices=("baseline", "naca-axis"), default="baseline")
         cmd.add_argument(
             "--compile-occt", action="store_true", help="rebuild pinned OCCT from Ubuntu sources"
         )

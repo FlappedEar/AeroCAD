@@ -11,9 +11,11 @@ import json
 import math
 import os
 import re
+import resource
 import statistics
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 GRIDS = {
@@ -32,7 +34,7 @@ def write(name, body, kind="dictionary"):
                  p.name + ";\n}\n" + body + "\n")
 
 
-def grid(path):
+def grid(path, trim, stride_j):
     raw = path.read_bytes()
     data = raw.split()
     blocks, ni, nj = map(int, data[:3])
@@ -43,6 +45,16 @@ def grid(path):
     # i traverses the lower surface upstream, then the upper surface downstream.
     # Join the two wake cuts point for point, including the sharp trailing edge.
     wake = (ni - 1) * 3 // 14
+    # Keep every airfoil vertex and the inner mesh exactly as published. Delete
+    # matched rows from the far boundary and columns from both wake exits only.
+    if not 0 <= trim < wake or (nj - 1 - trim) % stride_j:
+        raise ValueError("Invalid C-grid subset")
+    xy = [xy[j * ni + i] for j in range(0, nj - trim, stride_j) for i in range(trim, ni - trim)]
+    ni, nj, wake = ni - 2*trim, (nj - 1 - trim)//stride_j + 1, wake - trim
+    xs, ys = zip(*xy)
+    details = dict(ni=ni, nj=nj, trim=trim, strideJ=stride_j, x=[min(xs), max(xs)], y=[min(ys), max(ys)],
+                   exit=xy[0][0], firstRow=math.dist(xy[ni//2], xy[ni//2+ni]))
+    print("GMK-GRID", json.dumps(details), flush=True)
     indices, points = [], []
     for i, point in enumerate(xy):
         if ni - 1 - wake <= i < ni:
@@ -122,7 +134,7 @@ def grid(path):
                 result[name] = locate(labels if name.endswith("Cells") else [owners[i] for i in labels])
         return result
 
-    return (ni - 1) * (nj - 1), flagged_cells
+    return (ni - 1) * (nj - 1), flagged_cells, details
 
 
 def case(angle, steps, fixed_steps, low_re, reynolds):
@@ -254,8 +266,9 @@ def execute(binary):
     return output
 
 
-def solve(path, angle, steps, fixed_steps, low_re, reynolds):
-    cells, flagged_cells = grid(path)
+def solve(path, angle, steps, fixed_steps, low_re, reynolds, trim, stride_j):
+    started = time.monotonic()
+    cells, flagged_cells, geometry = grid(path, trim, stride_j)
     case(angle, steps, fixed_steps, low_re, reynolds)
     check = execute("checkMesh")
     print(check[-850:], flush=True)
@@ -333,6 +346,14 @@ def solve(path, angle, steps, fixed_steps, low_re, reynolds):
                                           if "foil" in row)))
     result.update(flagLocations=locations, reynolds=reynolds, fixedSteps=fixed_steps, lowReWall=low_re,
                   meshDetail=[line.strip() for line in check.splitlines() if "non-orthog" in line.lower()])
+    result["geometry"] = geometry
+    result["windows"] = [{field: statistics.mean(row[header.index(field)] for row in data[i-100:i])
+                          for field in ("Cl", "Cd")} for i in range(100, len(data)+1, 100)]
+    children = resource.getrusage(resource.RUSAGE_CHILDREN)
+    result["cost"] = dict(elapsed=time.monotonic()-started,
+                          cpu=time.process_time()+children.ru_utime+children.ru_stime,
+                          solverMaxRssKiB=children.ru_maxrss,
+                          diskBytes=sum(p.stat().st_blocks * 512 for p in Path(".").rglob("*") if p.is_file()))
     print("GMK-NACA", json.dumps(result, allow_nan=False), flush=True)
 
 
@@ -344,10 +365,13 @@ if __name__ == "__main__":
     parser.add_argument("--steps", type=int, default=1800)
     parser.add_argument("--fixed-steps", action="store_true")
     parser.add_argument("--low-re", action="store_true")
+    parser.add_argument("--trim", type=int, choices=(0, 4, 8), default=0)
+    parser.add_argument("--stride-j", type=int, choices=(1, 2), default=1)
     args = parser.parse_args()
     if os.environ.get("WM_PROJECT_VERSION") != "v2506":
         raise RuntimeError("Run inside the GMK OpenFOAM v2506 lab")
     source = args.grid.resolve()
     with tempfile.TemporaryDirectory() as work:
         os.chdir(work)
-        solve(source, args.angle, args.steps, args.fixed_steps, args.low_re, args.reynolds)
+        solve(source, args.angle, args.steps, args.fixed_steps, args.low_re, args.reynolds,
+              args.trim, args.stride_j)
