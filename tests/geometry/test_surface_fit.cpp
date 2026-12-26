@@ -9,7 +9,10 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include "aerocad/core/MeshIntersect.hpp"
 #include <algorithm>
+#include <chrono>
+#include <sstream>
 #include <cmath>
 #include <numbers>
 #include <numeric>
@@ -819,4 +822,44 @@ TEST_CASE("Missing skin is counted under each outline and the worst one is told"
     const auto narrow = fit(areaOver(0, 0, 160, 140, 10), {rectangleOutline(plane, 0, 0, 100, 100),
                                                            rectangleOutline(plane, 154, 60, 1, 1)});
     CHECK(narrow.bridgedFraction == Approx(1.0));
+}
+
+TEST_CASE("MEASURE CAD-444", "[geometry][surface]")
+{
+    // A lip of 1.8 m x 0.12 m on a curved bumper.
+    std::vector<core::Vec3> v;
+    std::vector<core::TriangleMesh::Triangle> t;
+    const int nx = 950, ny = 100;
+    for (int j = 0; j <= ny; ++j)
+        for (int i = 0; i <= nx; ++i) {
+            const double x = i * 2.0 - 950.0, y = j * 2.0;
+            v.push_back({x, y, -x * x / 2400.0 + 12.0 * std::sin(y / 60.0)});
+        }
+    const auto idx = [&](int i, int j) { return static_cast<std::uint32_t>(j * (nx + 1) + i); };
+    for (int j = 0; j < ny; ++j)
+        for (int i = 0; i < nx; ++i) {
+            t.push_back({idx(i, j), idx(i + 1, j), idx(i + 1, j + 1)});
+            t.push_back({idx(i, j), idx(i + 1, j + 1), idx(i, j + 1)});
+        }
+    const core::TriangleMesh scan(std::move(v), std::move(t));
+    const core::MeshProjector projector(scan, {0, 0, 1});
+    const geometry::Plane plane{{0, 0, 50}, {0, 0, 1}, {1, 0, 0}};
+    const auto part = geometry::partOnScan(projector, areaOver(-900, 30, 900, 150, 10),
+                                           {rectangleOutline(plane, -900, 30, 1800, 120)}, 3.0, geometry::ThickenSide::Outside);
+    std::ostringstream out;
+    for (const double d : {0.4, 0.2, 0.1, 0.05}) {
+        geometry::TessellationParams p = geometry::printTessellation(part.solid);
+        p.relativeLinearDeflection *= d / geometry::printDeflection(part.solid);
+        p.minElementSize = 2.5 * d;
+        double error = 0.0;
+        const auto t0 = std::chrono::steady_clock::now();
+        const auto mesh = geometry::tessellate(part.solid, p, {}, &error);
+        const auto t1 = std::chrono::steady_clock::now();
+        const auto crossings = core::findSelfIntersections(mesh);
+        const auto t2 = std::chrono::steady_clock::now();
+        const auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
+        out << "MEASURE d=" << d << " triangles=" << mesh.triangleCount() << " MB=" << mesh.triangleCount() * 50 / 1e6 << " error="
+            << error << " mesh_ms=" << ms(t0, t1) << " crossings_ms=" << ms(t1, t2) << "\n";
+    }
+    FAIL_CHECK(out.str());
 }
