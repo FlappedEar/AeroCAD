@@ -7,6 +7,9 @@
 #include <BRepMesh_IncrementalMesh.hxx>
 #include <IMeshTools_Parameters.hxx>
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
+#include <Message_ProgressIndicator.hxx>
+#include <Message_ProgressScope.hxx>
 #include <BRep_Tool.hxx>
 #include <GCPnts_TangentialDeflection.hxx>
 #include <TopoDS_Edge.hxx>
@@ -17,12 +20,44 @@
 #include <TopoDS_Face.hxx>
 
 #include <algorithm>
+#include <cmath>
+#include <optional>
 #include <vector>
 
 namespace aerocad::geometry {
 
-core::TriangleMesh tessellate(const Shape& shape, const TessellationParams& params)
+namespace {
+
+/// Lets a cancelled operation stop the mesher.
+class StopCheck : public Message_ProgressIndicator {
+public:
+    explicit StopCheck(const core::CancelCheck& cancelled) : m_cancelled(cancelled) {}
+    Standard_Boolean UserBreak() override { return m_cancelled && m_cancelled(); }
+
+protected:
+    void Show(const Message_ProgressScope&, const Standard_Boolean) override {}
+
+private:
+    const core::CancelCheck& m_cancelled;
+};
+
+/// How far the surface is from the triangle a, b, c at one of its points: `flat` lies on the
+/// triangle and `on` on the surface. Not more than the distance of the two, which also holds for
+/// a triangle too thin to have a direction.
+double distanceAt(const core::Vec3& flat, const core::Vec3& on, const core::Vec3& normal)
 {
+    const core::Vec3 gap = on - flat;
+    const double length = normal.length();
+    return length > 0.0 ? std::min(gap.length(), std::abs(gap.dot(normal)) / length) : gap.length();
+}
+
+} // namespace
+
+core::TriangleMesh tessellate(const Shape& shape, const TessellationParams& params, const core::CancelCheck& cancelled,
+                              double* facetError)
+{
+    if (facetError != nullptr)
+        *facetError = 0.0;
     core::TriangleMesh mesh;
     if (shape.isNull())
         return mesh;
@@ -42,7 +77,9 @@ core::TriangleMesh tessellate(const Shape& shape, const TessellationParams& para
     meshing.InParallel = Standard_True;
     if (params.minElementSize > 0.0)
         meshing.MinSize = params.minElementSize;
-    BRepMesh_IncrementalMesh mesher(s, meshing);
+    const Handle(StopCheck) stop = new StopCheck(cancelled);
+    BRepMesh_IncrementalMesh mesher(s, meshing, stop->Start());
+    core::throwIfCancelled(cancelled);
 
     for (TopExp_Explorer ex(s, TopAbs_FACE); ex.More(); ex.Next()) {
         const TopoDS_Face& face = TopoDS::Face(ex.Current());
@@ -62,6 +99,11 @@ core::TriangleMesh tessellate(const Shape& shape, const TessellationParams& para
             nodes.push_back({p.X(), p.Y(), p.Z()});
             mesh.addVertex(nodes.back());
         }
+        std::optional<BRepAdaptor_Surface> surface;
+        if (facetError != nullptr && tri->HasUVNodes()) {
+            core::throwIfCancelled(cancelled);
+            surface.emplace(face, Standard_False);
+        }
         for (int i = 1; i <= tri->NbTriangles(); ++i) {
             int n1 = 0, n2 = 0, n3 = 0;
             tri->Triangle(i).Get(n1, n2, n3);
@@ -75,6 +117,19 @@ core::TriangleMesh tessellate(const Shape& shape, const TessellationParams& para
             const auto& c = nodes[static_cast<std::size_t>(n3 - 1)];
             if (a == b || b == c || a == c)
                 continue;
+            if (surface) {
+                const gp_Pnt2d ua = tri->UVNode(n1), ub = tri->UVNode(n2), uc = tri->UVNode(n3);
+                const core::Vec3 normal = (b - a).cross(c - a);
+                const auto measure = [&](double wa, double wb, double wc) {
+                    const gp_Pnt on = surface->Value(wa * ua.X() + wb * ub.X() + wc * uc.X(),
+                                                     wa * ua.Y() + wb * ub.Y() + wc * uc.Y());
+                    *facetError = std::max(*facetError, distanceAt(a * wa + b * wb + c * wc, {on.X(), on.Y(), on.Z()}, normal));
+                };
+                measure(1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0);
+                measure(0.5, 0.5, 0.0);
+                measure(0.0, 0.5, 0.5);
+                measure(0.5, 0.0, 0.5);
+            }
             mesh.addTriangle(base + static_cast<std::uint32_t>(n1 - 1),
                              base + static_cast<std::uint32_t>(n2 - 1),
                              base + static_cast<std::uint32_t>(n3 - 1));
@@ -85,12 +140,14 @@ core::TriangleMesh tessellate(const Shape& shape, const TessellationParams& para
 
 double printDeflection(const Shape& shape)
 {
-    return std::max(shape.bounds().diagonal() * 0.0002, 1e-4);
+    return std::clamp(shape.bounds().diagonal() * 0.0002, 1e-4, kMaxPrintDeflection);
 }
 
 TessellationParams printTessellation(const Shape& shape)
 {
-    return {0.0002, 0.15, 2.5 * printDeflection(shape)};
+    const double deflection = printDeflection(shape);
+    const double diagonal = shape.bounds().diagonal();
+    return {diagonal > 0.0 ? deflection / diagonal : 0.0002, 0.15, 2.5 * deflection};
 }
 
 std::vector<core::Vec3> edgeSegments(const Shape& shape, const TessellationParams& params)

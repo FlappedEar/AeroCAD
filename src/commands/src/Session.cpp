@@ -25,7 +25,7 @@ Session::Session(RemoteRuns remoteRuns)
           cfd::RunManager::defaultRoot(), remoteRuns == RemoteRuns::Follow ? cfd::RunManager::Mode::Standalone
                                                                           : cfd::RunManager::Mode::WebWorker)),
       m_context{m_document, m_undoStack, &m_registry, &m_design, &m_inspect, &m_project, &m_importStage,
-                m_simulations.get()}
+                m_simulations.get(), std::make_shared<ExportCache>()}
 {
     registerBuiltinCommands(m_registry);
     registerAgentCommands(m_registry);

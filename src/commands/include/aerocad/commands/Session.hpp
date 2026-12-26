@@ -2,6 +2,7 @@
 #pragma once
 
 #include "aerocad/commands/CommandRegistry.hpp"
+#include "aerocad/commands/ExportCache.hpp"
 #include "aerocad/commands/Inspect.hpp"
 #include "aerocad/commands/Project.hpp"
 #include "aerocad/commands/FitStage.hpp"
@@ -83,6 +84,7 @@ public:
     [[nodiscard]] ImportStage& importStage() { return m_importStage; }
     /// Surface fits computed ahead of time for surface.fit_* (see FitStage).
     [[nodiscard]] FitStage& fitStage() { return m_fitStage; }
+    [[nodiscard]] ExportCache& exportCache() { return *m_context.exportCache; }
 
 private:
     /// Rebuild after source edits, including undo/redo, before consumers see the result.

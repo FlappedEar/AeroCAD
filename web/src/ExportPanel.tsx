@@ -1,27 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { useEffect, useRef, useState } from "react";
-import { checkExport, downloadExport, type ExportReport, type ExportSelection, type Part, type Project } from "./api";
+import { cancelTask, downloadExport, type ExportCheckOrder, type ExportReport, type ExportSelection, type Part, type Project, type Task } from "./api";
+import { number } from "./App";
 import { Icon } from "./icons";
 
 export const exportable = (part: Part) => part.kind === "body" || part.kind === "imported";
 
-/** Keep the server name unless truncation, sanitising or a case-insensitive disk
- *  could erase the distinction between the two designs. Leave room for UTF-8. */
-function downloadName(name: string, project: Project, part: number, format: string) {
-  const { active, items } = project.variants;
-  const label = items.find(v => v.id === active)?.name;
-  if (items.length < 2 || !label) return name;
-  const folded = (s: string) => s.normalize().toLowerCase();
-  if (name.endsWith(` - ${label}.${format}`) && new TextEncoder().encode(name).length <= 240
-      && !items.some(v => v.id !== active && folded(v.name) === folded(label))) return name;
-  const short = (s: string, limit: number) => Array.from(s.replace(/[\\/:*?"<>|]+/g, "-"))
-    .slice(0, limit).join("").replace(/[ .]+$/, "") || "part";
-  const body = project.parts.find(p => p.id === part)?.name ?? `part-${part}`;
-  return `v${active} - ${short(body, 32)} - ${short(label, 20)}.${format}`;
-}
+/** Checks a part as a task of the project. Null when the server was restarted meanwhile. */
+type Check = (order: ExportCheckOrder, signal: AbortSignal) => Promise<Task | null>;
 
-export function ExportPanel({ project, selected, onSelect, onClose, busy }: {
-  project: Project; selected: number | null; onSelect: (id: number) => void; onClose: () => void; busy: boolean;
+export function ExportPanel({ project, selected, onSelect, onClose, onCheck, busy }: {
+  project: Project; selected: number | null; onSelect: (id: number) => void; onClose: () => void; onCheck: Check; busy: boolean;
 }) {
   const parts = project.parts.filter(exportable);
   const part = parts.find((p) => p.id === selected) ?? parts.find((p) => p.kind === "body") ?? parts[0];
@@ -47,17 +36,19 @@ export function ExportPanel({ project, selected, onSelect, onClose, busy }: {
           </select>
         </label>
         {part && !busy && project.timeline.editing === null
-          ? <Approval key={`${selected}-${part.id}-${format}`} project={project} part={part.id} format={format} />
+          ? <Approval key={`${selected}-${part.id}-${format}`} project={project} part={part.id} format={format} onCheck={onCheck} />
           : <p className="wide">Finish editing and choose a body or an imported part.</p>}
       </form>
     </aside>
   );
 }
 
-function Approval({ project, part, format }: { project: Project; part: number; format: ExportSelection["format"] }) {
+function Approval({ project, part, format, onCheck }: {
+  project: Project; part: number; format: ExportSelection["format"]; onCheck: Check;
+}) {
   const [report, setReport] = useState<ExportReport>();
   const [accepted, setAccepted] = useState(false);
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState<"check" | "download" | null>(null);
   const [error, setError] = useState("");
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
@@ -66,21 +57,24 @@ function Approval({ project, part, format }: { project: Project; part: number; f
     const controller = new AbortController();
     request.current = controller;
     const { signal } = controller;
-    const selection = { part, format, expectedRevision: project.revision };
-    setPending(true);
+    setPending(check ? "download" : "check");
     setError("");
     try {
       if (!check) {
         setAccepted(false);
         setReport(undefined);
-        const result = await checkExport(project.id, selection, signal);
-        if (!signal.aborted) setReport(result);
+        const ended = await onCheck({ kind: "export_check", part, format }, signal);
+        if (signal.aborted) return;
+        if (!ended) setError("The check was lost: the server was restarted.");
+        else if (ended.state === "failed") setError(ended.message);
+        else if (ended.kind === "export_check") setReport(ended.result ?? undefined);
       } else {
+        const selection = { part, format, expectedRevision: project.revision };
         const { file, name } = await downloadExport(project.id, selection, check, accepted, signal);
         if (signal.aborted) return;
         const link = document.createElement("a");
         link.href = URL.createObjectURL(file);
-        link.download = downloadName(name, project, part, format);
+        link.download = name;
         link.click();
         setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
       }
@@ -90,29 +84,42 @@ function Approval({ project, part, format }: { project: Project; part: number; f
         setError(e instanceof Error ? e.message : "Export failed");
       }
     } finally {
-      if (!signal.aborted) setPending(false);
+      if (!signal.aborted) setPending(null);
     }
   };
+  const task = pending === "check" && project.task?.kind === "export_check" ? project.task : null;
   return (
     <>
-      <button type="button" className="wide" disabled={pending} onClick={() => void run()}>Check export</button>
-      {pending && <progress className="wide" aria-label="Preparing export" />}
+      <button type="button" className="wide" disabled={!!pending} onClick={() => void run()}>Check export</button>
+      {pending && (
+        <div className="wide" role="status" aria-label="Preparing export">
+          <p>{pending === "download" ? "Writing the file…" : task?.state === "stopping" ? "Cancelling…" : task?.text || "Checking…"}</p>
+          <progress max={100} value={task?.total ? task.done : undefined} />
+          {pending === "check" && (
+            <button type="button" disabled={task?.state !== "running"}
+              onClick={() => cancelTask(project.id).catch((e: Error) => setError(e.message))}>Cancel</button>
+          )}
+        </div>
+      )}
       {error && <p className="wide warning" role="alert">{error}</p>}
       {report && (
         <div className="wide" aria-live="polite">
           <strong>{report.part.name} · {report.summary}</strong>
           {report.part.watertight !== undefined && <p>Watertight mesh · {report.part.watertight ? "Yes" : "No"}</p>}
+          {report.part.facetError !== undefined && (
+            <p>Facets · at most {report.part.facetError.toFixed(3)} mm from the exact shape · {number(report.part.triangles ?? 0)} triangles</p>
+          )}
           {report.part.validBrep !== undefined && <p>Valid B-rep · {report.part.validBrep ? "Yes" : "No"}</p>}
           {report.part.errors.map((message, i) => <p role="alert" key={i}>{message}</p>)}
           {report.part.warnings.map((message, i) => <p className="warning" key={i}>{message}</p>)}
           {report.check && report.part.warnings.length > 0 && (
-            <label className="check"><input type="checkbox" checked={accepted} disabled={pending}
+            <label className="check"><input type="checkbox" checked={accepted} disabled={!!pending}
               onChange={(e) => setAccepted(e.target.checked)} />I accept these export warnings</label>
           )}
         </div>
       )}
       {report?.check && <button type="button" className="wide primary"
-        disabled={pending || (report.part.warnings.length > 0 && !accepted)}
+        disabled={!!pending || (report.part.warnings.length > 0 && !accepted)}
         onClick={() => void run(report.check!)}>Download {format.toUpperCase()}</button>}
     </>
   );

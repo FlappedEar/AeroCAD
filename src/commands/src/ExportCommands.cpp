@@ -2,6 +2,7 @@
 // Export and mesh validity commands.
 #include "ExportCommands.hpp"
 
+#include "aerocad/commands/ExportCache.hpp"
 #include "aerocad/commands/Project.hpp"
 
 #include "aerocad/cad/Design.hpp"
@@ -40,7 +41,10 @@ namespace {
 constexpr std::size_t kMaxCrossingTriangles = 2'000'000;
 
 struct FileMeshes {
-    std::deque<core::TriangleMesh> meshes;
+    std::shared_ptr<ExportCache> cache; ///< May be null.
+    std::deque<std::shared_ptr<const core::TriangleMesh>> meshes;
+    /// How far the facets of a mesh made here lie from the exact surfaces, mm.
+    std::unordered_map<const core::TriangleMesh*, double> facetErrors;
     /// Triangles that still cut through each other in a mesh made here (CAD-95).
     std::unordered_map<const core::TriangleMesh*, core::SelfIntersections> crossings;
 };
@@ -51,22 +55,39 @@ struct FileMeshes {
 /// crossings are lifted by moving vertices less than the deflection (CAD-95). Kept in `store`.
 const core::TriangleMesh* fileMesh(const model::Part& p, FileMeshes& store, const JobControl& job, bool repair = true)
 {
-    if (!p.shape || p.shape->isNull())
+    const auto keep = [&store](const ExportCache::Entry& entry) {
+        const core::TriangleMesh* mesh = store.meshes.emplace_back(entry.mesh).get();
+        if (entry.crossings)
+            store.crossings[mesh] = *entry.crossings;
+        store.facetErrors[mesh] = entry.facetError;
+        return mesh;
+    };
+    const auto known = store.cache ? store.cache->find(p.mesh) : std::nullopt;
+    if (!p.shape || p.shape->isNull()) {
+        if (known && known->crossings)
+            store.crossings[p.mesh.get()] = *known->crossings;
         return p.mesh.get();
+    }
+    if (known)
+        return keep(*known);
+    ExportCache::Entry made;
+    core::TriangleMesh fine =
+        geometry::tessellate(*p.shape, geometry::printTessellation(*p.shape), job.cancelled, &made.facetError);
     if (!repair) { // a STEP file does not carry the mesh
-        store.meshes.push_back(geometry::tessellate(*p.shape, geometry::printTessellation(*p.shape)));
-        return &store.meshes.back();
+        made.mesh = std::make_shared<const core::TriangleMesh>(std::move(fine));
+        return keep(made);
     }
-    core::TriangleMesh fine = geometry::tessellate(*p.shape, geometry::printTessellation(*p.shape));
     if (fine.triangleCount() > kMaxCrossingTriangles) { // too big to search: reported as not checked
-        store.meshes.push_back(std::move(fine));
-        return &store.meshes.back();
+        made.mesh = std::make_shared<const core::TriangleMesh>(std::move(fine));
+    } else {
+        core::IntersectionRepair repaired =
+            core::untangleSelfIntersections(fine, geometry::printDeflection(*p.shape), true, job.cancelled);
+        made.mesh = std::make_shared<const core::TriangleMesh>(std::move(repaired.mesh));
+        made.crossings = std::move(repaired.remaining);
     }
-    core::IntersectionRepair repaired =
-        core::untangleSelfIntersections(fine, geometry::printDeflection(*p.shape), true, job.cancelled);
-    store.meshes.push_back(std::move(repaired.mesh));
-    store.crossings[&store.meshes.back()] = std::move(repaired.remaining);
-    return &store.meshes.back();
+    if (store.cache)
+        store.cache->put(p.mesh, made);
+    return keep(made);
 }
 
 /// "3 pairs of triangles cut through each other (up to 0.4 mm)" for the crossings of a mesh.
@@ -94,8 +115,8 @@ struct CrossingVerdict {
 
 /// Crossings of `mesh`: from the repair when the mesh was made here, otherwise searched
 /// (closed meshes only), and cached in `store`.
-CrossingVerdict crossingVerdict(const core::TriangleMesh& mesh, const core::MeshCheck& check, FileMeshes& store,
-                                const JobControl& job)
+CrossingVerdict crossingVerdict(const model::Part& part, const core::TriangleMesh& mesh, const core::MeshCheck& check,
+                                FileMeshes& store, const JobControl& job)
 {
     if (const auto it = store.crossings.find(&mesh); it != store.crossings.end())
         return {CrossingVerdict::State::Done, it->second};
@@ -105,6 +126,8 @@ CrossingVerdict crossingVerdict(const core::TriangleMesh& mesh, const core::Mesh
         return {CrossingVerdict::State::Unknown, {}};
     CrossingVerdict v{CrossingVerdict::State::Done, core::findSelfIntersections(mesh, 0.0, 16, job.cancelled)};
     store.crossings[&mesh] = v.found;
+    if (store.cache && &mesh == part.mesh.get())
+        store.cache->put(part.mesh, {part.mesh, v.found, 0.0});
     return v;
 }
 
@@ -371,12 +394,12 @@ std::size_t workWeight(const std::vector<model::Part>& parts,
 Json exportCheck(const std::vector<model::Part>& parts, const std::vector<Json>& fitReports,
                  const std::vector<std::string>& missing,
                  const std::vector<std::shared_ptr<const core::TriangleMesh>>& skins, io::FileFormat format,
-                 double minWall, bool print, const JobControl& job)
+                 double minWall, bool print, const std::shared_ptr<ExportCache>& cache, const JobControl& job)
 {
     Json results = Json::array();
     std::size_t errors = 0;
     std::size_t warnings = 0;
-    FileMeshes meshes;
+    FileMeshes meshes{cache, {}, {}, {}};
     std::unordered_map<const core::TriangleMesh*, std::unique_ptr<core::SkinIndex>> skinIndexes;
     const bool step = format == io::FileFormat::Step;
     for (std::size_t index = 0; index < parts.size(); ++index) {
@@ -426,6 +449,10 @@ Json exportCheck(const std::vector<model::Part>& parts, const std::vector<Json>&
             job.progress(at(0.25), "Checking " + p->name + ": mesh…");
             const core::TriangleMesh welded = core::weldVertices(*mesh);
             const core::MeshCheck c = core::checkMesh(welded);
+            if (const auto facets = meshes.facetErrors.find(mesh); !step && facets != meshes.facetErrors.end()) {
+                r["facetError"] = round3(facets->second);
+                r["triangles"] = mesh->triangleCount();
+            }
             r["watertight"] = c.watertight();
             r["closed"] = c.closed();
             r["manifold"] = c.manifold();
@@ -449,7 +476,7 @@ Json exportCheck(const std::vector<model::Part>& parts, const std::vector<Json>&
             }
             // A STEP file carries no mesh: nothing to cut through.
             job.progress(at(0.5), "Checking " + p->name + ": self-intersections…");
-            const CrossingVerdict crossing = step ? CrossingVerdict{} : crossingVerdict(*mesh, c, meshes, job);
+            const CrossingVerdict crossing = step ? CrossingVerdict{} : crossingVerdict(*p, *mesh, c, meshes, job);
             if (crossing.state == CrossingVerdict::State::Done) {
                 r["selfIntersections"] = crossing.found.pairs;
                 if (crossing.found.any())
@@ -567,7 +594,8 @@ void registerCheck(CommandRegistry& r)
          "Checks parts before they are written to STL, 3MF or STEP and explains what is wrong: watertight "
          "and manifold mesh (printing needs a closed solid; an open mesh in a plain STL/3MF is a warning), exact "
          "geometry present and valid (STEP), and "
-         "walls thinner than minWall for 3D printing (thinnest wall, where, share of the surface). "
+         "walls thinner than minWall for 3D printing (thinnest wall, where, share of the surface). facetError "
+         "tells how far the triangles of an STL/3MF lie from the exact surfaces at most, mm. "
          "status per part: ok, warning (can be exported, but check it) or error (the export would fail or "
          "the file is not printable). Writes nothing.",
          objectSchema(
@@ -588,6 +616,8 @@ void registerCheck(CommandRegistry& r)
                 {"description",
                  "Check for document.export_for_print: the same default parts (visible solids), STL rules."}}}})},
         [](CommandContext& ctx, const Json& params) {
+            if (ctx.exportCache)
+                ctx.exportCache->forgetUnused(ctx.document);
             const bool print = params.value("print", false);
             io::FileFormat format = io::FileFormat::Stl;
             if (params.contains("format") && !print)
@@ -616,8 +646,10 @@ void registerCheck(CommandRegistry& r)
                 skins.push_back(scanToCheck(*p, ctx.document, ctx.design));
             const std::string state = exportState(ctx, parts, format, print);
             const auto owned = ownParts(parts);
+            const auto cache = ctx.exportCache;
             return BackgroundWork{workWeight(*owned, skins), [=](const JobControl& job) {
-                                      Json result = exportCheck(*owned, reports, missing, skins, format, minWall, print, job);
+                                      Json result = exportCheck(*owned, reports, missing, skins, format, minWall, print,
+                                                                cache, job);
                                       result["state"] = state;
                                       return result;
                                   }};
@@ -657,6 +689,7 @@ void registerExport(CommandRegistry& r)
               const std::vector<const model::Part*> selected = selectParts(ctx.document, params);
               requireExportState(ctx, params, selected, format, false);
               const auto owned = ownParts(selected);
+              const auto cache = ctx.exportCache;
               return BackgroundWork{
                   workWeight(*owned), [=](const JobControl& job) {
                       const std::vector<model::Part>& parts = *owned;
@@ -664,7 +697,7 @@ void registerExport(CommandRegistry& r)
                       Json checks = Json::array();
                       Json warnings = Json::array();
                       std::vector<io::ExportItem> items;
-                      FileMeshes meshes;
+                      FileMeshes meshes{cache, {}, {}, {}};
                       std::size_t triangles = 0;
                       for (std::size_t index = 0; index < parts.size(); ++index) {
                           const model::Part* p = &parts[index];
@@ -687,7 +720,7 @@ void registerExport(CommandRegistry& r)
                           Json c = checkToJson(check);
                           c["id"] = p->id;
                           c["name"] = p->name;
-                          const CrossingVerdict crossing = crossingVerdict(*item.mesh, check, meshes, job);
+                          const CrossingVerdict crossing = crossingVerdict(*p, *item.mesh, check, meshes, job);
                           if (crossing.state == CrossingVerdict::State::Done)
                               c["selfIntersections"] = crossing.found.pairs;
                           else if (crossing.state == CrossingVerdict::State::Unknown)
@@ -917,6 +950,7 @@ void registerExportForPrint(CommandRegistry& r)
               if (!folder.is_absolute())
                   throw CommandError("Folder must be an absolute path: " + core::pathToUtf8(folder));
               const auto owned = ownParts(selected);
+              const auto cache = ctx.exportCache;
               return BackgroundWork{
                   workWeight(*owned), [=](const JobControl& job) {
                       const std::vector<model::Part>& parts = *owned;
@@ -938,7 +972,7 @@ void registerExportForPrint(CommandRegistry& r)
                           const core::TriangleMesh* mesh;
                           std::string stem;
                       };
-                      FileMeshes meshes;
+                      FileMeshes meshes{cache, {}, {}, {}};
                       std::vector<Planned> planned;
                       std::unordered_set<std::string> stems;
                       std::vector<std::string> problems;
@@ -964,7 +998,7 @@ void registerExportForPrint(CommandRegistry& r)
                                   const core::MeshCheck check = core::checkMesh(core::weldVertices(*mesh));
                                   for (const auto& problem : check.problems())
                                       problems.push_back(p->name + ": " + problem);
-                                  const CrossingVerdict crossing = crossingVerdict(*mesh, check, meshes, job);
+                                  const CrossingVerdict crossing = crossingVerdict(*p, *mesh, check, meshes, job);
                                   if (crossing.state == CrossingVerdict::State::Done && crossing.found.any())
                                       problems.push_back(p->name + ": " + crossingText(crossing.found));
                               }

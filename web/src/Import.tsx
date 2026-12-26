@@ -38,7 +38,7 @@ export function useImport(id: string, work: (order: TaskOrder) => Promise<Task |
         const task = await work({ kind: "import", asset: asset.id, units });
         if (task?.state === "cancelled") break;
         if (task?.state !== "finished") problems.push(`${file.name}: ${task?.message ?? "The server was restarted"}`);
-        else warnings.push(...task.result!.warnings);
+        else if (task.kind !== "export_check") warnings.push(...task.result!.warnings);
       } catch (e) {
         if (stop.aborted) break;
         problems.push(`${file.name}: ${(e as Error).message}`);

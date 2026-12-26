@@ -93,26 +93,30 @@ export type FitOrder = { part: number; tolerance: number } & (
   | { kind: "patches"; creaseAngle: number; blendRings: number }
 );
 /** What takes seconds to minutes and runs beside the commands, one at a time. */
-export type TaskOrder = FitOrder | { kind: "import"; asset: string; units: string };
+export type TaskOrder = FitOrder | { kind: "import"; asset: string; units: string } | ExportCheckOrder;
+export type ExportCheckOrder = { kind: "export_check"; part: number; format: "stl" | "step" };
 
 /** The task that is running, or how the last one ended. */
 export type Task = {
   id: string;
-  kind: TaskOrder["kind"];
   state: "running" | "stopping" | "finished" | "failed" | "cancelled";
   /** Of an import. */
   file?: string;
   /** Of a fit: the scan, and how many of its triangles. */
   part?: number;
   triangles: number;
-  /** Patches of a fit, percent of an import. */
+  /** Patches of a fit, percent of an import or of an export check. */
   done: number;
   total: number;
+  /** What an export check is doing. */
+  text: string;
   message: string;
+} & ({ kind: "export_check"; result: ExportReport | null } | {
+  kind: Exclude<TaskOrder["kind"], "export_check">;
   result: (Partial<Deviation> & {
     id: number; name: string; warnings: string[]; faces?: number; solid?: boolean; freeEdges?: number;
   }) | null;
-};
+});
 
 export type SessionStatus = {
   /** Another one after the project was opened again; its revisions need not go on from here. */
@@ -143,8 +147,21 @@ export type Differences = {
     name: string;
     change: "only_in_a" | "only_in_b" | "modified";
     suppressed?: { a: boolean; b: boolean };
+    /** When it was renamed. */
+    names?: { a: string; b: string };
     fields: { path: string; op: string; value?: number | boolean }[];
   }[];
+  /** `order`: common steps come in another order. `marker`: how many of the `steps` are applied. */
+  timeline: { order?: true; marker?: { a: number; b: number }; steps?: { a: number; b: number } };
+};
+
+/** What needs a part in one variant. `maybe`: a step that changes whatever body it touches. */
+export type Uses = {
+  id: number;
+  name: string;
+  active: boolean;
+  steps: { id: number; name: string; type: string; maybe: boolean }[];
+  parts: string[];
 };
 
 export type Project = SessionStatus & {
@@ -196,7 +213,8 @@ export type Command =
   | VariantCommand
   | { action: "rename"; part: number; name: string }
   | { action: "set_visible"; part: number; visible: boolean }
-  | { action: "remove" | "duplicate" | "isolate"; part: number }
+  | { action: "remove"; part: number; confirmed?: boolean }
+  | { action: "duplicate" | "isolate"; part: number }
   | { action: "set_color"; part: number; color: string }
   | { action: "unisolate" }
   | { action: "repair"; part: number; mergeDistance: number; maxHoleEdges: number }
@@ -455,6 +473,8 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** Of `part_in_use`. */
+    readonly uses: Uses[] = [],
   ) {
     super(message);
   }
@@ -465,7 +485,7 @@ const OFFLINE = new ApiError(0, "offline", "The server does not answer");
 async function failure(response: Response): Promise<ApiError> {
   try {
     const { error } = await response.json();
-    return new ApiError(response.status, error.code, error.message);
+    return new ApiError(response.status, error.code, error.message, error.uses);
   } catch {
     return new ApiError(response.status, "http", `The server answered ${response.status}`);
   }
@@ -505,11 +525,10 @@ export type ExportReport = {
   part: {
     id: number; name: string; warnings: string[]; errors: string[];
     watertight?: boolean; validBrep?: boolean; volume?: number | null;
+    /** How far the triangles of an STL lie from the exact surfaces at most, mm. */
+    facetError?: number; triangles?: number;
   };
 };
-
-export const checkExport = async (id: string, selection: ExportSelection, signal: AbortSignal): Promise<ExportReport> =>
-  (await call("POST", `/projects/${id}/export-check`, selection, signal)).json();
 
 export const downloadExport = async (
   id: string, selection: ExportSelection, check: string, acceptWarnings: boolean, signal: AbortSignal,

@@ -10,6 +10,7 @@
 
 #include <functional>
 #include <map>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -28,6 +29,7 @@ class CommandRegistry;
 class InspectState;
 struct ProjectState;
 class ImportStage;
+class ExportCache;
 
 /// State a command operates on.
 struct CommandContext {
@@ -39,6 +41,7 @@ struct CommandContext {
     ProjectState* project = nullptr;           ///< File path, variants (project.*, variant.*).
     ImportStage* importStage = nullptr;        ///< Pre-parsed files for document.import.
     cfd::RunManager* simulations = nullptr;    ///< Wind tunnel runs (simulation.*).
+    std::shared_ptr<ExportCache> exportCache = nullptr; ///< The mesh of the last export check.
 };
 
 /// What a command does besides reading the document, for clients that decide what to allow

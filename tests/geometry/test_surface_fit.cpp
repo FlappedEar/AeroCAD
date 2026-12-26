@@ -799,3 +799,24 @@ TEST_CASE("Fine real shape the fit smooths away is not called scan noise", "[geo
     REQUIRE_FALSE(fit.report.warnings.empty());
     CHECK(fit.report.warnings.back().find("scan noise") == std::string::npos);
 }
+
+TEST_CASE("Missing skin is counted under each outline and the worst one is told", "[geometry][surface]")
+{
+    const auto scan = roughScan();
+    const core::MeshProjector projector(scan, {0, 0, 1});
+    const geometry::Plane plane{{0, 0, 50}, {0, 0, 1}, {1, 0, 0}};
+    const auto fit = [&](const geometry::DrapeArea& area, const std::vector<geometry::Shape>& outlines) {
+        return geometry::partOnScan(projector, area, outlines, 2.0, geometry::ThickenSide::Outside).report;
+    };
+    // The scan ends at x = 150. The big outline is on it, half of the small one is not.
+    const auto two = fit(areaOver(30, 30, 160, 130, 10),
+                         {rectangleOutline(plane, 30, 30, 100, 100), rectangleOutline(plane, 140, 60, 20, 10)});
+    CHECK(two.outlines == 2);
+    CHECK(two.bridgedFraction == Approx(0.5).margin(0.12));
+    CHECK(two.bridgedAt.x == Approx(155).margin(2));
+    CHECK(two.bridgedAt.y == Approx(65).margin(2));
+    // An outline too narrow for the samples of a large area is still looked at.
+    const auto narrow = fit(areaOver(0, 0, 160, 140, 10), {rectangleOutline(plane, 0, 0, 100, 100),
+                                                           rectangleOutline(plane, 154, 60, 1, 1)});
+    CHECK(narrow.bridgedFraction == Approx(1.0));
+}

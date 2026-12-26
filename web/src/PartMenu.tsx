@@ -22,6 +22,7 @@ export function PartMenu(props: {
   onFit: () => void;
   onSurface: () => void;
   onMove: () => void;
+  onRemove: () => void;
   onClose: () => void;
 }) {
   const { at, part, project } = props;
@@ -43,7 +44,7 @@ export function PartMenu(props: {
       {movable(part) && item("move", "Move, turn, scale", props.onMove, "M")}
       {part.kind === "imported" && item("mesh-to-body", "Convert to body", () => props.onRun({ action: "convert_to_body", part: id }))}
       {part.exact && item("surface", "Offset or thicken", props.onSurface)}
-      {item("delete", "Delete", () => props.onRun({ action: "remove", part: id }), "Del")}
+      {item("delete", "Delete", props.onRemove, "Del")}
       <div className="swatches" role="group" aria-label="Colour">
         {["", ...COLORS].map((color) => (
           <button key={color} role="menuitemradio" aria-checked={part.color === color} title={color || "Default colour"}

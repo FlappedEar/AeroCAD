@@ -107,6 +107,14 @@ TEST_CASE("Project data round-trips through the file format", "[project]")
     cad::Design::State b = data.design;
     b.parameters[0].expression = "20 mm";
     const auto bId = data.variants.add("", b);
+    // How the parts are shown in the variant that is not active.
+    cad::VariantDisplay display;
+    display.timeline[3] = {"Wide wing", false, "#2ea89a", model::PartKind::Body};
+    display.timeline[4] = {"Left out", true, "", std::nullopt};
+    display.imported[7] = true;
+    std::vector<cad::Variant> variants = data.variants.variants();
+    variants.back().display = display;
+    data.variants.assign(variants, 1, 0);
     data.view = {{"pitch", -30}};
     data.generator = "AeroCAD test";
 
@@ -141,6 +149,16 @@ TEST_CASE("Project data round-trips through the file format", "[project]")
     CHECK(back.variants.active() == 1);
     CHECK(back.variants.find(bId)->name == "B");
     CHECK(back.variants.find(bId)->state.parameters[0].expression == "20 mm");
+    REQUIRE(back.variants.find(bId)->display);
+    const auto& shown = *back.variants.find(bId)->display;
+    REQUIRE(shown.timeline.size() == 2);
+    CHECK(shown.timeline.at(3).name == "Wide wing");
+    CHECK_FALSE(shown.timeline.at(3).visible);
+    CHECK(shown.timeline.at(3).color == "#2ea89a");
+    CHECK(shown.timeline.at(3).kind == model::PartKind::Body);
+    CHECK_FALSE(shown.timeline.at(4).kind);
+    CHECK(shown.imported == display.imported);
+    CHECK_FALSE(back.variants.find(1)->display); // the active one has it in its parts
     CHECK(back.view == data.view);
 }
 

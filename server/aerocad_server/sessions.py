@@ -11,11 +11,23 @@ import secrets
 import shutil
 import sqlite3
 import time
+import unicodedata
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from .actions import FIT_REPORT, Import, ImportFile, _Action, _Task, follow_up, to_command, to_task
+from .actions import (
+    FIT_REPORT,
+    CheckExport,
+    Import,
+    ImportFile,
+    Remove,
+    _Action,
+    _Task,
+    follow_up,
+    to_command,
+    to_task,
+)
 from .config import Settings
 from .errors import ApiError, not_found
 from .features import FEATURES
@@ -91,9 +103,39 @@ def _identity(state: dict, modelled: bool = True) -> list:
     ]
 
 
-def file_stem(name: str) -> str:
-    """A name that Windows, macOS and Linux all accept for a file."""
-    return re.sub(r'[\x00-\x1f\x7f/\\:*?"<>|]+', "-", name).strip(" .")[:120].rstrip(" .") or "part"
+def file_stem(name: str, limit: int = 220) -> str:
+    """A name that Windows, macOS and Linux all accept for a file, of at most `limit` bytes."""
+    stem = re.sub(r'[\x00-\x1f\x7f/\\:*?"<>|]+', "-", name).strip(" .")
+    return stem.encode()[:limit].decode(errors="ignore").rstrip(" .") or "part"
+
+
+def export_name(state: dict, part: dict, format: str) -> str:
+    """The name of an exported file. It names the part, and the variant when there are more. When another
+    part or variant would get the same one, or a disk that ignores case or a limit of length would lose
+    the difference, it starts with their numbers."""
+
+    def folded(name: str) -> str:
+        return unicodedata.normalize("NFC", file_stem(name)).casefold()
+
+    variants = state["variants"]
+    active = next(v for v in variants["items"] if v["id"] == variants["active"])
+    many = len(variants["items"]) > 1
+    same_part = any(
+        p["id"] != part["id"] and p["kind"] in ("imported", "body") and folded(p["name"]) == folded(part["name"])
+        for p in state["parts"]
+    )
+    same_variant = many and any(
+        v["id"] != active["id"] and folded(v["name"]) == folded(active["name"]) for v in variants["items"]
+    )
+    name = f"{part['name']} - {active['name']}" if many else part["name"]
+    too_long = len(file_stem(name, 10_000).encode()) > 220
+    if same_part or same_variant or too_long:
+        numbers = (f"v{active['id']} " if many else "") + (f"p{part['id']} " if same_part else "")
+        name = file_stem(part["name"], 120)
+        if many:
+            name += " - " + file_stem(active["name"], 60)
+        name = f"{numbers}- {name}" if numbers else name
+    return f"{file_stem(name)}.{format}"
 
 
 class Session:
@@ -401,7 +443,8 @@ class Sessions:
                 for d in s.state["dimensions"]
             ],
             "timeline": self._public_timeline(s.state["timeline"]),
-            "variants": s.state["variants"],
+            "variants": s.state["variants"]
+            | {"items": [{k: v[k] for k in ("id", "name")} for v in s.state["variants"]["items"]]},
             "isolated": s.state["isolation"] and s.state["isolation"]["id"],
             "history": history,
             "viewers": len(s.listeners),
@@ -450,6 +493,8 @@ class Sessions:
                 return answer
             self.require_current(s, expected)
             command, params = to_command(action, project, self.store, s.state)
+            if isinstance(action, Remove) and command == "part.remove" and not action.confirmed:
+                await self._require_unused(s, worker, action.part)
             data, failure = await self._change(
                 s, worker, "execute", name=command, params=params, then=follow_up(action)
             )
@@ -470,6 +515,24 @@ class Sessions:
             if failure:
                 raise failure
             return answer
+
+    async def _require_unused(self, s: Session, worker: Worker, part: int) -> None:
+        """Refuses to remove a part that steps need, also those of a variant that is not shown."""
+        try:
+            used = await worker.execute("part.uses", {"id": part})
+        except WorkerFailed as e:
+            raise ApiError(422, "command_failed", self.public(str(e))) from e
+        except WorkerLost as e:
+            raise self.lost(s, e) from e
+        if used["variants"]:
+            names = ", ".join(v["name"] for v in used["variants"])
+            raise ApiError(
+                409,
+                "part_in_use",
+                f"Steps of the timeline need “{used['name']}” (variants: {names}). Confirm to remove it",
+                revision=s.revision,
+                uses=used["variants"],
+            )
 
     async def _change(self, s: Session, worker: Worker, op: str, **fields) -> tuple[dict, ApiError | None]:
         """Sends a request that changes the document and takes the new state. Raises when nothing was
@@ -518,6 +581,8 @@ class Sessions:
             if s.following:
                 raise ApiError(409, "task_running", "Another task is running. Wait for it, or cancel it")
             self.require_current(s, expected)
+            if isinstance(task, CheckExport):
+                self._exported(s, task.part)
             command, params, about = to_task(task, project, self.store)
             try:
                 started = await worker.request("begin", name=command, params=params)
@@ -533,10 +598,11 @@ class Sessions:
                 **started,
                 "done": 0,
                 "total": 0,
+                "text": "",
                 "message": "",
                 "result": None,
             }
-            s.following = asyncio.create_task(self._follow(s, worker, task))
+            s.following = asyncio.create_task(self._follow(s, worker, task, expected))
             s.notify()
             return s.task
 
@@ -553,18 +619,30 @@ class Sessions:
                 s.notify()
             return s.task
 
-    async def _follow(self, s: Session, worker: Worker, task: _Task) -> None:
+    async def _follow(self, s: Session, worker: Worker, task: _Task, expected: int) -> None:
         """Reports the progress of a task and applies its result, also when no browser is open any
         more. The worker refuses a surface that no longer belongs to the scan."""
         end = {"state": "failed", "message": "The operation failed"}
         try:
             wait = 0.05
+            outdated = False
             while True:
                 await asyncio.sleep(wait)
                 wait = min(0.5, wait * 1.5)
                 async with s.lock:
                     now = await worker.request("poll")
+                    now["text"] = self.public(now["text"])
+                    if isinstance(task, CheckExport) and s.revision != expected and not outdated:
+                        # Nobody can use the report: it is about a project that has changed.
+                        outdated = True
+                        await worker.request("cancel")
                     if not now.pop("running"):
+                        if outdated:
+                            raise WorkerFailed("The project was changed during the check. Check again")
+                        if isinstance(task, CheckExport):
+                            report = await worker.request("finish")
+                            end = {"state": "finished", "result": self._approval(s, task, report)}
+                            return
                         data, failure = await self._change(s, worker, "finish")
                         if failure:
                             raise failure
@@ -704,59 +782,74 @@ class Sessions:
         """The selected triangles of the original mesh as a mesh to draw over the part."""
         return await self._look(project, revision, "selection", part=part, maxTriangles=LEVELS[2])
 
-    async def export(
-        self, project: str, expected: int, part: int, format: str,
-        check: str | None = None, accept_warnings: bool = False, path: Path | None = None,
-        gone: Callable[[], Awaitable[bool]] | None = None,
+    def _exported(self, s: Session, part: int) -> dict:
+        """A part that can be written to a file."""
+        if s.state["timeline"]["editing"] is not None:
+            raise ApiError(409, "export_busy", "Finish the sketch first")
+        for p in s.state["parts"]:
+            if p["id"] == part and p["kind"] in ("imported", "body"):
+                return p
+        raise not_found("Part")
+
+    def _approval(self, s: Session, task: CheckExport, report: dict) -> dict:
+        """What a check has found, and the token that allows the download. Holds s.lock."""
+        variant = s.state["variants"]["active"]
+        findings = report["parts"][0]
+        for kind in ("warnings", "errors"):
+            findings[kind] = [self.public(m) for m in findings[kind]]
+        token = None
+        if report["canExport"]:
+            token = secrets.token_hex(16)
+            # Keep independent tabs usable, without retaining unbounded history.
+            if len(s.export_checks) >= 16:
+                del s.export_checks[next(iter(s.export_checks))]
+            # Every change of the document clears them.
+            selection = (s.revision, variant, task.part, task.format)
+            s.export_checks[token] = (selection, report["warnings"])
+        return {"check": token, "variant": variant, "summary": report["summary"], "part": findings}
+
+    async def check_export(
+        self, project: str, expected: int, part: int, format: str, gone: Callable[[], Awaitable[bool]]
     ) -> dict:
-        """Check or write one part. `gone` tells whether the browser still waits for the answer."""
+        """The task `export_check` as one request, for a program without events. `gone` tells whether it
+        still waits for the answer; without it the check is cancelled."""
+        if await gone():
+            raise ApiError(499, "cancelled", "The browser went away")
+        s = self._session(project)
+        before, number = s.task, secrets.token_hex(16)
+        await self.begin(project, CheckExport(kind="export_check", part=part, format=format), expected, number)
+        s = self._session(project)
+        while (task := s.task) and task["id"] == number and task["state"] in ("running", "stopping"):
+            if task["state"] == "running" and await gone():
+                await self.cancel(project)
+            if s.following:
+                await asyncio.wait([s.following], timeout=0.5)
+        if not task or task["id"] != number:
+            raise ApiError(503, "session_lost", "The project was closed during the check")
+        s.task = before  # nobody else waits for the end of this one
+        if task["state"] != "finished":
+            raise ApiError(422, "command_failed", task["message"])
+        return task["result"]
+
+    async def export(
+        self, project: str, expected: int, part: int, format: str, check: str, accept_warnings: bool, path: Path
+    ) -> dict:
+        """Writes a part that was checked. What the check computed is kept, so this takes seconds."""
         async with self.locked(project) as s:
             worker = await self.ready(s)
             self.require_current(s, expected)
-            if s.following or s.state["timeline"]["editing"] is not None:
-                raise ApiError(409, "export_busy", "Finish the current task or sketch first")
-            chosen = next(
-                (p for p in s.state["parts"] if p["id"] == part and p["kind"] in ("imported", "body")), None
-            )
-            if not chosen:
-                raise not_found("Part")
-            if gone and await gone():  # while it waited for its turn: a check can take minutes
-                raise ApiError(499, "cancelled", "The browser went away")
-            variants = s.state["variants"]
-            variant = variants["active"]
-            selection = (expected, variant, part, format)
-            params = {"ids": [part], "format": format}
+            if s.following:
+                raise ApiError(409, "export_busy", "Finish the current task first")
+            chosen = self._exported(s, part)
+            approval = s.export_checks.get(check)
+            if not approval or approval[0] != (expected, s.state["variants"]["active"], part, format):
+                raise ApiError(409, "export_changed", "Check this part and format again")
+            if approval[1] and not accept_warnings:
+                raise ApiError(422, "export_warnings", "Review and accept the export warnings first")
             try:
-                if path is None:
-                    report = await worker.execute("document.export_check", params)
-                    findings = report["parts"][0]
-                    for kind in ("warnings", "errors"):
-                        findings[kind] = [self.public(m) for m in findings[kind]]
-                    token = None
-                    if report["canExport"]:
-                        token = secrets.token_hex(16)
-                        # Keep independent tabs usable, without retaining unbounded history.
-                        if len(s.export_checks) >= 16:
-                            del s.export_checks[next(iter(s.export_checks))]
-                        # Every change of the document clears them.
-                        s.export_checks[token] = (selection, report["warnings"])
-                    return {
-                        "check": token,
-                        "variant": variant,
-                        "summary": report["summary"],
-                        "part": findings,
-                    }
-                approval = s.export_checks.get(check)
-                if not approval or approval[0] != selection:
-                    raise ApiError(409, "export_changed", "Check this part and format again")
-                if approval[1] and not accept_warnings:
-                    raise ApiError(422, "export_warnings", "Review and accept the export warnings first")
-                await worker.execute("document.export", dict(params, path=str(path)))
-                # The files of two variants must be told apart, also after they were sent on.
-                name = chosen["name"]
-                if len(variants["items"]) > 1:
-                    name += " - " + next(v["name"] for v in variants["items"] if v["id"] == variant)
-                return {"name": f"{file_stem(name)}.{format}"}
+                params = {"ids": [part], "format": format, "path": str(path)}
+                await worker.execute("document.export", params)
+                return {"name": export_name(s.state, chosen, format)}
             except WorkerFailed as e:
                 raise ApiError(422, "command_failed", self.public(str(e))) from e
             except WorkerLost as e:
@@ -777,10 +870,10 @@ class Sessions:
                     field["value"] = item["value"]
                 fields.append(field)
             features.append(
-                {k: feature[k] for k in ("id", "name", "change", "suppressed") if k in feature}
+                {k: feature[k] for k in ("id", "name", "change", "suppressed", "names") if k in feature}
                 | {"fields": fields}
             )
-        return {"parameters": report["parameters"], "features": features}
+        return {"parameters": report["parameters"], "features": features, "timeline": report["timeline"]}
 
     async def measure(self, project: str, picks: list[dict], section: dict | None, expected: int) -> dict:
         return (await self._look(project, expected, "measure", picks=picks, section=section))[0]

@@ -331,7 +331,7 @@ TEST_CASE("A body is duplicated as a fixed solid that survives timeline edits an
     CHECK(c->mesh->bounds().size().z == Approx(6));
 
     // Undo / redo of the box feature rebuilds the timeline; the copy stays as it is.
-    run(s, "edit.undo"); // the duplicate
+    run(s, "edit.undo"); // the variant itself
     CHECK(s.document().part(copyId) == nullptr);
     run(s, "edit.redo");
     REQUIRE(s.document().part(copyId));
@@ -594,4 +594,146 @@ TEST_CASE("Saving during a sketch edit stores the rolled-forward marker", "[comm
     run(s, "project.open", {{"path", path}});
     CHECK(s.design().marker() == 2);
     CHECK(s.design().state().sketchEdit == std::nullopt);
+}
+
+TEST_CASE("A variant keeps the names, colours and visibility of its parts", "[commands][project][variants]")
+{
+    TempDir dir;
+    commands::Session s;
+    const auto feature = buildBlock(s);
+    const auto body = bodyPart(s, feature)->id;
+    const auto scan = run(s, "part.duplicate", {{"id", body}, {"name", "Scan"}}).at("id").get<std::uint64_t>();
+    const auto check = [](const commands::Session& now, model::PartId id, const std::string& name,
+                          const std::string& color, bool visible) {
+        const model::Part* part = now.document().part(id);
+        REQUIRE(part != nullptr);
+        CHECK(part->name == name);
+        CHECK(part->color == color);
+        CHECK(part->visible == visible);
+    };
+    run(s, "variant.create");
+    run(s, "part.rename", {{"id", body}, {"name", "Lip"}});
+    run(s, "part.set_color", {{"id", body}, {"color", "#c94f45"}});
+    run(s, "part.set_visible", {{"id", scan}, {"visible", false}});
+    const std::string plain = s.document().part(body)->name;
+    run(s, "variant.toggle");
+    const std::string original = s.document().part(body)->name;
+    CHECK(original != plain);
+    check(s, body, original, "", true);
+    check(s, scan, "Scan", "", true);
+
+    SECTION("each switch and its undo and redo")
+    {
+        run(s, "variant.toggle");
+        check(s, body, "Lip", "#c94f45", true);
+        check(s, scan, "Scan", "", false);
+        run(s, "edit.undo");
+        check(s, body, original, "", true);
+        check(s, scan, "Scan", "", true);
+        run(s, "edit.redo");
+        check(s, body, "Lip", "#c94f45", true);
+        check(s, scan, "Scan", "", false);
+        for (int i = 0; i < 5; ++i) // both switches and the three changes
+            run(s, "edit.undo");
+        check(s, body, original, "", true);
+        check(s, scan, "Scan", "", true);
+        run(s, "edit.undo"); // the duplicate
+        check(s, body, original, "", true);
+    }
+    SECTION("a copy starts like its source, also when that is not shown")
+    {
+        run(s, "variant.create", {{"from", "B"}, {"name", "C"}});
+        check(s, body, "Lip", "#c94f45", true);
+        check(s, scan, "Scan", "", false);
+        run(s, "variant.activate", {{"variant", "A"}});
+        check(s, scan, "Scan", "", true);
+    }
+    SECTION("a step that is suppressed when the variant is left")
+    {
+        run(s, "variant.toggle");
+        run(s, "feature.suppress", {{"id", feature}, {"suppressed", true}});
+        run(s, "variant.toggle");
+        run(s, "part.rename", {{"id", body}, {"name", "Splitter"}});
+        run(s, "variant.toggle");
+        run(s, "feature.suppress", {{"id", feature}, {"suppressed", false}});
+        check(s, body, "Lip", "#c94f45", true);
+    }
+    SECTION("saved and opened, twice")
+    {
+        run(s, "project.save", {{"path", dir.file("v.aerocad")}});
+        commands::Session t;
+        run(t, "project.open", {{"path", dir.file("v.aerocad")}});
+        check(t, body, original, "", true);
+        run(t, "project.save", {{"path", dir.file("w.aerocad")}});
+        commands::Session u;
+        run(u, "project.open", {{"path", dir.file("w.aerocad")}});
+        run(u, "variant.toggle");
+        check(u, body, "Lip", "#c94f45", true);
+        check(u, scan, "Scan", "", false);
+        run(u, "variant.toggle");
+        check(u, body, original, "", true);
+        check(u, scan, "Scan", "", true);
+    }
+}
+
+TEST_CASE("variant.compare tells the marker, the order and new names", "[commands][project][variants]")
+{
+    commands::Session s;
+    const auto box = [&](double x) {
+        return run(s, "feature.box", {{"corner", {x, 0, 0}}, {"size", {1, 1, 1}}}).at("id").get<std::uint64_t>();
+    };
+    const auto first = box(0);
+    box(5);
+    run(s, "variant.create");
+    CHECK(run(s, "variant.compare").at("timeline").empty());
+    run(s, "timeline.set_marker", {{"position", 1}});
+    Json diff = run(s, "variant.compare");
+    CHECK(diff.at("timeline").at("marker") == Json{{"a", 2}, {"b", 1}});
+    CHECK_FALSE(diff.at("timeline").contains("order"));
+    run(s, "timeline.set_marker", {{"position", 2}});
+    run(s, "timeline.move_feature", {{"id", first}, {"position", 1}});
+    diff = run(s, "variant.compare");
+    CHECK(diff.at("timeline") == Json{{"order", true}});
+    run(s, "feature.rename", {{"id", first}, {"name", "Base"}});
+    diff = run(s, "variant.compare");
+    REQUIRE(diff.at("features").size() == 1);
+    CHECK(diff.at("features")[0].at("names").at("b") == "Base");
+    // One more step at the end is an added step, not another marker.
+    run(s, "timeline.move_feature", {{"id", first}, {"position", 0}});
+    box(9);
+    CHECK(run(s, "variant.compare").at("timeline").empty());
+}
+
+TEST_CASE("part.uses finds the steps that need a part in every variant", "[commands][project][variants]")
+{
+    commands::Session s;
+    const auto block = buildBlock(s);
+    const auto part = run(s, "part.duplicate", {{"id", bodyPart(s, block)->id}}).at("id").get<std::uint64_t>();
+    const auto uses = [&] { return run(s, "part.uses", {{"id", part}}).at("variants"); };
+    const auto names = [](const Json& variant, const char* list) {
+        std::vector<std::string> out;
+        for (const auto& entry : variant.at(list))
+            out.push_back(entry.is_object() ? entry.at("name").get<std::string>() : entry.get<std::string>());
+        return out;
+    };
+    CHECK(uses().empty());
+    run(s, "variant.create");
+    const auto body = run(s, "feature.base_body", {{"part", part}}).at("id").get<std::uint64_t>();
+    run(s, "feature.box", {{"corner", {200, 0, 0}}, {"size", {1, 1, 1}}});
+    run(s, "feature.combine", {{"target", block}, {"tools", {body}}, {"operation", "join"}});
+    // Through the block, which is another body without the part.
+    run(s, "feature.shell", {{"body", block}, {"faces", {{{"point", {0, 0, 10}}}}}, {"thickness", 1}});
+    const std::string made = bodyPart(s, block)->name;
+    for (const bool shown : {true, false}) {
+        INFO(shown);
+        const Json found = uses();
+        REQUIRE(found.size() == 1);
+        CHECK(found[0].at("name") == "B");
+        CHECK(found[0].at("active") == shown);
+        CHECK(names(found[0], "steps").size() == 3); // not the sketch, the extrude or the box
+        CHECK(names(found[0], "parts") == std::vector{made});
+        if (shown)
+            run(s, "variant.toggle");
+    }
+    CHECK_FALSE(s.execute("part.uses", {{"id", 999}}).ok);
 }

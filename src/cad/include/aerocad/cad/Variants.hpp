@@ -7,6 +7,8 @@
 #include "aerocad/cad/Design.hpp"
 
 #include <cstdint>
+#include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -15,11 +17,21 @@ namespace aerocad::cad {
 
 using VariantId = std::uint64_t;
 
+/// How the parts are shown in a variant. Kept for an inactive one; the active one has it in the document.
+struct VariantDisplay {
+    /// Names, visibility and colours of the parts that its timeline makes.
+    Design::PartSettingsMap timeline;
+    /// Visibility of the imported parts. Their geometry, names and colours are shared.
+    std::map<model::PartId, bool> imported;
+};
+
 struct Variant {
     VariantId id = 0;
     std::string name;
     /// Design state of an inactive variant. Stale for the active variant (see Design).
     Design::State state;
+    /// Empty when it is not known (a project of an earlier version): the parts stay as they are shown.
+    std::optional<VariantDisplay> display;
 };
 
 class VariantSet {
@@ -37,11 +49,12 @@ public:
 
     /// Adds a variant holding `state`. An empty name gets the next free letter (B, C, ...).
     /// Throws DesignError when the name is taken.
-    VariantId add(std::string name, Design::State state);
+    VariantId add(std::string name, Design::State state, std::optional<VariantDisplay> display = std::nullopt);
 
     /// Makes `id` active: stores `current` (the live design state) in the active variant
     /// and returns the state of `id` for Design::restore(). Throws DesignError for unknown ids.
-    Design::State activate(VariantId id, Design::State current);
+    /// The same for how the parts are shown: `display` is kept, that of `id` is found with find().
+    Design::State activate(VariantId id, Design::State current, std::optional<VariantDisplay> display = std::nullopt);
 
     /// Stored state of a variant; for the active one, `current` is returned.
     [[nodiscard]] Design::State stateOf(VariantId id, const Design::State& current) const;

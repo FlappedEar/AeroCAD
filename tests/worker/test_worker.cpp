@@ -1826,3 +1826,41 @@ TEST_CASE("A fit is not added to another variant than the one it was started in"
     execute(worker, "edit.redo"); // the duplicate can still be brought back
     CHECK(state(worker).at("variants").at("items").size() == 2);
 }
+
+TEST_CASE("An export is checked beside other requests and can be cancelled", "[worker]")
+{
+    Worker worker;
+    execute(worker, "feature.sphere", {{"diameter", 60}});
+    const Json before = state(worker);
+    const auto part = before.at("parts")[0].at("id");
+    const auto send = [&](Json header) { return ask(worker, std::move(header)).header; };
+    const auto ended = [&] {
+        for (int i = 0; i < 6000; ++i) {
+            const Json now = send({{"op", "poll"}}).at("data");
+            if (!now.at("running").get<bool>())
+                return now;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        FAIL("The check does not end");
+        return Json();
+    };
+    const Json order{{"op", "begin"}, {"name", "document.export_check"}, {"params", {{"ids", {part}}, {"format", "stl"}}}};
+    REQUIRE(send(order).at("ok") == true);
+    CHECK(state(worker) == before); // answered meanwhile
+    CHECK(send(order).at("ok") == false);
+    const Json last = ended();
+    CHECK(last.at("total") == 100);
+    CHECK(last.at("text").get<std::string>().find("Checking") != std::string::npos);
+    const Json report = send({{"op", "finish"}});
+    REQUIRE(report.at("ok") == true);
+    CHECK(report.at("data").at("parts")[0].at("watertight") == true);
+    CHECK(state(worker) == before);
+
+    REQUIRE(send(order).at("ok") == true);
+    CHECK(send({{"op", "cancel"}}).at("ok") == true);
+    ended();
+    CHECK(send({{"op", "finish"}}).value("error", "") == "Cancelled");
+    // What cannot be checked is refused before a thread is started.
+    CHECK(send({{"op", "begin"}, {"name", "document.export_check"}, {"params", {{"ids", {999}}}}}).at("ok") == false);
+    CHECK(send({{"op", "poll"}}).at("ok") == false);
+}

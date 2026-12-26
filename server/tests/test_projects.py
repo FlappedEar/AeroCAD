@@ -2809,15 +2809,15 @@ def test_export_checks_that_nobody_waits_for_are_not_run(api, monkeypatch):
     part = api.ok(add(api, id, 0, "box", size=[20, 10, 6]))["project"]["parts"][0]["id"]
     app = api.http.app
     worker = app.state.sessions.open[id].worker
-    execute, ran = worker.execute, []
+    request, ran = worker.request, []
 
-    async def slow(name, params):
-        if name == "document.export_check":
-            ran.append(params["format"])
+    async def slow(op, *args, **params):
+        if op == "begin":
+            ran.append(params["params"]["format"])
             await asyncio.sleep(0.2)
-        return await execute(name, params)
+        return await request(op, *args, **params)
 
-    monkeypatch.setattr(worker, "execute", slow)
+    monkeypatch.setattr(worker, "request", slow)
     cookie = "; ".join(f"{k}={v}" for k, v in api.http.cookies.items())
     path = f"/api/v1/projects/{id}/export-check"
 

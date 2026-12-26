@@ -7,7 +7,9 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -92,8 +94,20 @@ project::ProjectData snapshot(CommandContext& ctx)
     // Retained bookkeeping first (parts of suppressed features or other variants), then
     // the live document parts, which are newer.
     std::map<cad::FeatureId, project::TimelinePart> timeline;
-    for (const auto& info : ctx.design->partInfos())
-        timeline[info.feature] = {info.feature, std::nullopt, info.part, info.name, info.visible, nullptr, info.color};
+    // A version that does not read VariantDisplay takes the names of the other variants from here.
+    std::map<cad::FeatureId, const cad::Design::PartSettings*> elsewhere;
+    for (const auto& variant : p.variants.variants())
+        if (variant.id != p.variants.active() && variant.display)
+            for (const auto& [feature, settings] : variant.display->timeline)
+                elsewhere.emplace(feature, &settings);
+    for (const auto& info : ctx.design->partInfos()) {
+        const auto other = elsewhere.find(info.feature);
+        if (other == elsewhere.end() || ctx.design->feature(cad::featureOfBody(info.feature)) != nullptr)
+            timeline[info.feature] = {info.feature, std::nullopt, info.part, info.name, info.visible, nullptr, info.color};
+        else
+            timeline[info.feature] = {info.feature, std::nullopt, info.part, other->second->name,
+                                      other->second->visible, nullptr, other->second->color};
+    }
     for (const auto& part : ctx.document.parts()) {
         if (part.kind == model::PartKind::Imported)
             data.parts.push_back(part);
@@ -352,6 +366,32 @@ Json variantsToJson(CommandContext& ctx)
     return Json{{"variants", items}, {"active", p.variants.active()}, {"previous", p.variants.previous()}};
 }
 
+/// How the parts are shown now, which is how the active variant shows them.
+cad::VariantDisplay shownNow(const cad::Design& d, const model::Document& doc)
+{
+    cad::VariantDisplay out{d.partSettings(doc), {}};
+    for (const auto& part : doc.parts())
+        if (part.kind == model::PartKind::Imported)
+            out.imported[part.id] = part.visible;
+    return out;
+}
+
+/// Mirrors the design of a variant that has just become active, with its own names, colours and visibility.
+void showVariant(cad::Design& d, model::Document& doc, const std::optional<cad::VariantDisplay>& display)
+{
+    d.syncDocument(doc, display ? &display->timeline : nullptr);
+    if (!display)
+        return;
+    std::vector<std::pair<model::PartId, bool>> changed;
+    for (const auto& part : doc.parts())
+        if (part.kind == model::PartKind::Imported)
+            if (const auto was = display->imported.find(part.id);
+                was != display->imported.end() && was->second != part.visible)
+                changed.emplace_back(part.id, was->second);
+    for (const auto& [id, visible] : changed)
+        doc.modifyPart(id, [&](model::Part& part) { part.visible = visible; });
+}
+
 /// Runs a variant operation as one undoable step: undo restores both the variant set and
 /// the live design state, then mirrors the design into the document.
 template <typename Fn> void variantChange(CommandContext& ctx, const std::string& label, Fn&& fn)
@@ -360,6 +400,7 @@ template <typename Fn> void variantChange(CommandContext& ctx, const std::string
     cad::Design& d = *ctx.design;
     const cad::VariantSet beforeVariants = p.variants;
     const cad::Design::State beforeDesign = d.state();
+    const cad::VariantDisplay beforeDisplay = shownNow(d, ctx.document);
     try {
         fn(p.variants, d);
     } catch (const cad::DesignError& e) {
@@ -367,34 +408,38 @@ template <typename Fn> void variantChange(CommandContext& ctx, const std::string
         throw CommandError(e.what());
     }
     model::Document& doc = ctx.document;
-    d.syncDocument(doc);
+    // Only another variant brings its own display; the rest leaves the parts as they are.
+    const bool switched = p.variants.active() != beforeVariants.active();
+    showVariant(d, doc, switched ? p.variants.find(p.variants.active())->display : std::nullopt);
+    const std::optional<cad::VariantDisplay> before = switched ? std::optional(beforeDisplay) : std::nullopt;
+    const std::optional<cad::VariantDisplay> after = switched ? std::optional(shownNow(d, doc)) : std::nullopt;
     const cad::VariantSet afterVariants = p.variants;
     const cad::Design::State afterDesign = d.state();
     ProjectState* pp = &p;
     cad::Design* dp = &d;
     ctx.undoStack.push({label,
-                        [pp, dp, &doc, beforeVariants, beforeDesign]() {
+                        [pp, dp, &doc, beforeVariants, beforeDesign, before]() {
                             keepResults(*pp, *dp);
                             pp->variants = beforeVariants;
                             useResults(*pp, *dp);
                             dp->restore(beforeDesign);
-                            dp->syncDocument(doc);
+                            showVariant(*dp, doc, before);
                         },
-                        [pp, dp, &doc, afterVariants, afterDesign]() {
+                        [pp, dp, &doc, afterVariants, afterDesign, after]() {
                             keepResults(*pp, *dp);
                             pp->variants = afterVariants;
                             useResults(*pp, *dp);
                             dp->restore(afterDesign);
-                            dp->syncDocument(doc);
+                            showVariant(*dp, doc, after);
                         }});
 }
 
-void activate(ProjectState& p, cad::Design& d, cad::VariantId id)
+void activate(ProjectState& p, cad::Design& d, const model::Document& doc, cad::VariantId id)
 {
     if (id == p.variants.active())
         return;
     keepResults(p, d);
-    cad::Design::State state = p.variants.activate(id, d.state());
+    cad::Design::State state = p.variants.activate(id, d.state(), shownNow(d, doc));
     useResults(p, d);
     d.restore(std::move(state));
 }
@@ -441,20 +486,195 @@ Json compareStates(const cad::Design::State& a, const cad::Design::State& b)
                                 {"change", "modified"},
                                 {"patch", Json::diff(f->params, it->second->params)},
                                 {"suppressed", {{"a", f->suppressed}, {"b", it->second->suppressed}}}});
+            if (f->name != it->second->name)
+                features.back()["names"] = {{"a", f->name}, {"b", it->second->name}};
         }
     }
     for (const auto& [id, f] : fb) {
         if (!fa.contains(id))
             features.push_back({{"id", id}, {"name", f->name}, {"change", "only_in_b"}});
     }
-    return Json{{"parameters", params}, {"features", features}};
+    // Which steps are applied, and in which order the common ones come.
+    const auto markerOf = [](const cad::Design::State& s) { return cad::sketchEditTarget(s).value_or(s.marker); };
+    const auto common = [&](const cad::Design::State& s, const auto& other) {
+        std::vector<std::pair<cad::FeatureId, bool>> out; // with whether the step is before the marker
+        for (std::size_t i = 0; i < s.features.size(); ++i)
+            if (other.contains(s.features[i].id))
+                out.emplace_back(s.features[i].id, i < markerOf(s));
+        return out;
+    };
+    const auto ca = common(a, fb);
+    const auto cb = common(b, fa);
+    Json timeline = Json::object();
+    if (!std::ranges::equal(ca, cb, {}, &std::pair<cad::FeatureId, bool>::first,
+                            &std::pair<cad::FeatureId, bool>::first))
+        timeline["order"] = true;
+    const std::map<cad::FeatureId, bool> applied(cb.begin(), cb.end());
+    if (a.features.size() - markerOf(a) != b.features.size() - markerOf(b) ||
+        std::ranges::any_of(ca, [&](const auto& step) { return applied.at(step.first) != step.second; })) {
+        timeline["marker"] = {{"a", markerOf(a)}, {"b", markerOf(b)}};
+        timeline["steps"] = {{"a", a.features.size()}, {"b", b.features.size()}};
+    }
+    return Json{{"parameters", params}, {"features", features}, {"timeline", timeline}};
+}
+
+// --- What is built on a part ----------------------------------------------------------------
+
+/// The steps of a design that need an imported part, directly or through other steps.
+struct PartUses {
+    struct Step {
+        const cad::Feature* feature;
+        /// A step without chosen bodies changes whatever it touches, which only its geometry tells.
+        bool maybe;
+    };
+    std::vector<Step> steps;
+    /// Bodies (also of steps that do not need the part) and sketches that such a step makes or changes.
+    std::set<cad::FeatureId> results;
+
+    [[nodiscard]] bool affects(cad::FeatureId body) const
+    {
+        return results.contains(body) || std::ranges::any_of(steps, [&](const Step& step) {
+                   return !step.maybe && step.feature->id == cad::featureOfBody(body);
+               });
+    }
+};
+
+/// `parts`: the timeline body of every part that the timeline makes.
+PartUses usesOf(const cad::Design::State& state, model::PartId id,
+                const std::map<model::PartId, cad::FeatureId>& parts)
+{
+    PartUses out;
+    std::map<std::string, cad::FeatureId> named;
+    const auto number = [](const Json& j) { return j.is_number_integer() && j.get<std::int64_t>() > 0; };
+    for (const auto& f : state.features) {
+        const Json& p = f.params;
+        bool uses = false;
+        const auto refer = [&](const Json& ref) {
+            cad::FeatureId target = 0;
+            if (number(ref))
+                target = ref.get<cad::FeatureId>();
+            else if (ref.is_string())
+                if (const auto known = named.find(ref.get<std::string>()); known != named.end())
+                    target = known->second;
+            if (target != 0 && out.affects(target))
+                uses = true;
+            return target;
+        };
+        const auto onPart = [&](const Json& ref) {
+            if (!number(ref))
+                return;
+            const auto part = ref.get<model::PartId>();
+            if (part == id)
+                uses = true;
+            else if (const auto made = parts.find(part); made != parts.end())
+                refer(Json(made->second));
+        };
+        const std::function<void(const Json&)> walk = [&](const Json& j) {
+            if (j.is_array()) {
+                if (!j.empty() && !j.front().is_primitive())
+                    for (const Json& item : j)
+                        walk(item);
+                return;
+            }
+            if (!j.is_object())
+                return;
+            for (const auto& [key, value] : j.items()) {
+                if (key == "part") {
+                    onPart(value);
+                } else if (value.is_primitive()) {
+                    for (const char* ref : {"sketch", "body", "target", "feature", "plane", "axis"})
+                        if (key == ref)
+                            refer(value);
+                } else {
+                    if (value.is_array() && (key == "bodies" || key == "tools" || key == "sections" || key == "sketches"))
+                        for (const Json& item : value)
+                            refer(item);
+                    walk(value);
+                }
+            }
+        };
+        if (p.is_object() && p.contains("id"))
+            onPart(p.at("id")); // the surface that a surface step starts from
+        walk(p);
+        const std::string operation = p.is_object() && p.value("operation", Json()).is_string()
+                                          ? p.at("operation").get<std::string>()
+                                          : std::string();
+        const bool open = !uses && (operation == "join" || operation == "cut" || operation == "intersect") &&
+                          !p.contains("bodies") && !p.contains("body") && !p.contains("target");
+        const bool maybe = open && std::ranges::any_of(out.steps, [](const auto& step) { return !step.maybe; });
+        if (uses || maybe)
+            out.steps.push_back({&f, maybe});
+        if (uses) {
+            // The body that the step changes is another one without it.
+            for (const char* key : {"body", "target"})
+                if (p.contains(key))
+                    if (const auto changed = refer(p.at(key)); changed != 0)
+                        out.results.insert(changed);
+            if (p.contains("bodies") && p.at("bodies").is_array())
+                for (const Json& ref : p.at("bodies"))
+                    if (const auto changed = refer(ref); changed != 0)
+                        out.results.insert(changed);
+        }
+        named[f.name] = f.id;
+        if (p.is_object() && p.value("name", Json()).is_string())
+            named[p.at("name").get<std::string>()] = f.id;
+    }
+    return out;
+}
+
+void registerPartUses(CommandRegistry& r)
+{
+    r.add({"part.uses", "What is built on a part",
+           "Lists, for every design variant, the timeline steps that need an imported part (directly or through "
+           "other steps) and the parts they make or change. These fail when the part is removed. maybe: true "
+           "marks a step that changes whatever body it touches, so it may be affected. Variants in which nothing "
+           "needs the part are not listed.",
+           objectSchema({{"id", {{"type", "integer"}, {"minimum", 1}, {"description", "Imported part id."}}}}, {"id"})},
+          [](CommandContext& ctx, const Json& params) {
+              const ProjectState& p = projectState(ctx);
+              const auto id = params.at("id").get<model::PartId>();
+              const model::Part* part = ctx.document.part(id);
+              if (part == nullptr)
+                  throw CommandError("No part with id " + std::to_string(id));
+              std::map<model::PartId, cad::FeatureId> parts;
+              for (const auto& info : ctx.design->partInfos())
+                  parts[info.part] = info.feature;
+              Json variants = Json::array();
+              for (const auto& variant : p.variants.variants()) {
+                  const bool active = variant.id == p.variants.active();
+                  const cad::Design::State& state = active ? ctx.design->state() : variant.state;
+                  const PartUses uses = usesOf(state, id, parts);
+                  if (uses.steps.empty())
+                      continue;
+                  Json steps = Json::array();
+                  for (const auto& step : uses.steps)
+                      steps.push_back({{"id", step.feature->id},
+                                       {"name", step.feature->name},
+                                       {"type", step.feature->type},
+                                       {"maybe", step.maybe}});
+                  Json made = Json::array();
+                  const auto settings = active            ? ctx.design->partSettings(ctx.document)
+                                        : variant.display ? variant.display->timeline
+                                                          : cad::Design::PartSettingsMap{};
+                  for (const auto& [feature, shown] : settings)
+                      if (shown.kind && uses.affects(feature))
+                          made.push_back(shown.name);
+                  variants.push_back({{"id", variant.id},
+                                      {"name", variant.name},
+                                      {"active", active},
+                                      {"steps", std::move(steps)},
+                                      {"parts", std::move(made)}});
+              }
+              return Json{{"id", id}, {"name", part->name}, {"variants", std::move(variants)}};
+          });
 }
 
 void registerVariantCommands(CommandRegistry& r)
 {
     r.add({"variant.list", "Variants",
            "Lists the design variants (A/B comparison) with their user parameters. One variant is active; "
-           "edits (feature.*, parameter.*, sketch.*) apply to it. Imported parts are shared by all variants.",
+           "edits (feature.*, parameter.*, sketch.*) apply to it. Imported parts are shared by all variants. Each "
+           "variant keeps which parts are shown, and the names and colours of its timeline parts.",
            objectSchema(Json::object())},
           [](CommandContext& ctx, const Json&) { return variantsToJson(ctx); });
 
@@ -473,9 +693,10 @@ void registerVariantCommands(CommandRegistry& r)
                   params.contains("from") ? requireVariant(p, params.at("from")).id : p.variants.active();
               cad::VariantId id = 0;
               variantChange(ctx, "Duplicate Variant", [&](cad::VariantSet& vs, cad::Design& d) {
-                  id = vs.add(params.value("name", std::string()), vs.stateOf(from, d.state()));
+                  id = vs.add(params.value("name", std::string()), vs.stateOf(from, d.state()),
+                              from == vs.active() ? std::optional(shownNow(d, ctx.document)) : vs.find(from)->display);
                   if (params.value("activate", true))
-                      activate(p, d, id);
+                      activate(p, d, ctx.document, id);
               });
               Json out = variantsToJson(ctx);
               out["created"] = id;
@@ -491,7 +712,7 @@ void registerVariantCommands(CommandRegistry& r)
               const cad::Variant& v = requireVariant(p, params.at("variant"));
               const cad::VariantId id = v.id;
               variantChange(ctx, "Activate Variant " + v.name,
-                            [&](cad::VariantSet&, cad::Design& d) { activate(p, d, id); });
+                            [&](cad::VariantSet&, cad::Design& d) { activate(p, d, ctx.document, id); });
               return variantsToJson(ctx);
           });
 
@@ -511,7 +732,7 @@ void registerVariantCommands(CommandRegistry& r)
                   throw CommandError("No other variant to switch to; create one with variant.create");
               const std::string name = p.variants.find(target)->name;
               variantChange(ctx, "Activate Variant " + name,
-                            [&](cad::VariantSet&, cad::Design& d) { activate(p, d, target); });
+                            [&](cad::VariantSet&, cad::Design& d) { activate(p, d, ctx.document, target); });
               return variantsToJson(ctx);
           });
 
@@ -538,7 +759,9 @@ void registerVariantCommands(CommandRegistry& r)
 
     r.add({"variant.compare", "Compare Variants",
            "Lists what differs between two variants: user parameters (expressions) and features (only in one, "
-           "or modified with a JSON patch from a to b). Defaults: a = previous (or first other) variant, "
+           "or modified with a JSON patch from a to b, and names when it was renamed). timeline tells what is left: "
+           "order when common features come in another order, marker (with the number of steps) when other features "
+           "are rolled back. Defaults: a = previous (or first other) variant, "
            "b = active.",
            objectSchema({{"a", variantRefSchema("First variant.")}, {"b", variantRefSchema("Second variant.")}})},
           [](CommandContext& ctx, const Json& params) {
@@ -571,6 +794,7 @@ void registerProjectCommands(CommandRegistry& registry)
 {
     registerFileCommands(registry);
     registerVariantCommands(registry);
+    registerPartUses(registry);
 }
 
 } // namespace aerocad::commands

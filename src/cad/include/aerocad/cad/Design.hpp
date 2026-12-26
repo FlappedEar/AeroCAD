@@ -346,10 +346,25 @@ public:
     [[nodiscard]] const std::map<FeatureId, FeatureStatus>& statuses() const { return m_statuses; }
     [[nodiscard]] FeatureStatus status(FeatureId id) const;
 
+    /// What the user set on a part that the timeline makes.
+    struct PartSettings {
+        std::string name;
+        bool visible = true;
+        std::string color;
+        /// Kind of the part; empty when there was none (suppressed, rolled back, failed).
+        std::optional<model::PartKind> kind;
+    };
+    /// By body / sketch / plane / axis id (see featureOfBody).
+    using PartSettingsMap = std::map<FeatureId, PartSettings>;
+
     /// Mirrors bodies and sketches into the document: adds, updates and removes parts of
     /// kind Body / Sketch. Part ids stay stable for a feature across regenerations,
-    /// names and visibility set by the user are kept.
-    void syncDocument(model::Document& document);
+    /// names and visibility set by the user are kept. `settings` replaces what the parts have
+    /// now: another variant is shown, which has its own (parts not in it get the defaults).
+    void syncDocument(model::Document& document, const PartSettingsMap* settings = nullptr);
+
+    /// The settings of every timeline part, also of those that are not in `document` now.
+    [[nodiscard]] PartSettingsMap partSettings(const model::Document& document) const;
 
     /// Empties the design (new / opened project): state, cached results and the part
     /// bookkeeping of syncDocument().
@@ -422,12 +437,7 @@ private:
     /// Body / sketch feature id -> document part id (kept across undo).
     std::map<FeatureId, model::PartId> m_partIds;
     std::map<FeatureId, bool> m_sketchConsumed;
-    struct PartMeta {
-        std::string name;
-        bool visible = true;
-        std::string color;
-    };
-    std::map<FeatureId, PartMeta> m_partMeta;
+    PartSettingsMap m_partMeta;
     PartLookup m_partLookup;
     /// Mesh to B-rep conversions are slow: cached by immutable mesh identity. A part
     /// restored after removal may reuse its id and revision with different geometry.

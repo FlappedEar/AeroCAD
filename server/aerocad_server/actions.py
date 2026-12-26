@@ -92,8 +92,11 @@ class SetVisible(_Action):
 
 
 class Remove(_Action):
+    """`confirmed`: also when steps of the timeline need the part, in any variant."""
+
     action: Literal["remove"]
     part: PartId
+    confirmed: bool = False
 
 
 class Duplicate(_Action):
@@ -663,7 +666,15 @@ class FitSurface(_Task):
     blendRings: Annotated[int, Field(ge=0, le=50)] = 6
 
 
-Task = Annotated[ImportFile | FitSurface, Field(discriminator="kind")]
+class CheckExport(_Task):
+    """What an exported file would have wrong. Changes nothing; its result allows the download."""
+
+    kind: Literal["export_check"]
+    part: PartId
+    format: Literal["stl", "step"]
+
+
+Task = Annotated[ImportFile | FitSurface | CheckExport, Field(discriminator="kind")]
 #: What the browser may see of the engine's report on a fit.
 FIT_REPORT = ("maxDeviation", "tolerance", "withinTolerance", "faces", "solid", "freeEdges")
 
@@ -680,6 +691,9 @@ def to_task(task: _Task, project: str, store: Store) -> tuple[str, dict, dict]:
         case FitSurface():
             params = {"id": task.part, **task.model_dump(include={"tolerance", "creaseAngle", "blendRings"})}
             return "surface.fit_regions", params, {"part": task.part}
+        case CheckExport():
+            params = {"ids": [task.part], "format": task.format}
+            return "document.export_check", params, {"part": task.part, "format": task.format}
     raise ApiError(400, "unknown_task", "Unknown task")
 
 

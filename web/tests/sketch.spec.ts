@@ -1546,3 +1546,109 @@ for (const colorScheme of ["light", "dark"] as const)
     });
     expect(contrast).toBeGreaterThan(3);
   });
+
+/** A lip on the scan that only variant B has. */
+async function lipInB(page: Page) {
+  const variants = page.getByRole("region", { name: "Design variants" });
+  await variants.getByRole("button", { name: "Duplicate variant" }).click();
+  await expect(variants.getByLabel("Active variant")).toHaveValue("2");
+  const guide = page.getByRole("region", { name: "On the scan" });
+  await guide.getByRole("button", { name: "Draw on scan" }).click();
+  const box = (await view(page).boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(curves(page)).toHaveText("0");
+  await still(page);
+  await tool(page, "Rectangle").click();
+  await click(page, [-15, -10], [15, 10]);
+  await expect(profiles(page)).toHaveText("1");
+  await panel(page, "Sketch").getByRole("button", { name: "Finish sketch" }).click();
+  await guide.getByRole("button", { name: "Make a lip" }).click();
+  const lip = panel(page, "Part on surface");
+  await lip.getByLabel("Thickness", { exact: true }).fill("2");
+  await lip.getByRole("button", { name: "OK" }).click();
+  await expect(lip).toBeHidden({ timeout: 20_000 });
+  await expect(chip(page, "PartOnSurface1")).toBeVisible();
+  return variants;
+}
+
+test("a scan that a hidden variant is built on is removed only after a question, and one undo brings all back", async ({ app }) => {
+  await createWithScan(app, "Remove a scan");
+  const variants = await lipInB(app);
+  const active = variants.getByLabel("Active variant");
+  const lip = (await part(app).allTextContents()).at(-1)!;
+  await active.selectOption("1");
+  await expect(part(app)).toHaveText(["dome_scan"]);
+  const state = async () => (await app.request.get(`/api/v1/projects/${app.url().split("/").pop()}`)).json();
+  const before = await state();
+  const dialog = app.getByRole("dialog", { name: "Remove part" });
+
+  // Enter, Escape and Cancel keep the scan.
+  for (const leave of ["Enter", "Escape", "Cancel"]) {
+    await part(app).first().click();
+    await app.keyboard.press("Delete");
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    if (leave === "Cancel") await dialog.getByRole("button", { name: "Cancel" }).click();
+    else await app.keyboard.press(leave);
+    await expect(dialog).toBeHidden();
+    expect((await state()).revision, leave).toBe(before.revision);
+  }
+
+  await part(app).first().click({ button: "right" });
+  await app.getByRole("menuitem", { name: "Delete" }).click();
+  const list = dialog.getByRole("region", { name: "Variant B" });
+  await expect(list).toContainText(lip);
+  await expect(list.getByRole("listitem")).toHaveText(["Sketch1", "PartOnSurface1"]);
+  await expect(dialog.getByRole("region")).toHaveCount(1);
+  await app.screenshot({ path: test.info().outputPath("remove-scan.png") });
+  await dialog.getByRole("button", { name: "Remove anyway" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(part(app)).toHaveCount(0);
+
+  await app.keyboard.press("ControlOrMeta+z");
+  await expect(part(app)).toHaveText(["dome_scan"]);
+  await active.selectOption("2");
+  await expect(part(app)).toHaveText(["dome_scan", "Sketch1", lip]);
+  await expect(timeline(app).locator("[data-status=error]")).toHaveCount(0);
+  expect((await state()).timeline.features.map((f: { status: string }) => f.status)).toEqual(["ok", "ok"]);
+});
+
+test("variants keep what is hidden and named in them, and the comparison tells order and marker", async ({ app }) => {
+  await create(app, "Variant display");
+  for (const name of ["Box", "Cylinder"]) {
+    await open(app, "Create", name);
+    await panel(app, name).getByRole("button", { name: "OK" }).click();
+    await expect(chip(app, `${name}1`)).toBeVisible();
+  }
+  const variants = app.getByRole("region", { name: "Design variants" });
+  const active = variants.getByLabel("Active variant");
+  const names = await part(app).allTextContents();
+  await variants.getByRole("button", { name: "Duplicate variant" }).click();
+  await expect(active).toHaveValue("2");
+  await part(app).first().dblclick();
+  await app.getByLabel("Part name").fill("Splitter");
+  await app.getByLabel("Part name").press("Enter");
+  await expect(part(app).first()).toHaveText("Splitter");
+  await part(app).nth(1).click();
+  await app.keyboard.press("v");
+  const hidden = () => app.request.get(`/api/v1/projects/${app.url().split("/").pop()}`)
+    .then((r) => r.json()).then((s) => s.parts.map((p: { visible: boolean }) => !p.visible));
+  await expect.poll(hidden).toEqual([false, true]);
+  await active.selectOption("1");
+  await expect(part(app)).toHaveText(names);
+  expect(await hidden()).toEqual([false, false]);
+  await active.selectOption("2");
+  await expect(part(app).first()).toHaveText("Splitter");
+  expect(await hidden()).toEqual([false, true]);
+
+  await variants.getByRole("button", { name: "Compare variants" }).click();
+  await expect(variants).toContainText("No feature or parameter changes reported");
+  await chip(app, "Box1").click({ button: "right" });
+  await app.getByRole("menuitem", { name: "Rename" }).click();
+  await app.getByLabel("Feature name").fill("Base");
+  await app.getByLabel("Feature name").press("Enter");
+  await expect(variants).toContainText("Box1 → Base");
+  await chip(app, "Base").click({ button: "right" });
+  await app.getByRole("menuitem", { name: "Roll back to here" }).click();
+  await expect(variants).toContainText("Timeline marker 2 of 2 steps → 1 of 2 steps");
+});

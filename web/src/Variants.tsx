@@ -63,7 +63,7 @@ export function Variants({ project, disabled, onChange }: {
           </label>
           <p><strong>{other.name} → {current.name}</strong></p>
           <Comparison key={`${project.revision}-${other.id}`} id={project.id} revision={project.revision} a={other.id} b={active} />
-          <p className="muted">Imported scans are shared. This compares feature settings and named parameters only.</p>
+          <p className="muted">Imported scans are shared. This compares the steps, their order and named parameters, not the finished shapes.</p>
         </>
       )}
     </section>
@@ -85,13 +85,17 @@ function Comparison({ id, revision, a, b }: { id: string; revision: number; a: n
 
   if (error) return <p role="alert" className="error">{error}</p>;
   if (!result) return <p role="status">Comparing…</p>;
-  if (!result.features.length && !result.parameters.length) return <p>No feature or parameter changes reported.</p>;
+  const { order, marker, steps } = result.timeline;
+  if (!result.features.length && !result.parameters.length && !order && !marker)
+    return <p>No feature or parameter changes reported.</p>;
   return (
     <div className="variant-diff">
+      {marker && steps && <p><strong>Timeline marker</strong> {marker.a} of {steps.a} steps → {marker.b} of {steps.b} steps</p>}
+      {order && <p><strong>Timeline order</strong> The same steps come in another order</p>}
       {result.parameters.map((p) => <p key={p.name}><strong>{p.name}</strong> {p.a ?? "—"} → {p.b ?? "—"}</p>)}
       {result.features.map((f) => (
         <div key={f.id}>
-          <strong>{f.name}</strong> · {f.change === "only_in_a" ? "Removed" : f.change === "only_in_b" ? "Added" : "Modified"}
+          <strong>{f.names ? `${f.names.a} → ${f.names.b}` : f.name}</strong> · {f.change === "only_in_a" ? "Removed" : f.change === "only_in_b" ? "Added" : "Modified"}
           {f.suppressed && f.suppressed.a !== f.suppressed.b && <p>{f.suppressed.b ? "Suppressed" : "Enabled"}</p>}
           {f.fields.slice(0, 12).map((field, i) => (
             <p key={i}>{field.path.slice(1).replaceAll("/", " › ")} {field.op === "remove" ? "removed" :

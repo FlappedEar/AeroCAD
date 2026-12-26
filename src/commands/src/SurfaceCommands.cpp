@@ -658,9 +658,14 @@ cad::FeatureEvaluator::Output partOnSurface(const model::Document& doc, const ca
             if (!drapeWithin(rep, tolerance))
                 warnings.push_back(toleranceWarning(rep.p99Deviation, rep.maxDeviation, tolerance));
             if (rep.bridgedFraction > 0.05)
-                warnings.push_back("About " + std::to_string(static_cast<int>(rep.bridgedFraction * 100.0)) +
-                                   "% of the outline's area has no skin under it (holes, past the scan's "
-                                   "edge); the part bridges it smoothly");
+                warnings.push_back("About " + std::to_string(static_cast<int>(std::lround(rep.bridgedFraction * 100.0))) +
+                                   "% of " +
+                                   (rep.outlines > 1 ? "one of the " + std::to_string(rep.outlines) + " outlines"
+                                                     : std::string("the outline's area")) +
+                                   " has no skin under it (holes, past the scan's edge), around " +
+                                   std::to_string(std::lround(rep.bridgedAt.x)) + ", " +
+                                   std::to_string(std::lround(rep.bridgedAt.y)) + ", " +
+                                   std::to_string(std::lround(rep.bridgedAt.z)) + " mm; the part bridges it smoothly");
         } catch (const geometry::SurfaceFitError& e) {
             throw CommandError(std::string("Could not make the part on the scan: ") + e.what());
         }

@@ -88,6 +88,35 @@ Json withoutRegions(Json data)
     return data;
 }
 
+/// Digest of the names, colours and visibility of the parts in a variant that is not active.
+std::string displayDigest(const cad::VariantDisplay& display)
+{
+    std::vector<std::uint32_t> words;
+    const auto number = [&](std::uint64_t n) {
+        words.push_back(static_cast<std::uint32_t>(n));
+        words.push_back(static_cast<std::uint32_t>(n >> 32U));
+    };
+    const auto text = [&](const std::string& raw) {
+        // As the project file has it: a name from a damaged import may be no UTF-8.
+        const std::string s = Json(raw).dump(-1, ' ', false, Json::error_handler_t::replace);
+        number(s.size());
+        for (const char c : s)
+            words.push_back(static_cast<unsigned char>(c));
+    };
+    for (const auto& [feature, part] : display.timeline) {
+        number(feature);
+        text(part.name);
+        text(part.color);
+        words.push_back((part.visible ? 1U : 0U) | (part.kind ? 2U + 4U * static_cast<unsigned>(*part.kind) : 0U));
+    }
+    number(display.imported.size());
+    for (const auto& [part, visible] : display.imported) {
+        number(part);
+        words.push_back(visible ? 1U : 0U);
+    }
+    return selectionDigest(words);
+}
+
 /// Whether a point of the plane is on the surface of a cut.
 bool covers(const core::TriangleMesh& surface, const core::CutPlane& plane, const core::Vec3& point)
 {
@@ -177,7 +206,8 @@ Json Worker::begin(const std::string& name, const Json& params)
     if (m_task && m_task->running)
         throw std::runtime_error("Another task is running");
     const bool import = name == "document.import";
-    if (!import && name != "surface.fit_selection" && name != "surface.fit_regions")
+    const bool check = name == "document.export_check";
+    if (!import && !check && name != "surface.fit_selection" && name != "surface.fit_regions")
         throw std::runtime_error("Not a task: " + name);
     endTask();
     auto task = std::make_unique<Task>();
@@ -194,6 +224,21 @@ Json Worker::begin(const std::string& name, const Json& params)
                 return !t.cancel;
             };
             t.imported = io::importFile(path, options);
+        };
+    } else if (check) {
+        auto planned = m_session.plan(name, params);
+        if (const auto* refused = std::get_if<commands::CommandResult>(&planned))
+            throw std::runtime_error(refused->error);
+        task->work = [work = std::get<commands::BackgroundWork>(std::move(planned))](Task& t) {
+            t.total = 100;
+            commands::JobControl job;
+            job.onProgress = [&t](double fraction, const std::string& text) {
+                t.done = static_cast<int>(std::clamp(fraction, 0.0, 1.0) * 100.0);
+                const std::scoped_lock lock(t.textMutex);
+                t.text = text;
+            };
+            job.cancelled = [&t] { return t.cancel.load(); };
+            t.report = work.run(job);
         };
     } else if (auto fit = commands::prepareFit(m_session.document(), m_session.design(), name, params)) {
         triangles = fit->triangles;
@@ -228,7 +273,11 @@ Json Worker::poll() const
 {
     if (!m_task)
         throw std::runtime_error("No task is running");
-    return {{"running", m_task->running.load()}, {"done", m_task->done.load()}, {"total", m_task->total.load()}};
+    const std::scoped_lock lock(m_task->textMutex);
+    return {{"running", m_task->running.load()},
+            {"done", m_task->done.load()},
+            {"total", m_task->total.load()},
+            {"text", m_task->text}};
 }
 
 /// Runs the command with the result that was computed for it, so it is one ordinary step of the
@@ -245,6 +294,8 @@ Json Worker::finish()
         throw std::runtime_error("Cancelled");
     if (!task->error.empty())
         throw std::runtime_error(task->error);
+    if (task->report)
+        return std::move(*task->report);
     const std::string path = task->params.value("path", "");
     if (task->fitted) {
         if (m_session.project().variants.active() != task->variant)
@@ -533,14 +584,19 @@ Json Worker::state()
     std::erase_if(m_reduced, [this](const auto& entry) { return !m_geometry.contains(entry.first.first); });
     std::erase_if(m_selected, [this](const auto& entry) { return !m_geometry.contains(entry.first); });
     m_session.inspect().forgetUnused(m_session.document());
+    m_session.exportCache().forgetUnused(m_session.document());
     Json isolated = nullptr;
     if (const Isolation* on = isolation())
         isolated = {{"id", on->id}, {"hidden", on->hidden}};
     // A compact switcher for the browser. Listing variants must not copy every design on each edit.
     const auto& variants = m_session.project().variants;
     Json choices = Json::array();
-    for (const auto& variant : variants.variants())
+    for (const auto& variant : variants.variants()) {
         choices.push_back({{"id", variant.id}, {"name", variant.name}});
+        // Nobody sees how an inactive variant shows its parts, so a save is checked with a digest of it.
+        if (variant.id != variants.active() && variant.display)
+            choices.back()["display"] = displayDigest(*variant.display);
+    }
     return {{"project", info},
             {"variants",
              {{"items", std::move(choices)}, {"active", variants.active()}, {"previous", variants.previous()}}},

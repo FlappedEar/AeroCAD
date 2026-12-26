@@ -3,6 +3,7 @@
 
 #include "aerocad/geometry/OcctShape.hpp"
 #include "aerocad/geometry/SurfaceFit.hpp"
+#include "aerocad/geometry/Tessellation.hpp"
 
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
@@ -615,7 +616,105 @@ struct SkinFit {
     DrapeFitReport report;
 };
 
-SkinFit fitSkin(const core::MeshProjector& scan, const DrapeArea& area, const DrapeFitOptions& options)
+/// A closed outline as triangles in the coordinates of the sketch, with its box.
+struct Cover {
+    std::vector<std::array<std::array<double, 2>, 3>> triangles;
+    double u0 = std::numeric_limits<double>::infinity();
+    double v0 = std::numeric_limits<double>::infinity();
+    double u1 = -std::numeric_limits<double>::infinity();
+    double v1 = -std::numeric_limits<double>::infinity();
+};
+
+std::vector<Cover> coversOf(const std::vector<Shape>& outlines, const DrapeArea& area)
+{
+    std::vector<Cover> out;
+    for (const auto& o : outlines) {
+        if (o.isNull())
+            continue;
+        for (TopExp_Explorer f(o.impl()->shape, TopAbs_FACE); f.More(); f.Next()) {
+            const core::TriangleMesh mesh = tessellate(wrapShape(f.Current()));
+            Cover cover;
+            for (const auto& t : mesh.triangles()) {
+                auto& corners = cover.triangles.emplace_back();
+                for (std::size_t k = 0; k < 3; ++k) {
+                    const core::Vec3 p = mesh.vertices()[t[k]] - area.origin;
+                    corners[k] = {p.dot(area.x), p.dot(area.y)};
+                    cover.u0 = std::min(cover.u0, corners[k][0]);
+                    cover.v0 = std::min(cover.v0, corners[k][1]);
+                    cover.u1 = std::max(cover.u1, corners[k][0]);
+                    cover.v1 = std::max(cover.v1, corners[k][1]);
+                }
+            }
+            if (!cover.triangles.empty())
+                out.push_back(std::move(cover));
+        }
+    }
+    return out;
+}
+
+/// The share of an outline's samples that have no skin, and one in the middle of them.
+struct Missing {
+    double share = 0.0;
+    std::size_t sample = 0;
+};
+
+Missing missingUnder(const Cover& cover, const Raster& r, const DrapeArea& a)
+{
+    const auto column = [&](double u) { return std::clamp(static_cast<int>(std::floor((u - a.u0) / r.du)), 0, r.nu - 1); };
+    const auto row = [&](double v) { return std::clamp(static_cast<int>(std::floor((v - a.v0) / r.dv)), 0, r.nv - 1); };
+    const int i0 = column(cover.u0), j0 = row(cover.v0);
+    const int wide = column(cover.u1) + 1 - i0 + 1, high = row(cover.v1) + 1 - j0 + 1;
+    std::vector<char> inside(static_cast<std::size_t>(wide) * static_cast<std::size_t>(high), 0);
+    for (const auto& t : cover.triangles) {
+        const auto [ulo, uhi] = std::minmax({t[0][0], t[1][0], t[2][0]});
+        const auto [vlo, vhi] = std::minmax({t[0][1], t[1][1], t[2][1]});
+        for (int j = row(vlo); j <= std::min(row(vhi) + 1, r.nv - 1); ++j)
+            for (int i = column(ulo); i <= std::min(column(uhi) + 1, r.nu - 1); ++i) {
+                const double u = a.u0 + i * r.du, v = a.v0 + j * r.dv;
+                bool left = false, right = false;
+                for (std::size_t k = 0; k < 3; ++k) {
+                    const auto& p = t[k];
+                    const auto& q = t[(k + 1) % 3];
+                    const double turn = (q[0] - p[0]) * (v - p[1]) - (q[1] - p[1]) * (u - p[0]);
+                    left |= turn > 1e-9;
+                    right |= turn < -1e-9;
+                }
+                if (!(left && right))
+                    inside[static_cast<std::size_t>(j - j0) * wide + static_cast<std::size_t>(i - i0)] = 1;
+            }
+    }
+    std::size_t samples = 0;
+    double du = 0.0, dv = 0.0;
+    std::vector<std::pair<int, int>> none;
+    const auto count = [&](int i, int j) {
+        ++samples;
+        if (r.known[r.at(i, j)])
+            return;
+        none.emplace_back(i, j);
+        du += i;
+        dv += j;
+    };
+    for (int j = 0; j < high; ++j)
+        for (int i = 0; i < wide; ++i)
+            if (inside[static_cast<std::size_t>(j) * wide + static_cast<std::size_t>(i)])
+                count(i0 + i, j0 + j);
+    if (samples == 0) // smaller than the distance between samples
+        count(column(0.5 * (cover.u0 + cover.u1)), row(0.5 * (cover.v0 + cover.v1)));
+    Missing out;
+    if (none.empty())
+        return out;
+    out.share = static_cast<double>(none.size()) / static_cast<double>(samples);
+    du /= static_cast<double>(none.size());
+    dv /= static_cast<double>(none.size());
+    const auto middle = std::ranges::min_element(
+        none, {}, [&](const auto& s) { return std::hypot((s.first - du) * r.du, (s.second - dv) * r.dv); });
+    out.sample = r.at(middle->first, middle->second);
+    return out;
+}
+
+/// `narrowest`: the smaller side of the smallest outline, which must not fall between the samples.
+SkinFit fitSkin(const core::MeshProjector& scan, const DrapeArea& area, const DrapeFitOptions& options,
+                double narrowest = std::numeric_limits<double>::infinity())
 {
     const double wide = area.u1 - area.u0, high = area.v1 - area.v0;
     if (!(wide > 0.0) || !(high > 0.0))
@@ -625,7 +724,7 @@ SkinFit fitSkin(const core::MeshProjector& scan, const DrapeArea& area, const Dr
 
     // Samples at a third of the finest pole spacing, and enough of them across a small
     // outline in a larger area (at most 2048 per side).
-    const double smallest = std::min(area.insideU1 - area.insideU0, area.insideV1 - area.insideV0);
+    const double smallest = std::min({area.insideU1 - area.insideU0, area.insideV1 - area.insideV0, narrowest});
     Raster raster = sampleSkin(scan, area, std::max(std::min(finest / 3.0, smallest / 8.0), longest / 2047.0));
     keepMainSheet(raster, area, options.maxSlope);
 
@@ -721,13 +820,28 @@ DrapedPart partOnScan(const core::MeshProjector& scan, const DrapeArea& area, co
     const auto started = std::chrono::steady_clock::now();
     if (!(thickness > 0.0))
         throw SurfaceFitError("Thickness must be positive");
-    SkinFit fit = fitSkin(scan, area, options);
+    const std::vector<Cover> covers = coversOf(outlines, area);
+    double narrowest = std::numeric_limits<double>::infinity();
+    for (const Cover& c : covers)
+        narrowest = std::min({narrowest, c.u1 - c.u0, c.v1 - c.v0});
+    SkinFit fit = fitSkin(scan, area, options, narrowest);
     const Raster& raster = fit.raster;
     const std::vector<double>& skin = fit.skin;
     const std::vector<double>& skinPoles = fit.poles;
     const int pu = fit.pu, pv = fit.pv;
     DrapedPart result;
     result.report = fit.report;
+    result.report.outlines = covers.size();
+    if (!covers.empty())
+        result.report.bridgedFraction = 0.0;
+    for (const Cover& c : covers)
+        if (const Missing missing = missingUnder(c, raster, area); missing.share > result.report.bridgedFraction) {
+            result.report.bridgedFraction = missing.share;
+            const auto at = static_cast<int>(missing.sample);
+            result.report.bridgedAt = area.origin + area.x * (area.u0 + (at % raster.nu) * raster.du) +
+                                      area.y * (area.v0 + (at / raster.nu) * raster.dv) +
+                                      area.normal * skin[missing.sample];
+        }
 
     const AxisFit fitU(raster.nu, pu), fitV(raster.nv, pv);
     std::vector<double> lower, upper;

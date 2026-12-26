@@ -143,3 +143,33 @@ test("fitting within tolerance still reports omitted geometry", async ({ app }) 
   await expect(alert).toContainText(warning);
   await expect(alert).toHaveClass(/warning/);
 });
+
+test("an export check says what it does, leaves the project usable and can be cancelled", async ({ app, browser, server }) => {
+  await app.getByLabel("Name of the new project").fill("Long check");
+  await app.keyboard.press("Enter");
+  await importFile(app, waves(600));
+  await expect(part(app)).toHaveCount(1, { timeout: 30_000 });
+  await app.getByRole("button", { name: "Export", exact: true }).click();
+  const dialog = app.getByRole("complementary", { name: "Export", exact: true });
+  const progress = dialog.getByRole("status", { name: "Preparing export" });
+  const check = dialog.getByRole("button", { name: "Check export" });
+  await check.click();
+  await expect(progress).toContainText(/Checking/);
+  await expect(running(app)).toHaveCount(0); // told once, in the panel
+  // Another window sees it, and the project answers there.
+  const other = await newSession(browser, server);
+  await other.goto(app.url());
+  await expect(part(other)).toHaveCount(1);
+  await progress.getByRole("button", { name: "Cancel" }).click();
+  await expect(progress).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: /Download/ })).toHaveCount(0);
+  await expect(check).toBeEnabled();
+
+  // Closing the panel ends a check that nobody waits for any more.
+  await check.click();
+  await expect(progress.getByRole("button", { name: "Cancel" })).toBeEnabled();
+  await dialog.getByRole("button", { name: "Close export" }).click();
+  await expect.poll(async () => (await (await app.request.get(`/api/v1/projects/${app.url().split("/").pop()}`)).json()).task?.state)
+    .toBe("cancelled");
+  await other.context().close();
+});

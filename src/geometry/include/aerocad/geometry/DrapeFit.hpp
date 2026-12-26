@@ -47,7 +47,11 @@ struct DrapeFitReport {
     double maxDeviation = 0.0;    ///< mm, on the followed skin inside the outline.
     double rmsDeviation = 0.0;    ///< mm.
     double p99Deviation = 0.0;    ///< mm.
-    double bridgedFraction = 0.0; ///< Share of the outline's rectangle with no skin to follow (holes, off the scan).
+    /// Share of the area with no skin to follow (holes, off the scan): of the outline where it is largest
+    /// (partOnScan; the others can be whole), of the rectangle without outlines (skinOnScan).
+    double bridgedFraction = 0.0;
+    core::Vec3 bridgedAt;     ///< In the middle of what is missing there.
+    std::size_t outlines = 0; ///< Closed outlines, each one a solid.
     /// The scan's own noise under the outline, one standard deviation, mm (0 when it cannot
     /// be told). A scan with noise s is never followed closer than about 2.6 s.
     double scanNoise = 0.0;

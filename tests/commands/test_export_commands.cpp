@@ -911,3 +911,54 @@ TEST_CASE("The STEP check also says when a part reaches behind its scan", "[comm
         CHECK(report.at("errors").empty());
     }
 }
+
+TEST_CASE("The export check names the facet error, which is limited on a big part", "[commands][export]")
+{
+    commands::Session s;
+    const double diameter = GENERATE(40.0, 1600.0);
+    REQUIRE(s.execute("feature.cylinder", {{"diameter", diameter}, {"height", 40}}).ok);
+    const auto& part = s.document().parts().back();
+    const auto check = s.execute("document.export_check", {{"ids", {part.id}}, {"minWall", 0}});
+    INFO(check.toJson().dump());
+    REQUIRE(check.ok);
+    const Json& report = check.data.at("parts")[0];
+    // Of the mesh as made here: how far the middle of a side on the rim is inside the circle.
+    const auto mesh = geometry::tessellate(*part.shape, geometry::printTessellation(*part.shape));
+    double worst = 0.0;
+    for (const auto& t : mesh.triangles())
+        for (std::size_t k = 0; k < 3; ++k) {
+            const core::Vec3 a = mesh.vertices()[t[k]], b = mesh.vertices()[t[(k + 1) % 3]];
+            const double r = 0.5 * diameter;
+            if (std::hypot(a.x, a.y) > r - 1e-6 && std::hypot(b.x, b.y) > r - 1e-6 && (a - b).length() < 0.5 * r)
+                worst = std::max(worst, r - std::hypot(0.5 * (a.x + b.x), 0.5 * (a.y + b.y)));
+        }
+    CHECK(worst > 0.0);
+    CHECK(worst <= 1.1 * geometry::kMaxPrintDeflection);
+    CHECK(report.at("facetError").get<double>() == Approx(worst).margin(0.002));
+    CHECK(report.at("triangles") == mesh.triangleCount());
+    // A STEP file has no facets.
+    const auto step = s.execute("document.export_check", {{"ids", {part.id}}, {"format", "step"}});
+    CHECK_FALSE(step.data.at("parts")[0].contains("facetError"));
+}
+
+TEST_CASE("An export writes the mesh that was checked, until the part changes", "[commands][export]")
+{
+    TempDir dir;
+    commands::Session s;
+    const auto id = addPrintBox(s);
+    REQUIRE(s.execute("document.export_check", {{"ids", {id}}, {"minWall", 0}}).ok);
+    const auto shown = s.document().part(id)->mesh;
+    const auto kept = s.exportCache().find(shown);
+    REQUIRE(kept);
+    REQUIRE(kept->crossings);
+    REQUIRE(s.execute("document.export", {{"ids", {id}}, {"path", dir.file("a.stl")}}).ok);
+    CHECK(s.exportCache().find(shown)->mesh == kept->mesh);
+
+    REQUIRE(s.execute("feature.edit", {{"id", s.document().part(id)->featureId}, {"params", {{"size", {30, 10, 4}}}}}).ok);
+    CHECK_FALSE(s.exportCache().find(s.document().part(id)->mesh));
+    REQUIRE(s.execute("document.export", {{"ids", {id}}, {"path", dir.file("b.stl")}}).ok);
+    CHECK(readFile(dir.file("a.stl")) != readFile(dir.file("b.stl")));
+    s.document().removePart(id);
+    s.exportCache().forgetUnused(s.document());
+    CHECK_FALSE(s.exportCache().find(shown));
+}

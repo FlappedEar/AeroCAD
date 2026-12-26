@@ -452,8 +452,8 @@ def create_app(settings: Settings) -> FastAPI:
     @app.post("/api/v1/projects/{project}/export-check")
     async def check_export(project: str, body: ExportSelection, request: Request):
         return await finish(
-            sessions.export(
-                project, body.expectedRevision, body.part, body.format, gone=request.is_disconnected
+            sessions.check_export(
+                project, body.expectedRevision, body.part, body.format, request.is_disconnected
             )
         )
 

@@ -40,6 +40,7 @@ import { Simulations } from "./Simulations";
 import { Parameters, type RegisterEdit } from "./Parameters";
 import { PartMenu, type MenuAt } from "./PartMenu";
 import { Item, Popup, type At } from "./Popup";
+import { RemovePart, type Removal } from "./RemovePart";
 import { Timeline } from "./Timeline";
 import type { View } from "./view";
 import { Viewport } from "./Viewport";
@@ -62,19 +63,22 @@ const running = (task: Task | null | undefined) => task?.state === "running" || 
 const GLASS: Record<string, string> = { sketch: "Sketch", plane: "Construction plane", axis: "Construction axis" };
 
 /** What a task is doing. */
-const doing = ({ kind, state, file, triangles, done, total }: Task) => {
+const doing = ({ kind, state, file, triangles, done, total, text }: Task) => {
   if (state === "stopping") return "Cancelling…";
   if (kind === "import") return `Reading ${file}: ${done}%`;
+  if (kind === "export_check") return `${text || "Checking the export…"} ${done}%`;
   const steps = total > 1 ? ` ${done} of ${total}` : "";
   return `Fitting ${kind === "smooth" ? "a surface" : "patches"} to ${number(triangles)} triangles…${steps}`;
 };
 
 /** How a task has ended. */
-const outcome = ({ kind, state, file, message, result }: Task): Notice => {
-  const what = kind === "import" ? `The import of ${file}` : "The surface fit";
+const outcome = (task: Task): Notice => {
+  const { kind, state, file, message } = task;
+  const what = kind === "import" ? `The import of ${file}` : kind === "export_check" ? "The export check" : "The surface fit";
   if (state === "cancelled") return { text: `${what} was cancelled.`, kind: "done" };
   if (state === "failed") return { text: `${what} failed: ${message}`, kind: "error" };
-  const { name, warnings, faces, solid, freeEdges, ...rest } = result!;
+  if (task.kind === "export_check") return { text: `Export check of “${task.result!.part.name}”: ${task.result!.summary}`, kind: "done" };
+  const { name, warnings, faces, solid, freeEdges, ...rest } = task.result!;
   if (kind === "import") return { text: [`Imported “${name}”.`, ...warnings].join(" "), kind: warnings.length ? "warning" : "done" };
   const fit = rest as Deviation;
   const patches = `${faces} ${faces === 1 ? "patch" : "patches"}, ${solid ? "a closed solid" : `open, ${freeEdges} free edges`}. `;
@@ -105,6 +109,7 @@ export function Editor({ id, leave, onLoggedOut }: {
   const [tool, setTool] = useState<Tool & { opened: number }>({ type: "", opened: 0 });
   /** The sketch in its panel; null while its plane is chosen. */
   const [drawing, setDrawing] = useState<number | null>(null);
+  const [removal, setRemoval] = useState<Removal | null>(null);
   const [kinds, setKinds] = useState<(At & { menu: Menu }) | null>(null);
   const [navigation, setNavigation] = useState(remembered);
   const latest = useRef<Project | null>(null);
@@ -160,6 +165,7 @@ export function Editor({ id, leave, onLoggedOut }: {
       setRenaming(null);
       setMenu(null);
       setKinds(null);
+      setRemoval(null);
       setPanel(null);
       setDrawing(null);
       setHeat(null);
@@ -254,9 +260,28 @@ export function Editor({ id, leave, onLoggedOut }: {
     [id, change, clearNotice, generation],
   );
 
-  /** Runs a task to its end. Null when the server was restarted and has forgotten it. */
+  /** Removes a part, or asks first when steps are built on it. */
+  const remove = useCallback(
+    (part: number) => {
+      clearNotice();
+      void change(async (current) => {
+        try {
+          return (await runCommand(id, current.revision, { action: "remove", part })).project;
+        } catch (e) {
+          if (!(e instanceof ApiError) || e.code !== "part_in_use") throw e;
+          const name = current.parts.find((p) => p.id === part)?.name ?? "";
+          setRemoval({ part, name, revision: current.revision, uses: e.uses });
+          return current;
+        }
+      });
+    },
+    [id, change, clearNotice],
+  );
+
+  /** Runs a task to its end, or until `signal` cancels it. Null when the server was restarted and has forgotten it. */
   const work = useCallback(
-    async (order: TaskOrder) => {
+    async (order: TaskOrder, signal?: AbortSignal) => {
+      const stop = () => void cancelTask(id).catch(() => {}); // it is ending anyway, or the server is gone
       let failure: unknown;
       let end = Promise.resolve<Task | null>(null);
       await change(async (current) => {
@@ -267,8 +292,11 @@ export function Editor({ id, leave, onLoggedOut }: {
           if (now.session !== current.session) return now;
           // The events can have overtaken the answer.
           const known = now.task?.id === begun.id ? now.task : begun;
-          if (running(known)) end = new Promise((ended) => (ours.current = { id: begun.id, ended }));
-          else end = Promise.resolve(known);
+          if (running(known)) {
+            end = new Promise((ended) => (ours.current = { id: begun.id, ended }));
+            if (signal?.aborted) stop();
+            signal?.addEventListener("abort", stop);
+          } else end = Promise.resolve(known);
           return { ...now, task: known };
         } catch (e) {
           failure = e;
@@ -276,7 +304,7 @@ export function Editor({ id, leave, onLoggedOut }: {
         }
       });
       if (failure) throw failure;
-      return end;
+      return end.finally(() => signal?.removeEventListener("abort", stop));
     },
     [id, change],
   );
@@ -302,7 +330,7 @@ export function Editor({ id, leave, onLoggedOut }: {
       try {
         const ended = await work(order);
         if (!ended) return setNotice({ text: "The surface fit was lost: the server was restarted.", kind: "error" });
-        if (ended.state === "finished") {
+        if (ended.state === "finished" && ended.kind !== "export_check") {
           setSelected(ended.result!.id);
           // As in the desktop application: the scan would cover the surface.
           if (order.kind === "smooth") {
@@ -498,14 +526,14 @@ export function Editor({ id, leave, onLoggedOut }: {
       else if (key === "i") setPanel("measure");
       else if (key === "m") setPanel("move");
       else if (key === "v" && part) void run({ action: "set_visible", part: part.id, visible: !part.visible });
-      else if ((e.key === "Delete" || e.key === "Backspace") && part) void run({ action: "remove", part: part.id });
+      else if ((e.key === "Delete" || e.key === "Backspace") && part) remove(part.id);
       else if (e.key === "Escape") setSelected(null);
       else return;
       e.preventDefault();
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [part, run, save, moving]);
+  }, [part, run, remove, save, moving]);
 
   if (!project)
     return (
@@ -736,7 +764,8 @@ export function Editor({ id, leave, onLoggedOut }: {
         onError={(text) => setNotice({ text, kind: "error" })} />
       {panel === "export" && (
         <ExportPanel key={`${project.id}-${project.revision}-${project.variants.active}`} project={project}
-          selected={selected} onSelect={setSelected} onClose={close} busy={busy} />
+          selected={selected} onSelect={setSelected} onClose={close} onCheck={work}
+          busy={queued || (running(task) && task?.kind !== "export_check")} />
       )}
       {panel === "tunnel" && <Simulations project={project} part={part} onClose={close} onError={fail} />}
       {panel === "measure" && <Measure project={project} section={section.plane} view={view} onRun={run} onClose={close} />}
@@ -811,7 +840,7 @@ export function Editor({ id, leave, onLoggedOut }: {
             <button onClick={upload.cancel}>Cancel</button>
           </p>
         )}
-        {task && running(task) && (
+        {task && running(task) && !(panel === "export" && task.kind === "export_check" && task.id === startedHere.current) && (
           <p className="notice" role="status" aria-label="Task">
             {doing(task)}
             <progress max={task.total > 1 ? task.total : undefined} value={task.total > 1 ? task.done : undefined} />
@@ -876,7 +905,16 @@ export function Editor({ id, leave, onLoggedOut }: {
         <PartMenu at={menu} part={menuPart} project={project} onRun={run} onIsolate={isolate}
           onRename={() => setRenaming(menuPart.id)} onFit={() => view.current?.fit(menuPart.bounds)}
           onSurface={() => setPanel("area")} onMove={() => setPanel("move")}
+          onRemove={() => remove(menuPart.id)}
           onClose={() => setMenu(null)} />
+      )}
+      {removal && (
+        <RemovePart {...removal} onCancel={() => setRemoval(null)}
+          onRemove={() => {
+            setRemoval(null);
+            // Against the state that the list was made for: another change needs another look.
+            void change(async () => (await runCommand(id, removal.revision, { action: "remove", part: removal.part, confirmed: true })).project);
+          }} />
       )}
       {kinds && (
         <Popup at={kinds} label={kinds.menu} onClose={() => setKinds(null)}>

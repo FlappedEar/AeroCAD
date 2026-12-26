@@ -5821,7 +5821,7 @@ void Design::setPartInfo(FeatureId feature, model::PartId part, std::string name
                          std::string color)
 {
     m_partIds[feature] = part;
-    m_partMeta[feature] = {std::move(name), visible, std::move(color)};
+    m_partMeta[feature] = {std::move(name), visible, std::move(color), std::nullopt};
 }
 
 std::vector<Design::PartInfo> Design::partInfos() const
@@ -5838,6 +5838,17 @@ std::vector<Design::PartInfo> Design::partInfos() const
         }
         out.push_back(std::move(info));
     }
+    return out;
+}
+
+Design::PartSettingsMap Design::partSettings(const model::Document& document) const
+{
+    PartSettingsMap out = m_partMeta;
+    for (auto& [_, settings] : out)
+        settings.kind.reset();
+    for (const auto& part : document.parts())
+        if (part.kind != model::PartKind::Imported)
+            out[part.featureId] = {part.name, part.visible, part.color, part.kind};
     return out;
 }
 
@@ -6023,7 +6034,7 @@ core::TriangleMesh drapeFill(const core::TriangleMesh& fill, const core::Triangl
 
 } // namespace
 
-void Design::syncDocument(model::Document& document)
+void Design::syncDocument(model::Document& document, const PartSettingsMap* settings)
 {
     struct Wanted {
         FeatureId id;
@@ -6119,10 +6130,7 @@ void Design::syncDocument(model::Document& document)
 
     // Remember user-controlled settings of every timeline part, so a part that disappears
     // (suppress, roll back, delete) comes back with them (unsuppress, undo, ...).
-    for (const auto& part : document.parts()) {
-        if (part.kind != model::PartKind::Imported)
-            m_partMeta[part.featureId] = {part.name, part.visible, part.color};
-    }
+    m_partMeta = settings != nullptr ? *settings : partSettings(document);
 
     // Remove parts whose feature output disappeared.
     std::vector<model::PartId> stale;
@@ -6159,6 +6167,16 @@ void Design::syncDocument(model::Document& document)
             }
         }
         const bool wasConsumed = m_sketchConsumed[fid];
+        const auto applySettings = [&](model::Part& part) {
+            part.name = w.name;
+            part.visible = !(w.kind == model::PartKind::Sketch && w.consumed);
+            part.color.clear();
+            if (auto meta = m_partMeta.find(fid); meta != m_partMeta.end()) {
+                part.name = meta->second.name;
+                part.visible = meta->second.visible;
+                part.color = meta->second.color;
+            }
+        };
         if (existing != nullptr) {
             document.modifyPart(existing->id, [&](model::Part& part) {
                 // A region selection holds triangle indices: keep it only while the
@@ -6169,7 +6187,9 @@ void Design::syncDocument(model::Document& document)
                 part.shape = w.shape;
                 part.source = source;
                 part.edgeSegments = w.segments;
-                if (w.kind == model::PartKind::Sketch && w.consumed && !wasConsumed)
+                if (settings != nullptr)
+                    applySettings(part);
+                else if (w.kind == model::PartKind::Sketch && w.consumed && !wasConsumed)
                     part.visible = false; // Fusion hides a sketch once a feature uses it
                 else if (w.kind == model::PartKind::Sketch && !w.consumed && wasConsumed)
                     part.visible = true; // ... and shows it again when that feature goes away
@@ -6178,19 +6198,13 @@ void Design::syncDocument(model::Document& document)
             model::Part part;
             auto known = m_partIds.find(fid);
             part.id = known == m_partIds.end() ? 0 : known->second;
-            part.name = w.name;
             part.kind = w.kind;
             part.featureId = fid;
             part.mesh = w.mesh;
             part.shape = w.shape;
             part.source = source;
             part.edgeSegments = std::move(w.segments);
-            part.visible = !(w.kind == model::PartKind::Sketch && w.consumed);
-            if (auto meta = m_partMeta.find(fid); meta != m_partMeta.end()) {
-                part.name = meta->second.name;
-                part.visible = meta->second.visible;
-                part.color = meta->second.color;
-            }
+            applySettings(part);
             m_partIds[fid] = document.addPart(std::move(part));
         }
         m_sketchConsumed[fid] = w.consumed;

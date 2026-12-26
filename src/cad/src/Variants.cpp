@@ -9,7 +9,7 @@ namespace aerocad::cad {
 
 VariantSet::VariantSet()
 {
-    m_variants.push_back({1, "A", {}});
+    m_variants.push_back({1, "A", {}, std::nullopt});
 }
 
 const Variant* VariantSet::find(VariantId id) const
@@ -46,18 +46,18 @@ std::string VariantSet::nextName() const
     }
 }
 
-VariantId VariantSet::add(std::string name, Design::State state)
+VariantId VariantSet::add(std::string name, Design::State state, std::optional<VariantDisplay> display)
 {
     if (name.empty())
         name = nextName();
     if (findByName(name) != nullptr)
         throw DesignError("A variant named '" + name + "' already exists");
     const VariantId id = m_nextId++;
-    m_variants.push_back({id, std::move(name), committedState(std::move(state))});
+    m_variants.push_back({id, std::move(name), committedState(std::move(state)), std::move(display)});
     return id;
 }
 
-Design::State VariantSet::activate(VariantId id, Design::State current)
+Design::State VariantSet::activate(VariantId id, Design::State current, std::optional<VariantDisplay> display)
 {
     Variant& target = require(id);
     if (id == m_active)
@@ -67,7 +67,9 @@ Design::State VariantSet::activate(VariantId id, Design::State current)
     FeatureId nextId = current.nextId;
     for (const auto& v : m_variants)
         nextId = std::max(nextId, v.state.nextId);
-    require(m_active).state = committedState(std::move(current));
+    Variant& left = require(m_active);
+    left.state = committedState(std::move(current));
+    left.display = std::move(display);
     m_previous = m_active;
     m_active = id;
     target.state.nextId = nextId;

@@ -236,6 +236,22 @@ std::string encodeProject(const ProjectData& data)
         Json j{{"id", v.id}, {"name", v.name}};
         if (v.id != data.variants.active())
             j["design"] = cad::stateToJson(v.state);
+        // Optional: a version that does not know it shows the parts as in the active variant.
+        if (v.id != data.variants.active() && v.display) {
+            Json timeline = Json::array();
+            for (const auto& [feature, part] : v.display->timeline) {
+                Json t{{"feature", feature}, {"name", part.name}, {"visible", part.visible}};
+                if (!part.color.empty())
+                    t["color"] = part.color;
+                if (part.kind)
+                    t["kind"] = kindName(*part.kind);
+                timeline.push_back(std::move(t));
+            }
+            Json imported = Json::array();
+            for (const auto& [part, visible] : v.display->imported)
+                imported.push_back({{"id", part}, {"visible", visible}});
+            j["display"] = {{"timeline", std::move(timeline)}, {"imported", std::move(imported)}};
+        }
         variants.push_back(std::move(j));
     }
 
@@ -393,6 +409,21 @@ ProjectData decodeImpl(std::string_view bytes)
             v.name = field<std::string>(j, "name", "variant");
             if (j.contains("design"))
                 v.state = cad::stateFromJson(j.at("design"));
+            if (j.contains("display")) {
+                const Json& saved = j.at("display");
+                cad::VariantDisplay display;
+                for (const auto& t : saved.value("timeline", Json::array())) {
+                    auto& part = display.timeline[field<cad::FeatureId>(t, "feature", "variant part")];
+                    part.name = t.value("name", "");
+                    part.visible = t.value("visible", true);
+                    part.color = savedColor(t);
+                    if (t.contains("kind"))
+                        part.kind = kindFromName(field<std::string>(t, "kind", "variant part"));
+                }
+                for (const auto& i : saved.value("imported", Json::array()))
+                    display.imported[field<model::PartId>(i, "id", "variant part")] = i.value("visible", true);
+                v.display = std::move(display);
+            }
             variants.push_back(std::move(v));
         }
         if (!variants.empty()) {

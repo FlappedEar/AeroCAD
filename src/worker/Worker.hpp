@@ -13,6 +13,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -21,7 +22,7 @@
 namespace aerocad::worker {
 
 /// Bumped when a request or response changes in a way an older gateway would misread.
-inline constexpr int kProtocolVersion = 14;
+inline constexpr int kProtocolVersion = 15;
 
 /// Answers the gateway's requests on one live Session, in order. Requests:
 ///
@@ -52,13 +53,14 @@ inline constexpr int kProtocolVersion = 14;
 ///                                               a construction axis, `tolerance` mm from the click; `sketch`:
 ///                                               what a sketch can lie on, also beside a hole of a scan
 ///   {id, op: "selection", part, maxTriangles}   the selected triangles of a part as a MeshBuffer
-///   {id, op: "begin", name, params}             starts document.import, surface.fit_selection or
-///                                               surface.fit_regions on a thread
+///   {id, op: "begin", name, params}             starts document.import, surface.fit_selection,
+///                                               surface.fit_regions or document.export_check on a thread
 ///   {id, op: "poll"}, {id, op: "cancel"}, {id, op: "finish"}
 ///
 /// Such a task reads its file, or the scan as it is now, while other requests are answered. Nothing
 /// changes until `finish`, and a fit changes nothing either when the scan, its selection or the options
-/// are no longer those that were fitted. One task at a time.
+/// are no longer those that were fitted. `finish` of an export check returns its report on the parts as
+/// they were at `begin`, and changes nothing. One task at a time.
 ///
 /// `selection.pick_region` and `selection.brush` also take `view` (as selection.lasso), `path` (points
 /// in that view, from 0 to 1) and `section` in place of `id` and points: what lies under the path is
@@ -123,8 +125,8 @@ private:
         std::uint64_t exitStep = 0; ///< Undo token of the Unisolate that ended it.
     };
 
-    /// Work on a thread. It only touches `work`, the atomics, `fitted`, `imported` and `error`; the
-    /// last three belong to the main thread once `running` is false.
+    /// Work on a thread. It only touches `work`, the atomics, `text`, `fitted`, `imported`, `report` and
+    /// `error`; the last four belong to the main thread once `running` is false.
     struct Task {
         cad::VariantId variant = 0; ///< The active one when it was started.
         std::string command;
@@ -137,6 +139,9 @@ private:
         std::atomic<bool> running{true};
         std::optional<commands::FitStage::Result> fitted;
         std::optional<io::ImportResult> imported;
+        std::optional<nlohmann::json> report;
+        std::mutex textMutex;
+        std::string text; ///< What is being done; guarded by `textMutex`.
         std::string error;
         std::thread thread;
     };
