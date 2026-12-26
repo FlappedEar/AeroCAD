@@ -186,6 +186,28 @@ test("a big scan is shown reduced, says so, and can be shown in full", async ({ 
   release();
   await shown(app, triangles);
   await expect(app.getByTestId("reduced")).toBeHidden();
+
+  // Here the processor draws. It turns the coarse mesh and draws all of it when the view is let go or rests.
+  const view = app.getByTestId("viewport");
+  await expect(view).toHaveAttribute("data-hurried", "false");
+  const box = (await view.boundingBox())!;
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  const before = await view.getAttribute("data-camera");
+  await app.mouse.move(x, y);
+  await app.mouse.down({ button: "right" });
+  await app.mouse.move(x + 40, y + 10, { steps: 4 });
+  await expect(view).toHaveAttribute("data-hurried", "true");
+  expect(await view.getAttribute("data-camera")).not.toBe(before);
+  // The surface is where it was: the middle of the sheet still has the colour of the part.
+  const turning = await middle(app, await app.screenshot());
+  await app.mouse.up({ button: "right" });
+  await expect(view).toHaveAttribute("data-hurried", "false");
+  const still = await middle(app, await app.screenshot());
+  for (const [i, v] of still.entries()) expect(Math.abs(v - turning[i]!)).toBeLessThan(25);
+  await app.mouse.wheel(0, 120);
+  await expect(view).toHaveAttribute("data-hurried", "true");
+  await expect(view).toHaveAttribute("data-hurried", "false");
+  await expect(part(app)).toHaveCount(1);
 });
 
 /** Red, green and blue in the middle of the view. */

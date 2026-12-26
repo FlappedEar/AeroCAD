@@ -280,16 +280,15 @@ Swiping with two fingers on a touchpad to pan is not there yet: a browser does n
 
 Parts up to 400 000 triangles arrive complete. A bigger scan appears first with at most 400 000 triangles
 and then with 1.5 million; *Show full detail* loads all of them. A reduced picture always says so.
-The current level stays on screen while the camera moves. Earlier measurements on an Apple M2 Pro
-gave 4.8 ms per frame on 3.6 million triangles. The [GMK headless run](gmk-2026-12-25.md)
-showed much slower full-detail navigation with software rendering. Keep the reduced level while
-positioning the camera on a slow client.
+*Show less detail* goes back to 1.5 million. With a graphics card the same level stays on screen while the camera
+moves: on an Apple M2 Pro all 3.2 million triangles of a scan turn with 60 frames per second.
 
 Without a graphics card, for example in a virtual machine or with a blocked driver, the processor draws the view. The
 client notices that and draws edges without smoothing. In the software renderer of the lab (SwiftShader, 2026-12-25) a frame
 of a scan with 320 000 triangles took 117 ms while orbiting with smooth edges and 17 ms without (median; 95 % within
 183 and 83 ms). A smaller canvas helped little (100 ms), so the time goes into the smoothing of many small triangles.
-Bigger scans stay slow there.
+A bigger scan is drawn there with at most 400 000 triangles while the view moves, and with all that are loaded as soon
+as it rests. What lies under the pointer is found on the same coarse mesh; a click still asks the full one.
 
 The reduction affects only the picture. A click for a tool is sent as a ray and the engine finds what it hits on the
 original geometry, so the same click gives the same point at every level of detail. On 3.2 million triangles the first

@@ -41,6 +41,8 @@ type Shown = {
   error: number;
   /** Where a move put it that the server has applied, until the moved mesh is there. */
   settled: THREE.Matrix4;
+  /** The coarse mesh that came first. Without a graphics card it is drawn while the view moves. */
+  light: { geometry: THREE.BufferGeometry; triangles: number } | null;
 };
 type Selection = {
   mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>;
@@ -110,6 +112,11 @@ export class View {
   private left: Move | null = null;
   private gridShown = true;
 
+  /** Whether the processor draws. Every triangle costs time then. */
+  private readonly software = drawnBySoftware();
+  /** The view is held by a drag that turns, moves or zooms it. */
+  private holding = false;
+  private rest = 0;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
   private readonly pickScene = new THREE.Scene();
@@ -162,7 +169,7 @@ export class View {
   private kept: Line[] = [];
 
   constructor(private readonly host: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: !drawnBySoftware(), alpha: true });
+    this.renderer = new THREE.WebGLRenderer({ antialias: !this.software, alpha: true });
     this.renderer.localClippingEnabled = true;
     this.marks.classList.add("marks");
     host.prepend(this.renderer.domElement, this.marks); // under the overlays
@@ -189,6 +196,7 @@ export class View {
   dispose() {
     this.stop.abort();
     cancelAnimationFrame(this.frame);
+    clearTimeout(this.rest);
     this.halt();
     for (const id of [...this.parts.keys()]) this.removePart(id);
     for (const id of [...this.selections.keys()]) this.setSelection(id, null);
@@ -204,10 +212,28 @@ export class View {
 
   // --- contents -----------------------------------------------------------------------
 
-  setPart(id: number, data: Mesh, color: string, glass = false) {
+  /** `finer`: the same geometry as the one drawn now, in more detail. */
+  setPart(id: number, data: Mesh, color: string, glass = false, finer = false) {
+    const light = finer && this.software ? this.takeLight(id, data.layout.origin) : null;
     this.removePart(id);
-    this.parts.set(id, this.make(id, data, color, glass));
+    const part = this.make(id, data, color, glass);
+    if (light && light.triangles < part.triangles) part.light = light;
+    else light?.geometry.dispose();
+    this.parts.set(id, part);
     this.arrange(id);
+  }
+
+  /** What is drawn of a part while the view moves, taken from the part that goes. */
+  private takeLight(id: number, origin: Vec3) {
+    const part = this.parts.get(id);
+    if (!part) return null;
+    const [x, y, z] = part.mesh.position.clone().sub(new THREE.Vector3(...origin)).toArray();
+    const light = part.light ?? { geometry: part.mesh.geometry, triangles: part.triangles };
+    // The part must not take it along.
+    if (part.light) part.light = null;
+    else part.mesh.geometry = new THREE.BufferGeometry();
+    light.geometry.translate(x, y, z); // each level is stored about its own middle
+    return light;
   }
 
   /** After a part has been added. */
@@ -249,7 +275,7 @@ export class View {
     this.pickScene.add(pick);
     return {
       mesh, edges, pick, exact: layout.exact, triangles: layout.triangleCount, color, glass, shown: true,
-      error: layout.reduced ? edgeLength(data) : 0, settled: new THREE.Matrix4(),
+      error: layout.reduced ? edgeLength(data) : 0, settled: new THREE.Matrix4(), light: null,
     };
   }
 
@@ -266,6 +292,7 @@ export class View {
     this.scene.remove(part.mesh);
     this.pickScene.remove(part.pick);
     part.mesh.geometry.dispose();
+    part.light?.geometry.dispose();
     part.mesh.material.dispose();
     part.pick.material.dispose();
     if (part.edges) {
@@ -955,7 +982,9 @@ export class View {
       while (next) {
         const [x, y] = next;
         next = null;
-        this.drawPick(x, y);
+        // Which part it is, the coarse mesh tells as well. A click asks the full one.
+        if (this.software) this.lightly(() => this.drawPick(x, y));
+        else this.drawPick(x, y);
         await this.renderer.readRenderTargetPixelsAsync(this.pickTarget, 0, 0, 1, 1, pixel).catch(() => pixel.fill(0));
         if (this.stop.signal.aborted) return;
         if (!this.over) continue;
@@ -1052,6 +1081,7 @@ export class View {
             this.halt();
             pinch = { x, y, apart, pivot: this.pick(x, y).point };
             drag = null;
+            this.release();
             letGo();
             this.path = null;
             this.pulled = null;
@@ -1164,6 +1194,7 @@ export class View {
           if (drag.move) this.halt();
           const [x, y] = at(e);
           drag.pivot = this.pick(x - dx, y - dy).point;
+          this.holding = true;
         }
         drag.x = e.clientX;
         drag.y = e.clientY;
@@ -1185,6 +1216,7 @@ export class View {
         if (drag?.button !== e.button) return;
         const { pivot } = drag;
         drag = null;
+        this.release();
         if (this.gizmo.dragging) {
           this.gizmo.end();
           return this.requestFrame();
@@ -1222,6 +1254,7 @@ export class View {
       fingers.delete(e.pointerId);
       if (!fingers.size) pinch = null;
       drag = null;
+      this.release();
       letGo();
       this.path = null;
       this.pulled = null;
@@ -1299,6 +1332,13 @@ export class View {
     this.parallel.updateProjectionMatrix();
     this.parallel.updateMatrixWorld();
     return this.parallel;
+  }
+
+  /** The drag that moved the view is over: the full picture comes. */
+  private release() {
+    if (!this.holding) return;
+    this.holding = false;
+    this.requestFrame();
   }
 
   private requestFrame() {
@@ -1408,22 +1448,44 @@ export class View {
     this.marks.replaceChildren(...shapes);
   }
 
+  /** Does something with the coarse meshes in place of the full ones. */
+  private lightly(act: () => void) {
+    const parts = [...this.parts.values()].filter((p) => p.light);
+    const full = parts.map((p) => p.mesh.geometry);
+    for (const { mesh, pick, light } of parts) mesh.geometry = pick.geometry = light!.geometry;
+    act();
+    parts.forEach(({ mesh, pick }, i) => { mesh.geometry = pick.geometry = full[i]!; });
+  }
+
+  /** Whether the view moves and must not wait for every triangle. The next still picture has them all. */
+  private hurried(looks: string) {
+    if (!this.software || ![...this.parts.values()].some((p) => p.light && p.mesh.visible)) return false;
+    const moved = looks !== this.host.dataset.camera;
+    if (!moved && !this.holding) return false;
+    clearTimeout(this.rest);
+    if (!this.holding) this.rest = window.setTimeout(() => this.requestFrame(), 250);
+    return true;
+  }
+
   private draw() {
     const camera = this.clip();
-    this.renderer.render(this.scene, camera);
+    const looks = [...this.camera.position.toArray(), ...this.camera.quaternion.toArray()].map((v) => v.toFixed(4)).join(" ");
+    const hurried = this.hurried(looks);
+    const render = () => this.renderer.render(this.scene, camera);
+    if (hurried) this.lightly(render);
+    else render();
     this.onFrame(this.camera.quaternion);
     this.drawMarks(camera);
     // For browser tests, which have no other way to see what the camera and the scene are.
     let triangles = 0;
     for (const p of [...this.parts.values(), ...this.previews.values()]) if (p.mesh.visible) triangles += p.triangles;
     this.host.dataset.triangles = String(triangles);
+    this.host.dataset.hurried = String(hurried);
     let area = 0;
     for (const s of this.selections.values()) if (s.mesh.visible) area += s.triangles;
     this.host.dataset.area = String(area);
     this.host.dataset.scale = this.perPixel(this.toMiddle()).toFixed(5);
-    this.host.dataset.camera = [...this.camera.position.toArray(), ...this.camera.quaternion.toArray()]
-      .map((v) => v.toFixed(4))
-      .join(" ");
+    this.host.dataset.camera = looks;
   }
 }
 

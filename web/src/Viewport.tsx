@@ -128,7 +128,7 @@ export function Viewport(props: {
           const mesh = await fetchMesh(project.id, part.id, part.geometry, level, abort.signal, progress);
           if (abort.signal.aborted) return;
           const now = current.current.project.parts.find((p) => p.id === part.id);
-          scene!.setPart(part.id, mesh, now?.color ?? "", ["sketch", "plane", "axis"].includes(part.kind));
+          scene!.setPart(part.id, mesh, now?.color ?? "", ["sketch", "plane", "axis"].includes(part.kind), entry.drawn);
           entry.drawn = true;
           scene!.setVisible(part.id, now?.visible ?? false);
           setDetail((d) => new Map(d).set(part.id, { shown: mesh.layout.triangleCount, source: part.triangles }));
@@ -201,6 +201,12 @@ export function Viewport(props: {
           <span className="chip" data-testid="reduced">
             Preview: {number(shown)} of {number(source)} triangles. Calculations use all of them.
             {!full && <button onClick={() => setFull(true)}>Show full detail</button>}
+          </span>
+        )}
+        {full && !reduced && loading === 0 && visible.some((p) => !p.exact && p.triangles > 1_500_000) && (
+          <span className="chip">
+            All {number(source)} triangles are drawn.
+            <button onClick={() => setFull(false)}>Show less detail</button>
           </span>
         )}
       </div>
