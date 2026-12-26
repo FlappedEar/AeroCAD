@@ -6,6 +6,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess as sp
 import time
 import urllib.request
@@ -340,8 +341,9 @@ def verify_lip(port, fixture, *, legacy=False, baseline=None):
     print(f"Verified A/B/A for {active['name']}, saved revision {active['revision']}", flush=True)
 
 
-def rc1_history(port, before=None, *, phase):
-    """Keep one closed disposable solid and its RC1 solver files through the image cycle."""
+def rc1_history(port, before=None, *, phase, surface=False):
+    """Keep one closed disposable solid and its RC1 solver files through the image cycle.
+    `surface`: the version before knows the Surface profile too."""
     if before is None:
         path = "/" + project_request(port, "", {"name": "RC1 load control"})["id"]
         made = project_request(port, path + "/commands", {
@@ -381,7 +383,7 @@ def rc1_history(port, before=None, *, phase):
     for label, item in records.items():
         # A previous image cannot interpret the newly introduced Surface
         # profile. Only inspect the old solution on the old binary.
-        if phase == "rollback" and label != "original":
+        if phase == "rollback" and label != "original" and not surface:
             continue
         detail = project_request(port, base + "/" + item["id"])
         r = detail["results"]
@@ -452,10 +454,11 @@ def rehearse(job, src):
 
     migrate = (previous == "4ed31f87c5cb7c08b9a4ac7da654e91d894b55e4"
                and (src / "web/tests/migration.spec.ts").is_file())
-    # Both staging baselines need the guarded update even without the new CFD controls.
+    # Staging baselines need the guarded update even without the new CFD controls.
     from_rc1 = previous == "fb476d145ad4a0891d3fac7b049063f85ae6267d"
-    guarded = migrate or from_rc1
-    rc1 = from_rc1 and "fixedIterations" in (src / "server/aerocad_server/simulations.py").read_text()
+    from_rc2 = previous == "b5192ffb94d5e2ed449b676a3124dbcbaafe3c86"
+    guarded = migrate or from_rc1 or from_rc2
+    rc1 = (from_rc1 or from_rc2) and "fixedIterations" in (src / "server/aerocad_server/simulations.py").read_text()
     focused = job.state["mode"] == "migration"
     require(not focused or migrate, "Migration requires the deployed M4 SHA and the Web migration suite")
     with job.step("install"):
@@ -524,7 +527,7 @@ def rehearse(job, src):
             require(not migrate, "M4 rollback unexpectedly accepted the lost outline without a refusal")
         verify(old)
         if rc1:
-            rc1_history(port, fixture, phase="rollback")
+            rc1_history(port, fixture, phase="rollback", surface=from_rc2)
         if migrate:
             exercise_solver(job, port, "rollback")
         if guarded:
@@ -539,6 +542,127 @@ def rehearse(job, src):
             verify_lip(port, lips, baseline=saved_lip)
         if migrate:
             verify_lip(port, red, baseline=saved_red)
+    if guarded and "def restore(" in (src / "deploy/web/aerocad_release.py").read_text():
+        with job.step("restore"):
+            exercise_restore(job, port, root, release)
+            verify(bundle)
+    if (src / "deploy/web/https/aerocad_https.py").is_file():
+        with job.step("https"):
+            exercise_https(job, src, root, port)
+            verify(bundle)
+
+
+def exercise_restore(job, port, root, release):
+    """Backup beside a running solver, loss of a project with its history, and the way back."""
+    def solve(project, part, revision, iterations):
+        for _ in range(60):
+            if project_request(port, project + "/simulations")["solver"]["available"]:
+                break
+            time.sleep(1)
+        settings = {"speed": 20, "flowDirection": "+X", "mesh": "coarse", "iterations": iterations,
+                    "fixedIterations": True, "label": f"{iterations} iterations"}
+        return project + "/simulations/" + project_request(port, project + "/simulations", {
+            "expectedRevision": revision, "part": part, "requestId": str(uuid.uuid4()), "settings": settings})["id"]
+
+    def state(run):
+        history = project_request(port, run.rsplit("/", 1)[0])["runs"]
+        return next(r["state"] for r in history if r["id"] == run.rsplit("/", 1)[1])
+
+    def until(run, states):
+        for _ in range(300):
+            if (now := state(run)) in states:
+                return now
+            time.sleep(0.3)
+        raise RuntimeError(f"The run stays {now}")
+
+    project = "/" + project_request(port, "", {"name": "Restore fixture"})["id"]
+    box = {"type": "box", "params": {"size": [480, 200, 125]}}
+    made = project_request(port, project + "/commands", {
+        "expectedRevision": 0, "requestId": str(uuid.uuid4()),
+        "command": {"action": "add_feature", "feature": box}})["project"]
+    project_request(port, project + "/save", {"expectedRevision": made["revision"]})
+    part = made["parts"][0]["id"]
+    kept = solve(project, part, made["revision"], 20)
+    require(until(kept, ("finished", "failed")) == "finished", "The fixture did not finish")
+    model, result = project_request(port, project), project_request(port, kept)["results"]["summary"]
+    long = solve(project, part, made["revision"], 2000)
+    until(long, ("running",))
+
+    release("backup")
+    snapshots = json.loads(sp.check_output(
+        ["restic", "--repo", job.data / "restic", "--password-file", root / "config/restic.key",
+         "--no-lock", "snapshots", "--json"]))
+    newest = max(snapshots, key=lambda item: item["time"])["id"]
+    try:
+        release("restore", "--snapshot", newest, stderr=sp.PIPE)
+    except sp.CalledProcessError as error:
+        message = (error.stderr or b"").decode(errors="replace")
+        require("is running. Restore when it has ended" in message, message)
+    else:
+        raise RuntimeError("A restore went on beside a running solver")
+    require(state(long) == "running", "The refused restore disturbed the solver")
+    project_request(port, long + "/cancel", {})
+    until(long, ("cancelled", "failed"))
+
+    later = project_request(port, "", {"name": "Made after the backup"})["id"]
+    lost = [root / "data/projects" / project[1:], root / "jobs" / project[1:]]
+    for path in lost:  # they belong to a mapped user
+        run("rootlesskit", "test", "-d", path)
+    run("rootlesskit", "rm", "-rf", *lost)
+
+    release("restore", "--snapshot", newest)
+    found = {p["id"] for p in project_request(port, "")["projects"]}
+    require(project[1:] in found and later not in found, "Not the projects of the backup")
+    back = project_request(port, project)
+    require(back["parts"] == model["parts"] and back["timeline"] == model["timeline"], "Another model came back")
+    require(project_request(port, kept)["results"]["summary"] == result, "Another result came back")
+    runs = [r["id"] for r in project_request(port, project + "/simulations")["runs"]]
+    require(runs == [kept.rsplit("/", 1)[1]], f"Unexpected history: {runs}")
+    aside, = (root / "replaced").iterdir()
+    run("rootlesskit", "test", "-f", aside / "data/catalogue.sqlite", "-a", "-d", aside / "jobs")
+    again = solve(project, part, back["revision"], 20)
+    require(until(again, ("finished", "failed")) == "finished", "The solver does not run after a restore")
+    print(f"Restored {newest[:8]}: model, result and solver", flush=True)
+
+
+def exercise_https(job, src, root, port):
+    """The HTTPS container next to the installed version: install, update, refusal and removal."""
+    folder, secure = job.data / "https", port + 1000
+    wrap = INSTALL.replace("['PROJECT']=project", ".update(PROJECT=project+'-https',STAGING=project)")
+
+    def tool(source, *args):
+        return sp.run(
+            ["rootlesskit", "--net=host", "python3", "-I", "-B", "-c", wrap, source / "aerocad_https.py", job.project,
+             "--root", folder, "--staging", root, *args],
+            env={**os.environ, "PATH": f"{job.work}:/usr/bin:/bin"}, text=True, capture_output=True)
+
+    def ask(url, *more):
+        return sp.run(["curl", "-sS", "-m", "10", "-o", "/dev/null", "-w", "%{http_code}", *more, url],
+                      text=True, capture_output=True).stdout
+
+    def served():
+        return ask(f"https://127.0.0.1:{secure}/api/ready", "--cacert", folder / "root.crt")
+
+    done = tool(src / "deploy/web/https", "install", "--port", str(secure))
+    require(done.returncode == 0, done.stdout + done.stderr)
+    status = tool(src / "deploy/web/https", "status")
+    print(status.stdout, flush=True)
+    require(status.returncode == 0 and json.loads(status.stdout)["ok"], "HTTPS is not healthy")
+    require(served() == "200" and ask(f"https://127.0.0.1:{secure}/api/ready") == "000", "Trusted without its CA")
+    ca = (folder / "root.crt").read_bytes()
+    broken = job.work / "broken-https"
+    shutil.copytree(src / "deploy/web/https", broken)
+    (broken / "Caddyfile").write_text("{\n nonsense\n}\n")
+    require(tool(broken, "install").returncode == 1 and served() == "200", "A failed update took HTTPS away")
+    require((folder / "root.crt").read_bytes() == ca, "The CA changed without need")
+    run("docker", "restart", "gmk-" + job.project, timeout=55)
+    for _ in range(60):
+        if served() == "200":
+            break
+        time.sleep(1)
+    require(served() == "200", "HTTPS does not find the restarted application")
+    require(tool(src / "deploy/web/https", "remove").returncode == 0 and served() == "000", "HTTPS is still there")
+    require(ask(f"http://127.0.0.1:{port}/api/ready") == "200", "Removing HTTPS disturbed the page")
 
 
 def compile_occt(recipe, jobs):
