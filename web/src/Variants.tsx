@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { compareVariants, type Differences, type Project, type VariantCommand } from "./api";
 import { Icon } from "./icons";
 
-export function Variants({ project, disabled, onChange }: {
+export function Variants({ project, disabled, held, onChange }: {
   project: Project;
   disabled: boolean;
+  /** The label of the control that sent the command under way. */
+  held: RefObject<string | null>;
   onChange: (command: VariantCommand) => Promise<boolean>;
 }) {
   const { active, previous, items } = project.variants;
@@ -17,17 +19,17 @@ export function Variants({ project, disabled, onChange }: {
   const [busy, setBusy] = useState(false);
   const other = others.find((v) => v.id === (reference ?? previous)) ?? others[0];
   const locked = busy || disabled;
-  // A control that is disabled while the server answers loses the keyboard: give it back.
-  const held = useRef<Element | null>(null);
+  // Controls are disabled while the server answers, and a switch draws them anew. Both lose the keyboard.
+  const section = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (locked) return;
-    if (held.current instanceof HTMLElement && held.current.isConnected && document.activeElement === document.body)
-      held.current.focus({ preventScroll: true });
+    if (locked || !held.current) return;
+    if (document.activeElement === document.body)
+      section.current!.querySelector<HTMLElement>(`[aria-label="${held.current}"]`)?.focus({ preventScroll: true });
     held.current = null;
-  }, [locked]);
+  }, [locked, held]);
   const send = async (command: VariantCommand) => {
     if (locked) return;
-    held.current = document.activeElement;
+    held.current = section.current!.contains(document.activeElement) ? document.activeElement!.getAttribute("aria-label") : null;
     setBusy(true);
     try {
       if (await onChange(command)) setMode(null);
@@ -37,7 +39,7 @@ export function Variants({ project, disabled, onChange }: {
   };
 
   return (
-    <section className="variants" aria-label="Design variants">
+    <section ref={section} className="variants" aria-label="Design variants">
       <div className="variant-line">
         <select aria-label="Active variant" title={current.name} value={active} disabled={locked || !other}
           onChange={(e) => void send({ action: "activate_variant", variant: Number(e.target.value) })}>

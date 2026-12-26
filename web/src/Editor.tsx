@@ -154,6 +154,7 @@ export function Editor({ id, leave, onLoggedOut }: {
   // different design. A -> B -> A is still a new editing context.
   const context = useRef(0);
   const generation = context.current;
+  const variantControl = useRef<string | null>(null);
   const show = useCallback((next: Project) => {
     if (!next.variants) throw new Error("The server runs another version of AeroCAD now. Reload the page.");
     // Answers can overtake each other; an older state never replaces a newer one. Another session counts anew.
@@ -670,7 +671,7 @@ export function Editor({ id, leave, onLoggedOut }: {
       </header>
 
       <aside className="tree" aria-label="Parts">
-        <Variants key={generation} project={project}
+        <Variants key={generation} project={project} held={variantControl}
           disabled={changing || busy || pending || project.saving || renaming !== null || !!undecided.current
             || panel === "sketch" || editing !== null || project.isolated !== null}
           onChange={(command) => change(async (current) => {
