@@ -41,7 +41,7 @@ constexpr double kPi = 3.14159265358979323846;
 
 /// The 25 degree Ahmed body in mm: front at x = 0 (air flows along +X), centred on y = 0,
 /// underside kClearance above z = 0 (the floor). No stilts (see docs/cfd-validation.md).
-geometry::Shape ahmedBody()
+geometry::Shape ahmedBody(double slant = kSlantDegrees)
 {
     geometry::Shape body =
         geometry::translated(geometry::makeBox(kLength, kWidth, kHeight), {0.0, -kWidth / 2, kClearance});
@@ -54,21 +54,41 @@ geometry::Shape ahmedBody()
     body = geometry::fillet(body, front, kFrontRadius);
     // Slant: cut away everything above a plane through the rear top edge, dropping at
     // 25 degrees towards the rear over a slant face of kSlantLength.
-    const double a = kSlantDegrees * kPi / 180.0;
+    const double a = slant * kPi / 180.0;
     const double top = kClearance + kHeight;
     const core::Vec3 start{kLength - kSlantLength * std::cos(a), 0.0, top};
     geometry::Shape cutter = geometry::makeBox(2 * kSlantLength, 2 * kWidth, kHeight);
-    cutter = geometry::rotated(cutter, {0, 0, 0}, {0, 1, 0}, kSlantDegrees); // +X -> (cos a, 0, -sin a)
+    cutter = geometry::rotated(cutter, {0, 0, 0}, {0, 1, 0}, slant); // +X -> (cos a, 0, -sin a)
     cutter = geometry::translated(cutter, {start.x, -kWidth, start.z});
     return geometry::boolean(body, cutter, geometry::BooleanOp::Cut);
 }
 
-core::TriangleMesh ahmedMesh()
+core::TriangleMesh ahmedMesh(double slant = kSlantDegrees)
 {
     geometry::TessellationParams p;
     p.relativeLinearDeflection = 0.0002; // About 0.2 mm on the 1.1 m body.
     p.angularDeflection = 0.15;
-    return geometry::tessellate(ahmedBody(), p);
+    return geometry::tessellate(ahmedBody(slant), p);
+}
+
+// Single-case runs use a fresh, CPU-limited container in the GMK study.
+// Include MPI children and cache. Absence of cgroup v2 is not a zero reading.
+nlohmann::json costs(const fs::path& dir, double seconds)
+{
+    nlohmann::json result{{"elapsed", seconds}};
+    std::uintmax_t bytes = 0;
+    for (const auto& entry : fs::recursive_directory_iterator(dir))
+        if (entry.is_regular_file())
+            bytes += entry.file_size();
+    result["diskBytes"] = bytes;
+    std::uint64_t value = 0;
+    if (std::ifstream("/sys/fs/cgroup/memory.peak") >> value)
+        result["memoryPeakBytes"] = value;
+    std::ifstream cpu("/sys/fs/cgroup/cpu.stat");
+    for (std::string label; cpu >> label >> value;)
+        if (label == "usage_usec")
+            result["cpu"] = static_cast<double>(value) * 1e-6;
+    return result;
 }
 
 // Case directories are mounted into the engine's container. On macOS the engine's Linux VM
@@ -151,7 +171,10 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
     TempDir tmp;
     cfd::RunManager runs(tmp.path(), cfd::RunManager::Mode::WebWorker);
     cfd::CaseGeometry g;
-    g.part = ahmedMesh();
+    const char* design = std::getenv("AEROCAD_VALIDATION_SLANT");
+    const double slant = design ? std::stod(design) : kSlantDegrees;
+    REQUIRE((slant == 25.0 || slant == 26.0));
+    g.part = ahmedMesh(slant);
 
     for (const std::string& level : levels) {
         cfd::Settings s = cfd::settingsFromJson({{"speed", 40.0},
@@ -164,12 +187,19 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
         if (const char* scale = std::getenv("AEROCAD_VALIDATION_DOMAIN"))
             s.domainScale = std::stod(scale);
         cfd::RunSource source;
-        source.partName = "ahmed-25";
+        source.partName = slant == 25 ? "ahmed-25" : "ahmed-26";
         source.label = level;
         const auto started = std::chrono::steady_clock::now();
         // Vary surface spacing and clearance refinement independently. Keep the
         // application preset and its acceptance run untouched.
         const char* probe = std::getenv("AEROCAD_VALIDATION_PROBE");
+        if (design)
+            s.processes = 4;
+        const std::string variant = probe ? probe : "preset";
+        if (variant == "omega")
+            s.turbulenceModel = "kOmega";
+        if (variant == "road")
+            s.groundMoving = true;
         const std::string id = probe ? runs.prepare(g, s, source) : runs.start(g, s, source);
         if (probe) {
             REQUIRE(*env.recommended == cfd::Backend::Local);
@@ -196,7 +226,10 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
                         "    near { type box;");
                 replace("snappyHexMeshDict", "        near { mode inside;",
                         "        gap { mode inside; levels ((1e15 5)); }\n        near { mode inside;");
-            } else {
+            } else if (variant == "long") {
+                replace("controlDict", "satisfiedAction end;", "satisfiedAction end;\n        enabled false;");
+                replace("fvSolution", "residualControl {", "disabledControl {");
+            } else if (variant != "omega" && variant != "road") {
                 FAIL("Unknown lab mesh probe");
             }
             auto proc = cfd::Process::start({"/bin/bash", "-c", "rc=$1; shift; . \"$rc\" && exec ./Allrun", "probe",
@@ -223,10 +256,16 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
         INFO(level << ": " << st->message);
         REQUIRE(st->state == cfd::RunState::Finished);
         std::ifstream yPlus(tmp.path() / id / "postProcessing/yPlus/0/yPlus.dat");
+        auto wall = nlohmann::json::object();
         bool measuredWall = false;
         for (std::string line; std::getline(yPlus, line);)
             if (line.find("part") != std::string::npos || line.find("ground") != std::string::npos) {
                 measuredWall = measuredWall || line.find("part") != std::string::npos;
+                std::istringstream row(line);
+                std::string patch;
+                double step, low, high, mean;
+                if (row >> step >> patch >> low >> high >> mean)
+                    wall[patch] = {{"step", step}, {"min", low}, {"max", high}, {"mean", mean}};
                 std::cout << "GMK-WALL " << level << " " << (probe ? probe : "preset") << " " << line << std::endl;
             }
         CHECK(measuredWall);
@@ -239,17 +278,27 @@ TEST_CASE("OpenFOAM: Ahmed body validation", "[.validation]")
         REQUIRE(r.at("finalResults").at("available").get<bool>());
         const double cd = sum.at("cd").get<double>();
         const double cl = sum.at("cl").get<double>();
-        std::cout << "GMK-AHMED " << nlohmann::json{{"probe", probe ? probe : "preset"}, {"domainScale", s.domainScale}, {"level", level},
-                         {"domain", r.at("conditions").at("domain")}, {"summary", sum}, {"quality", q}}.dump()
+        const auto& conditions = r.at("conditions");
+        if (design) {
+            REQUIRE(wall.at("part").at("step") == sum.at("iterations"));
+            REQUIRE(wall.at("ground").at("step") == sum.at("iterations"));
+            CHECK(conditions.at("referenceArea") == 0.112);
+            CHECK(conditions.at("settings").at("processes") == 4);
+        }
+        std::cout << "GMK-AHMED "
+                  << nlohmann::json{{"probe", variant}, {"domainScale", s.domainScale}, {"level", level},
+                                    {"domain", conditions.at("domain")}, {"conditions", conditions}, {"slant", slant},
+                                    {"cost", costs(tmp.path() / id, minutes * 60)}, {"yPlus", wall},
+                                    {"summary", sum}, {"quality", q}}.dump()
                   << std::endl;
-        std::cout << "Ahmed 25 deg, " << level << " mesh: Cd " << cd << ", Cl " << cl << ", drag "
+        std::cout << "Ahmed " << slant << " deg, " << level << " mesh: Cd " << cd << ", Cl " << cl << ", drag "
                   << sum.at("dragN").get<double>() << " N, cells " << q.value("cells", nlohmann::json()).dump()
                   << ", quality " << q.at("status").get<std::string>() << ", iterations "
                   << sum.value("iterations", 0) << ", " << minutes << " min, run " << tmp.path() / id << "\n"
                   << "  quality: " << q.dump() << "\n";
 
         // Acceptance criteria (docs/cfd-validation.md), medium mesh only.
-        if (level == "medium" && s.domainScale == 1.0 && !probe) {
+        if (level == "medium" && s.domainScale == 1.0 && !probe && slant == kSlantDegrees) {
             CHECK(cd >= 0.251);
             CHECK(cd <= 0.339);
             CHECK(q.at("status").get<std::string>() == "ok");

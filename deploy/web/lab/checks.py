@@ -478,9 +478,30 @@ RUN --mount=type=bind,from=occt,source=/packages,target=/packages \
 def study(job, src):
     """Repeat the two public references without a release image or a staging project."""
     series = job.state.get("series") or "baseline"
+    if series.startswith("ahmed-"):
+        return ahmed_sweep(job, src, series)
     if series == "baseline":
         ahmed_study(job, src)
     naca_study(job, src, series)
+
+
+def ahmed_sweep(job, src, series):
+    """Run one design per cgroup. The Web operator assigns four processes."""
+    if series == "ahmed-domain":
+        cases = [("medium", 25, scale, "") for scale in (1, 1, 1.5, 2)]
+        cases.extend(("medium", 25, 1, probe) for probe in ("long", "omega", "road", "surface", "gap"))
+    else:
+        cases = [(level, angle, 1, "") for level in ("coarse", "medium", "fine") for angle in (25, 26)]
+    with job.step("openfoam-ahmed"):
+        image = wind_image(job, src)
+        for level, angle, scale, probe in cases:
+            cmd = ["env", "AEROCAD_VALIDATION_MESH=" + level, f"AEROCAD_VALIDATION_DOMAIN={scale}",
+                   f"AEROCAD_VALIDATION_SLANT={angle}"]
+            if probe:
+                cmd.append("AEROCAD_VALIDATION_PROBE=" + probe)
+            print("GMK-AHMED-INPUT", level, angle, scale, probe, flush=True)
+            run(*job.container(image, *cmd, "/usr/bin/test_cfd_validation", "[validation]",
+                               mounts=("--cpus", "4")), timeout=2400)
 
 
 def ahmed_study(job, src):
