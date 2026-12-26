@@ -641,7 +641,7 @@ def cli():
         "--view", default="result",
         choices=("result", "tunnel", "tracks", "pressure", "velocity", "comparison", "loads", "residuals",
                  "legacy", "stale", "assembly", "restored", "scale", "narrow", "history", "refusal",
-                 "limits", "records", "loading", "outline", "sensitivity", "ahmed"),
+                 "limits", "records", "loading", "outline", "sensitivity", "ahmed", "controls"),
     )
     logs.add_argument("-f", "--follow", action="store_true")
     logs.add_argument("--browser-errors", action="store_true", help="read retained Playwright failure context")

@@ -273,6 +273,94 @@ test("a real run goes on without the browser and through a restart of the server
   await later.context().close();
 });
 
+// The RC1 rehearsal supplies its own disposable installation and a single
+// four-process solver. Run after the restart test in this same serial file.
+if (process.env.AEROCAD_CFD_CONTROLS === "1") test("a real run pair and its refinement detect a small change", async ({ app }) => {
+  test.setTimeout(900_000);
+  const post = async (url: string, data: object) => {
+    const reply = await app.request.post(url, { data, headers: { Origin: new URL(app.url()).origin } });
+    if (!reply.ok()) throw Error(await reply.text());
+    return reply.json();
+  };
+  const path = "/api/v1/projects/" + (await post("/api/v1/projects", { name: "Sensitivity control" })).id;
+  let revision = 0, body = 0;
+  const command = async (command: object) => {
+    const project = (await post(path + "/commands", {
+      expectedRevision: revision, requestId: crypto.randomUUID(), command,
+    })).project;
+    revision = project.revision;
+    body = project.parts[0].id;
+    return project;
+  };
+  const simulate = async (settings: object) => {
+    const url = path + "/simulations";
+    await expect.poll(async () => (await (await app.request.get(url)).json()).solver.available,
+      { timeout: 30000 }).toBe(true);
+    const { id } = await post(url, { expectedRevision: revision, requestId: crypto.randomUUID(), part: body, settings });
+    await expect.poll(async () => {
+      const inventory = (await (await app.request.get(url)).json()).runs;
+      return inventory.find((r: { id: string }) => r.id === id)?.state;
+    }, { timeout: 210000, intervals: [1000, 2000] }).not.toMatch(/^(queued|running)$/);
+    const { run, results } = await (await app.request.get(url + "/" + id)).json();
+    expect(run.state, run.message).toBe("finished");
+    expect(results.finalResults.available, JSON.stringify(results.finalResults)).toBe(true);
+    expect(results.summary.iterations).toBe(300);
+    expect(results.quality.checks.iterationBudget).toBe("passed");
+    expect(results.quality.prismLayers.part.requested).toBe(2);
+    return id as string;
+  };
+  const feature = (h: number) => ({ type: "box", params: { size: [480, 200, h] } });
+  const a = await command({ action: "add_feature", feature: feature(125) });
+  await post(path + "/save", { expectedRevision: revision });
+  const inputs = { speed: 20, flowDirection: "+X", referenceArea: 0.025, referenceLength: 0.48,
+    fixedIterations: true, iterations: 300 };
+  const mediumA = await simulate({ ...inputs, mesh: "medium", label: "Medium A" });
+  const surfaceA = await simulate({ ...inputs, mesh: "surface", label: "Surface A" });
+  await command({ action: "duplicate_variant", name: "Taller" });
+  const b = await command({ action: "edit_feature", id: a.timeline.features[0].id, feature: feature(125.1) });
+  await post(path + "/save", { expectedRevision: revision });
+  const mediumB = await simulate({ match: mediumA, label: "Medium B" });
+  const surfaceB = await simulate({ match: surfaceA, label: "Surface B" });
+  await app.goto("/#/project/" + b.id);
+  await part(app).first().click();
+  await open(app);
+  const choose = (name: string, value: string) => app.getByRole("combobox", { name, exact: true }).selectOption(value);
+  await choose("Run A", mediumA);
+  await choose("Run B", mediumB);
+  await choose("Control pair (optional)", surfaceB);
+  await app.getByRole("button", { name: "Compare runs" }).click();
+  const report = app.getByRole("dialog", { name: "Aerodynamic comparison" });
+  await expect(report).toContainText("Matched conditions");
+  await expect(report).toContainText("Mesh sensitivity");
+  const file = app.waitForEvent("download");
+  await report.getByRole("button", { name: "Save results" }).click();
+  const pair = JSON.parse(readFileSync(await (await file).path(), "utf8"));
+  const [x, y] = pair.control;
+  expect([pair.a.run.id, pair.b.run.id, x.run.id, y.run.id]).toEqual([mediumA, mediumB, surfaceA, surfaceB]);
+  expect(pair.a.run.variant.id).not.toEqual(pair.b.run.variant.id);
+  expect(pair.a.results.conditions.geometryHash).not.toEqual(pair.b.results.conditions.geometryHash);
+  for (const [left, right] of [[pair.a, x], [pair.b, y]]) {
+    expect(left.results.conditions.geometryHash).toBe(right.results.conditions.geometryHash);
+    expect(left.run.variant.id).toBe(right.run.variant.id);
+    expect(left.results.conditions.domain).toEqual(right.results.conditions.domain);
+  }
+  for (const [offset, field] of ["cd", "cl", "cs"].entries()) {
+    const row = pair.rows[4 + offset];
+    const [a1, b1, a2, b2] = [pair.a, pair.b, x, y].map(s => s.results.summary);
+    const d = b1[field] - a1[field], e = b2[field] - a2[field];
+    const u = Math.max(a1.iterationIndicator[field] + b1.iterationIndicator[field],
+      a2.iterationIndicator[field] + b2.iterationIndicator[field]) + Math.abs(d - e);
+    expect(row.delta).toBeCloseTo(d, 12);
+    expect(row.other).toBeCloseTo(e, 12);
+    expect(row.indicator).toBeCloseTo(u, 12);
+    expect(row.assessment).toBe(d * e < 0 ? "Sign reversal" : Math.abs(d) <= u ? "Unresolved" : "Above observed variation");
+    await expect(report.locator("tbody tr").nth(4 + offset)).toContainText(row.assessment);
+  }
+  console.log("GMK-PAIR", JSON.stringify({ rows: pair.rows, notes: pair.notes, cases: [pair.a, pair.b, x, y].map(
+    ({ results: r, run }) => ({ label: run.label, conditions: r.conditions, summary: r.summary, quality: r.quality })) }));
+  await app.screenshot({ path: test.info().outputPath("controls.png") });
+});
+
 test("the history follows the solver's separate sample grids and handles missing values", async ({ app }) => {
   await createWithScan(app, "History");
   const run = {

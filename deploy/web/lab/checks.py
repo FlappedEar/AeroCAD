@@ -128,7 +128,7 @@ raise SystemExit(entry())
 """
 
 
-def exercise_solver(job, port, phase=""):
+def exercise_solver(job, port, phase="", controls=False):
     suite = "migration.spec.ts" if phase else "simulation --grep 'a real run'"
     # The browser only sees a marker directory and the private Compose network.
     # A test can request a restart of this job's app, never issue Docker commands.
@@ -159,6 +159,8 @@ def exercise_solver(job, port, phase=""):
         "-e",
         "AEROCAD_SOLVER=1",
         "-e",
+        f"AEROCAD_CFD_CONTROLS={int(controls)}",
+        "-e",
         f"AEROCAD_MIGRATION={phase}",
         "-e",
         "AEROCAD_RESTART=touch /bridge/restart; timeout 60 sh -c 'while test -e /bridge/restart; do sleep .1; done'",
@@ -183,6 +185,7 @@ def exercise_solver(job, port, phase=""):
             require(
                 child.returncode == 0
                 and count >= (2 if phase in ("", "upgrade") else 1)
+                and (not controls or list(bridge.rglob("controls.png")))
                 and (phase or list(bridge.rglob("result.png"))),
                 "OpenFOAM browser test did not complete with a restart and results",
             )
@@ -460,7 +463,7 @@ def rehearse(job, src):
     with job.step("openfoam"):
         if migrate:
             exercise_solver(job, port, "upgrade")
-        exercise_solver(job, port)
+        exercise_solver(job, port, controls=rc1)
         verify(bundle)
         if migrate:
             saved_lip = verify_lip(port, lips)
