@@ -801,7 +801,7 @@ TEST_CASE("A run warns about a part at an implausible size (CAD-109)", "[command
     REQUIRE(r.data.at("warnings").size() == 1);
     const std::string warning = r.data.at("warnings")[0];
     CHECK(warning.find("only 0.2 mm long") != std::string::npos);
-    CHECK(warning.find("Scan Tools") != std::string::npos);
+    CHECK(warning.find("Scan tools") != std::string::npos);
 
     // simulation.run reports it too and still prepares the case.
     r = session.execute("simulation.run", {{"id", id}, {"prepareOnly", true}});
