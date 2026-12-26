@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# One address, one page. Caddy makes and renews its certificates from the CA of this installation.
+{
+	admin off
+	persist_config off
+	skip_install_trust
+	auto_https disable_redirects
+	# A browser that opens an IP address names no host.
+	default_sni {$AEROCAD_ADDRESS}
+	servers {
+		protocols h1 h2
+	}
+	pki {
+		ca aerocad {
+			name AeroCAD
+			root {
+				cert /ca/root.crt
+				key /ca/root.key
+			}
+			intermediate_lifetime 60d
+		}
+	}
+}
+
+https://{$AEROCAD_ADDRESS}:8443 {
+	tls {
+		issuer internal {
+			ca aerocad
+			lifetime 14d
+		}
+	}
+	respond /.aerocad-https 204
+
+	# The page knows itself by its HTTP address. Only its own HTTPS address is translated; any other
+	# origin arrives as it is and is refused by the application.
+	@own header Origin https://{$AEROCAD_ADDRESS}:{$AEROCAD_HTTPS_PORT}
+	request_header @own Origin http://{$AEROCAD_ADDRESS}:{$AEROCAD_PORT}
+	reverse_proxy {$AEROCAD_APP} {
+		header_up Host {$AEROCAD_ADDRESS}:{$AEROCAD_PORT}
+	}
+}
