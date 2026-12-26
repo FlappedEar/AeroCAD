@@ -114,6 +114,8 @@ export function Editor({ id, leave, onLoggedOut }: {
   const [navigation, setNavigation] = useState(remembered);
   const latest = useRef<Project | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
+  // A variant command is bound to the displayed revision. Wait for local changes to reach the tree first.
+  const [changing, setChanging] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   /** A name the user typed that is not in the project. Until they decide about it nothing is saved. */
   const undecided = useRef<Notice | null>(null);
@@ -207,7 +209,8 @@ export function Editor({ id, leave, onLoggedOut }: {
   const change = useCallback(
     (action: (current: Project) => Promise<Project>, whole = false) => {
       const session = latest.current?.session;
-      const next = queue.current.then(async () => {
+      setChanging(true);
+      const next: Promise<boolean> = queue.current.then(async () => {
         if (!latest.current) return false;
         if (session !== latest.current.session) {
           setNotice({ text: "Not done: the server reopened this project. Check the current design.", kind: "warning" });
@@ -228,6 +231,8 @@ export function Editor({ id, leave, onLoggedOut }: {
           await reload();
           return false;
         }
+      }).finally(() => {
+        if (queue.current === next) setChanging(false);
       });
       queue.current = next;
       return next;
@@ -673,7 +678,7 @@ export function Editor({ id, leave, onLoggedOut }: {
 
       <aside className="tree" aria-label="Parts">
         <Variants key={generation} project={project}
-          disabled={busy || pending || project.saving || renaming !== null || !!undecided.current
+          disabled={changing || busy || pending || project.saving || renaming !== null || !!undecided.current
             || panel === "sketch" || editing !== null || project.isolated !== null}
           onChange={(command) => change(async (current) => {
             if (current.revision !== project.revision) throw new Error("The project changed. Choose the variant again.");

@@ -30,7 +30,7 @@ struct Variant {
     std::string name;
     /// Design state of an inactive variant. Stale for the active variant (see Design).
     Design::State state;
-    /// Empty when it is not known (a project of an earlier version): the parts stay as they are shown.
+    /// Older files omit this field. On opening, freeze their shared settings before the first edit.
     std::optional<VariantDisplay> display;
 };
 
@@ -58,6 +58,9 @@ public:
 
     /// Stored state of a variant; for the active one, `current` is returned.
     [[nodiscard]] Design::State stateOf(VariantId id, const Design::State& current) const;
+
+    /// Give legacy variants the display saved in the project, without replacing an explicit one.
+    void initializeDisplays(const VariantDisplay& saved);
 
     void rename(VariantId id, std::string name);
     /// Removes an inactive variant. Throws DesignError for the active or an unknown one.

@@ -137,6 +137,8 @@ project::ProjectData snapshot(CommandContext& ctx)
     return data;
 }
 
+cad::VariantDisplay shownNow(const cad::Design& d, const model::Document& doc);
+
 /// Replaces the session with `data`. The undo history is cleared.
 void applyProject(CommandContext& ctx, project::ProjectData data)
 {
@@ -192,6 +194,9 @@ void applyProject(CommandContext& ctx, project::ProjectData data)
     if (ctx.importStage != nullptr)
         ctx.importStage->clear();
     p.variants = std::move(data.variants);
+    // M4 and RC1 have one shared display. Waiting until the first switch leaks edits made since opening.
+    if (p.variants.size() > 1)
+        p.variants.initializeDisplays(shownNow(d, ctx.document));
     p.results = std::move(results);
     p.view = std::move(data.view);
     if (ctx.inspect != nullptr) {
@@ -384,10 +389,13 @@ void showVariant(cad::Design& d, model::Document& doc, const std::optional<cad::
         return;
     std::vector<std::pair<model::PartId, bool>> changed;
     for (const auto& part : doc.parts())
-        if (part.kind == model::PartKind::Imported)
-            if (const auto was = display->imported.find(part.id);
-                was != display->imported.end() && was->second != part.visible)
-                changed.emplace_back(part.id, was->second);
+        if (part.kind == model::PartKind::Imported) {
+            // An import added after this variant was last active starts visible here.
+            const auto was = display->imported.find(part.id);
+            const bool visible = was == display->imported.end() || was->second;
+            if (visible != part.visible)
+                changed.emplace_back(part.id, visible);
+        }
     for (const auto& [id, visible] : changed)
         doc.modifyPart(id, [&](model::Part& part) { part.visible = visible; });
 }

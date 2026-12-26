@@ -86,6 +86,13 @@ Design::State VariantSet::stateOf(VariantId id, const Design::State& current) co
     return v->state;
 }
 
+void VariantSet::initializeDisplays(const VariantDisplay& saved)
+{
+    for (auto& variant : m_variants)
+        if (variant.id != m_active && !variant.display)
+            variant.display = saved;
+}
+
 void VariantSet::rename(VariantId id, std::string name)
 {
     if (name.empty())

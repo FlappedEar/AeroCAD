@@ -44,8 +44,9 @@ Manifest (version 1):
 - An inactive variant may carry `display`: how the parts are shown in it. `timeline` lists the
   `feature`, `name`, `visible` and optional `color` and `kind` of its bodies and sketches,
   `imported` the `id` and `visible` of the imported parts. The active variant has this in
-  `parts` and `timelineParts`. A file without `display` opens as before: the variant then takes
-  over what is shown when it is made active. Older versions ignore the field, show the parts of
+  `parts` and `timelineParts`. For older files the engine copies the saved shared settings into
+  each missing display at open, before any edits. Imports absent from an existing display start
+  visible in that variant. Older versions ignore the field, show the parts of
   every variant alike and drop it when they save (CAD-441).
 - `timelineResults` (optional) stores the bodies of timeline steps built on a scan, with the
   fingerprint (`key`) of their inputs: params, the user parameters that the step uses, sketch

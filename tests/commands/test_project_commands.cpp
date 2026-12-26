@@ -676,6 +676,51 @@ TEST_CASE("A variant keeps the names, colours and visibility of its parts", "[co
     }
 }
 
+TEST_CASE("First switch after a legacy open preserves the saved display in the untouched variant",
+          "[commands][project][variants]")
+{
+    TempDir dir;
+    commands::Session s;
+    const auto body = bodyPart(s, buildBlock(s))->id;
+    const auto scan = run(s, "part.duplicate", {{"id", body}, {"name", "Scan"}}).at("id").get<std::uint64_t>();
+    run(s, "part.rename", {{"id", body}, {"name", "Shared"}});
+    run(s, "part.set_color", {{"id", body}, {"color", "#336699"}});
+    // Save like RC1, where the inactive design had no display entry.
+    s.project().variants.add("B", s.design().state());
+    const std::string file = dir.file("legacy.aerocad");
+    run(s, "project.save", {{"path", file}});
+    commands::Session t;
+    run(t, "project.open", {{"path", file}});
+    run(t, "part.rename", {{"id", body}, {"name", "Only A"}});
+    run(t, "part.set_color", {{"id", body}, {"color", "#c94f45"}});
+    run(t, "part.set_visible", {{"id", scan}, {"visible", false}});
+    run(t, "project.save");
+    run(t, "project.open", {{"path", file}});
+    run(t, "variant.toggle");
+    REQUIRE(t.document().part(body));
+    REQUIRE(t.document().part(scan));
+    CHECK(t.document().part(body)->name == "Shared");
+    CHECK(t.document().part(body)->color == "#336699");
+    CHECK(t.document().part(scan)->visible);
+    run(t, "edit.undo");
+    CHECK(t.document().part(body)->name == "Only A");
+    CHECK_FALSE(t.document().part(scan)->visible);
+}
+
+TEST_CASE("A later import has independent visibility on the first switch", "[commands][project][variants]")
+{
+    commands::Session s;
+    run(s, "variant.create");
+    const auto path = std::string(AEROCAD_TEST_DATA_DIR) + "/tetrahedron.stl";
+    const auto id = run(s, "document.import", {{"path", path}}).at("id").get<std::uint64_t>();
+    run(s, "part.set_visible", {{"id", id}, {"visible", false}});
+    run(s, "variant.toggle");
+    REQUIRE(s.document().part(id));
+    CHECK(s.document().part(id)->visible);
+    run(s, "variant.toggle");
+    CHECK_FALSE(s.document().part(id)->visible);
+}
+
 TEST_CASE("variant.compare tells the marker, the order and new names", "[commands][project][variants]")
 {
     commands::Session s;
