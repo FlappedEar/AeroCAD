@@ -3066,8 +3066,8 @@ def outlined(api, curves, **change):
 @pytest.mark.parametrize(
     "boxes, missing",
     [
-        # Half of the small outline is past the edge of the scan, which is little of what lies around both.
-        ([(-60, -40, 120, 80), (112, -3, 12, 6)], True),
+        # Half of the small outline is past the edge of the scan, about 2 % of the rectangle around both.
+        ([(-110, -30, 215, 60), (114, -3, 6, 6)], True),
         # Both lie on the scan. Only the corner between them, where nothing is made, is past its edge.
         ([(-5, 100, 10, 10), (100, -5, 10, 10)], False),
     ],
