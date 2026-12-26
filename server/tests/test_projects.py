@@ -2198,6 +2198,33 @@ def test_variants_keep_separate_parameters_and_preserve_the_scan_on_restart(star
     assert restored["parts"][1]["bounds"]["size"] == [23, 10, 5]
 
 
+def test_a_hole_stays_on_its_face_and_the_comparison_names_only_its_place(api):
+    id = api.create()["id"]
+    api.ok(api.command(id, 0, action="set_parameter", name="h", expression="10"))
+    box = api.ok(add(api, id, 1, "box", size=[60, 40, "h"]))["project"]["timeline"]["features"][0]["id"]
+    drilled = {"body": box, "point": [30, 5, 10], "diameter": 4, "depth": 5}
+    hole = api.ok(add(api, id, 2, "hole", **drilled))["project"]["timeline"]["features"][1]["id"]
+    a = api.get(id)["variants"]["active"]
+    b = api.ok(api.command(id, 3, action="duplicate_variant"))["project"]["variants"]["active"]
+    api.ok(api.command(id, 4, action="set_parameter", name="h", expression="30"))
+    top = {"origin": [30, 5, 60], "direction": [0, 0, -1]}
+
+    def floor(revision):
+        look = {"expectedRevision": revision, "kind": "face", **top}
+        return api.ok(api.http.post(f"/api/v1/projects/{id}/pick", json=look))["point"][2]
+
+    # The old centre is closer to the side now. A browser sends it again with a new depth.
+    assert floor(5) == pytest.approx(25)
+    api.ok(api.command(id, 5, action="edit_feature", id=hole, feature={"type": "hole", "params": drilled | {"depth": 8}}))
+    assert floor(6) == pytest.approx(22)
+
+    moved = {"type": "hole", "params": drilled | {"point": [30, 12, 30]}}
+    api.ok(api.command(id, 6, action="edit_feature", id=hole, feature=moved))
+    url = f"/api/v1/projects/{id}/variants/compare"
+    report = api.ok(api.http.post(url, json={"expectedRevision": 7, "a": a, "b": b}))
+    assert {f["path"] for f in report["features"][0]["fields"]} == {"/point/1", "/point/2"}
+
+
 def test_variant_commands_are_scoped_and_undoable(api):
     id = api.create()["id"]
     first = api.ok(api.command(id, 0, action="duplicate_variant", name="Road"))["project"]

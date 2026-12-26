@@ -879,6 +879,9 @@ class Sessions:
         for feature in report["features"]:
             fields = []
             for item in feature.get("patch", []):
+                # Notes by which the engine finds a picked face again. The point beside them says it all.
+                if re.search(r"^/on(/|$)|/relative(/|$)", item["path"]):
+                    continue
                 field = {"path": item["path"], "op": item["op"]}
                 if isinstance(item.get("value"), (int, float)):
                     field["value"] = item["value"]
