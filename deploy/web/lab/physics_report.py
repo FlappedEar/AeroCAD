@@ -70,7 +70,8 @@ def label(r):
                                   f"t{g['trim']}" if g.get("trim") else "",
                                   "k0" if r["lowReWall"] else "",
                                   r.get("model", "sst") if r.get("model") not in ("sst", None) else "",
-                                  "5.95M" if r["reynolds"] == 5950000 else ""]))
+                                  "5.95M" if r["reynolds"] == 5950000 else "",
+                                  str(r["steps"]) if r["steps"] > 3200 else ""]))
 
 
 def naca_rows(series):
@@ -263,15 +264,138 @@ def plot(filename, title, caption, rows, ref, ref_name, precision):
     emit(filename + ".svg", svg)
 
 
+def floor_profiles(ahmed):
+    rows = table("## Ahmed floor controls", "Probe/Line/Distinct Ux samples/1 mm/11 mm/21 mm/31 mm/41 mm/71 mm/101 mm")
+    assert {r["probe"] for r in ahmed["floor"]} == {"profile", "floor", "passage", "combined"}
+    for r in ahmed["floor"]:
+        assert r["summary"]["iterations"] == 500
+        for line, samples in r["profiles"].items():
+            ux = {round(s["heightMm"]): s["ux"] for s in samples}
+            assert len(ux) == (21 if line == "approach" else 25)
+            assert all(math.isfinite(x) for x in ux.values())
+            append(rows, r["probe"], line, len(set(ux.values())),
+                   *(f"{ux[h]:.3f}" if h in ux else "—" for h in (1, 11, 21, 31, 41, 71, 101)))
+    return rows + ["", "Streamwise cell velocity in m/s by height above the stationary road. The approach line "
+                   "is 400 mm ahead of the nose. The gap line is close to mid-length. Distinct sampled "
+                   "values expose coarse spatial sampling. These counts do not measure boundary-layer thickness."]
+
+
+def checkpoints(naca):
+    rows = table("## RC1 checkpoints on unchanged grids",
+                 "Grid/RC1 Cd/Repeat Cd/RC1 Cl/Repeat Cl/6400 Cd/6400 Cl/Review at 6400")
+    for r in naca["budget"]:
+        if r["geometry"]["wake"]:
+            continue
+        old, = [a for a in naca["RC1"] if a["angle"] == r["angle"] and a["grid"] == r["grid"]
+                and a["steps"] == 3200 and a["reynolds"] == r["reynolds"] and a["lowReWall"] == r["lowReWall"]]
+        for field in ("Cd", "Cl"):
+            assert math.isclose(r[field]["meanAt3200"], old[field]["mean"], abs_tol=1e-7)
+            assert math.isclose(r[field]["lastAt3200"], old[field]["last"], abs_tol=1e-7)
+        append(rows, dimensions(r), f"{old['Cd']['mean']:.8f}", f"{r['Cd']['meanAt3200']:.8f}",
+               f"{old['Cl']['mean']:.8f}", f"{r['Cl']['meanAt3200']:.8f}",
+               f"{r['Cd']['mean']:.8f}", f"{r['Cl']['mean']:.8f}", naca_screen(r))
+    rows += ["", "Use steps 2,561–3,200 and 5,121–6,400 for the respective means. The repeat also checks "
+             "the individual last sample at 3,200. The same solver and grid can reproduce a biased result."]
+    return rows
+
+
+def confirmation(naca):
+    rows = table("## Refined 10.12° controls",
+                 "Grid/Model/Re/Wake exit/Cd at 3200/Cd at 6400/Cd at 9600/Pressure Cd/Viscous Cd/Cl at 9600/Review")
+    for r in naca["confirm"]:
+        assert r["steps"] == 9600
+        if not r["geometry"]["trim"] and r["reynolds"] == 6000000:
+            for name in ("chord", "closure"):
+                for earlier in naca[name]:
+                    if earlier["model"] != r["model"] or earlier["geometry"] != r["geometry"]:
+                        continue
+                    assert r["angle"] == earlier["angle"] and r["lowReWall"] == earlier["lowReWall"]
+                    for field in ("Cd", "Cl"):
+                        stats = earlier[field]
+                        assert math.isclose(r[field]["meanAt" + str(earlier["steps"])], stats["mean"], abs_tol=1e-7)
+                        assert math.isclose(r[field]["lastAt" + str(earlier["steps"])], stats["last"], abs_tol=1e-7)
+        cd = r["Cd"]
+        append(rows, dimensions(r), r["model"].upper(), r["reynolds"], f"{r['geometry']['exit']:.2f}",
+               *(f"{cd[k]:.7f}" for k in ("meanAt3200", "meanAt6400", "mean", "pressure", "viscous")),
+               f"{r['Cl']['mean']:.6f}", naca_screen(r))
+    return rows + ["", "Each column averages the preceding fifth of the indicated budget. "
+                   "Pressure and viscous contributions use steps 7,681–9,600."]
+
+
+def convergence(naca):
+    # Compare continuations against earlier runs at the same budget. These
+    # are independent cold starts, with no inheritance from another case.
+    runs = naca["closure"]
+    rows = table("## Cold starts at twice the budget",
+                 "Grid/Steps/Cd at 3200/Repeat at 3200/Last fifth Cd/Last 100 Cd/Last fifth Cl/Review")
+    traces = []
+    for r in runs:
+        if rejected(r) or (r["geometry"]["nj"] != 129 and r["steps"] != 6400):
+            continue
+        if r["steps"] == 6400:
+            original, = [a for name in ("chord", "fine") for a in naca[name]
+                         if a["angle"] == r["angle"] and a["geometry"] == r["geometry"]]
+            assert original["model"] == r["model"] and original["lowReWall"] == r["lowReWall"]
+            assert original["reynolds"] == r["reynolds"] and original["steps"] == 3200
+            append(rows, dimensions(r), r["steps"], f"{original['windows'][31]['Cd']:.8f}",
+                   f"{r['windows'][31]['Cd']:.8f}", f"{r['Cd']['mean']:.8f}",
+                   f"{r['windows'][-1]['Cd']:.8f}", f"{r['Cl']['mean']:.7f}", naca_screen(r))
+        trace = r
+        if dimensions(r) == "897×129":
+            trace, = [v for v in naca["confirm"] if v["geometry"] == r["geometry"] and
+                      v["reynolds"] == r["reynolds"] and v["model"] == r["model"]]
+        points = [(100*i, w["Cd"]) for i, w in enumerate(trace["windows"], start=1) if i >= 20]
+        traces.append((dimensions(r) + " " + r["model"].upper(), points))
+    assert len(traces) == 4
+    rows.extend(["", "Both entries at 3,200 use just steps 3,101–3,200. The last fifth at 6,400 uses "
+                 "5,121–6,400. The 100-step means help diagnose a slow approach to a steady state."])
+    values = [value for _, trace in traces for _, value in trace]
+    lo, hi = min(values + [.01201]) - .001, max(values + [.01201]) + .001
+
+    def x(i):
+        return 116 + 835 * (i - 2000) / 7600
+
+    def y(v):
+        return 422 - 290 * (v - lo) / (hi - lo)
+
+    svg = ['<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="533" viewBox="0 0 1000 533" role="img">',
+           '<title>Drag coefficient by SIMPLE iteration for NACA 0012 at 10.12 degrees</title>',
+           '<rect width="100%" height="100%" rx="12" fill="#f7fafc"/>',
+           '<g font-family="DejaVu Sans, sans-serif" font-size="15" fill="#122843">',
+           '<text x="28" y="41" font-size="24" font-weight="700">NACA 0012   /   Cd during iteration at 10.12°</text>',
+           '<text x="28" y="70">100-step means from step 2,000. Re = 6 million. Same wake redistribution. '
+           'Dashed line = Ladson 0.01201.</text>']
+    for i in range(6):
+        v = lo + i*(hi-lo)/5
+        svg.append(f'<path d="M116 {y(v)}H951" stroke="#cfdae5"/>')
+        svg.append(f'<text x="101" y="{y(v)+5}" text-anchor="end">{v:.5f}</text>')
+    for i in (2000, 2600, 3200, 4000, 4800, 5600, 6400, 7200, 8000, 8800, 9600):
+        svg.append(f'<text x="{x(i)}" y="456" text-anchor="middle">{i}</text>')
+    svg.append(f'<path d="M116 {y(.01201)}H951" stroke="#593f94" stroke-dasharray="4 4" stroke-width="2"/>')
+    for index, (name, trace) in enumerate(sorted(traces)):
+        color = ["#8d4790", "#ce5400", "#176d9c", "#00805c"][index]
+        points = " ".join(f"{x(i):.1f},{y(v):.1f}" for i, v in trace)
+        svg.append(f'<polyline points="{points}" fill="none" stroke="{color}" stroke-width="3"/>')
+        svg.append(f'<text x="{100+index*220}" y="104" fill="{color}" font-weight="700">{escape(name)}</text>')
+    svg += ['<text x="532" y="494" text-anchor="middle">SIMPLE iteration   /   449×129 and 897×65 end at 6,400. '
+            '897×129 continues to 9,600.</text>', '</g>', '</svg>']
+    content = "\n".join(svg)
+    ET.fromstring(content)
+    emit("iterations.svg", content)
+    return rows
+
+
 def charts(naca, pairs):
     rows = []
-    for group in ("RC1", "wake", "fine", "chord", "domain", "model", "closure"):
+    for group in ("RC1", "budget", "wake", "fine", "chord", "domain", "model", "closure", "confirm"):
         for r in naca.get(group, []):
             if rejected(r):
                 continue  # Keep rejected diagnostics in the ledger and the raw trace only.
             if r["angle"] != 10.12 or r["reynolds"] != 6000000 or (group == "RC1" and r["lowReWall"]):
                 continue
-            if group in ("chord", "closure") and r["geometry"]["ni"] < 897:
+            if group == "budget" and r["geometry"]["wake"]:
+                continue
+            if group in ("chord", "closure") and r["geometry"]["ni"] < 897 and r["steps"] != 6400:
                 continue
             cd = r["Cd"]
             a, b = cd["mean"], cd["previousMean"]
@@ -304,6 +428,41 @@ def charts(naca, pairs):
          rows, 0, "Reference", 2)
 
 
+def installed():
+    checks = json.loads(Path("physics/verification.json").read_text())
+    rc, old = checks["acceptance"]
+    assert rc["commit"] == old["commit"]
+    assert rc["previous"] == checks["base"]["application"]
+    assert old["previous"] == "4ed31f87c5cb7c08b9a4ac7da654e91d894b55e4"
+    for job in (rc, old):
+        assert job["status"] == "passed" and all(v == "passed" for v in job["tests"].values())
+        assert {"backup-restore", "rollback", "openfoam", "gateway"} <= job["tests"].keys()
+        assert {c["road"] for c in job["GMK-CONTROL"]} == {True, False}
+        assert all(c["maxError"] < 1e-8 for c in job["GMK-CONTROL"])
+    for label, phases in (("original", ["original", "upgrade", "rollback", "return"]),
+                          ("upgrade", ["upgrade", "return"])):
+        cases = [v for v in rc["GMK-COMPAT"] if v["label"] == label]
+        assert [v["phase"] for v in cases] == phases
+        assert all(c["signature"] == cases[0]["signature"] for c in cases)
+    report, = rc["GMK-PAIR"]
+    a, b, x, y = report["cases"]
+    for first, second in ((a, x), (b, y)):
+        assert first["conditions"]["geometryHash"] == second["conditions"]["geometryHash"]
+        assert first["conditions"]["domain"] == second["conditions"]["domain"]
+    assert a["conditions"]["geometryHash"] != b["conditions"]["geometryHash"]
+    assert all(c["summary"]["iterations"] == 300 and c["conditions"]["settings"]["fixedIterations"]
+               for c in report["cases"])
+    for k in ("cd", "cl", "cs"):
+        row, = [v for v in report["rows"] if v["name"] == k.capitalize()]
+        d, u = delta([a, b], k)
+        e, v = delta([x, y], k)
+        assert math.isclose(d, row["delta"]) and math.isclose(e, row["other"])
+        assert math.isclose(abs(d-e) + max(u, v), row["indicator"])
+    return ["## Installed controls", "", "Both full builds passed. The retained box fields, historical loads "
+            "and four-run export passed the independent replay in this study. "
+            "See [verification, including earlier failures](verification.json)."]
+
+
 def main():
     rc = json.loads(Path("m5-m6-rc1.json").read_text())
     naca = {"RC1": rc["referenceCases"]["GMK-NACA"]}
@@ -324,7 +483,10 @@ def main():
     pairs = differences(ahmed)
     rows, results = comparison(pairs)
     charts(naca, pairs)
+    sections = sum(len(v) for v in naca.values())
+    vehicles = sum(len(v) for v in ahmed.values())
     tables = ["# Measured CFD cases", "", "Generated by the GMK physics-report study. "
+              f"{sections} section records including RC1 and {vehicles} vehicle records including repeats. "
               "See [methods and limitations](../m6-physics.md) before interpreting the numbers.", "",
               "Native checks exclude additional wall alerts. Relative discrepancies compare to the selected tunnel "
               "points. Blank entries mean unavailable or outside that comparison. "
@@ -332,7 +494,8 @@ def main():
               "Disk is final logical size for Ahmed and allocated blocks for NACA. "
               "Wake denotes redistributed downstream spacing. t counts trimmed rows and columns per cut. "
               "k0 denotes the low-Re wall experiment. Re defaults to 6 million.", ""]
-    for section in (manifest, naca_rows(naca), pressure_rows(naca), ahmed_rows(ahmed), rows, diagnostics(naca, ahmed)):
+    for section in (manifest, naca_rows(naca), pressure_rows(naca), checkpoints(naca), convergence(naca), confirmation(naca),
+                    ahmed_rows(ahmed), floor_profiles(ahmed), rows, diagnostics(naca, ahmed), installed()):
         tables.extend(section + [""])
     emit("cases.md", "\n".join(tables))
     emit("comparisons.json", json.dumps(dict(comparisons=results), allow_nan=False, indent=2))
