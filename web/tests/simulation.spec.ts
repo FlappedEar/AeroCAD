@@ -99,7 +99,13 @@ test("a real run goes on without the browser and through a restart of the server
   await plot.scrollIntoViewIfNeeded();
   await later.screenshot({ path: test.info().outputPath("result.png") });
   await expect(run.getByRole("region", { name: "Convergence" })).toContainText("Last sample");
-  await expect(run.getByRole("region", { name: "Numerical checks" })).toContainText("N·m");
+  const checks = run.getByRole("region", { name: "Numerical checks" });
+  await expect(checks).toContainText("N·m");
+  await expect(checks.getByText("241 Pa", { exact: true })).toBeVisible();
+  await expect(checks).toContainText("Cl peak / shift");
+  await checks.getByText("Inputs and solver evidence").click();
+  await expect(checks.getByText(/part y\+ · min/)).toBeVisible();
+  await checks.getByText("Inputs and solver evidence").click();
   const convergence = run.getByRole("region", { name: "Convergence" });
   await convergence.getByRole("combobox").selectOption("Ux");
   await convergence.scrollIntoViewIfNeeded();

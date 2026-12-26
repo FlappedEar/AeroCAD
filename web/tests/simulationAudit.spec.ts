@@ -128,6 +128,9 @@ test("Surface keeps the Medium tunnel when previewed on a real model", async ({ 
   await createWithScan(app, "Mesh control");
   await part(app).click();
   await app.getByRole("button", { name: "Wind tunnel", exact: true }).click();
+  await app.getByText("Air, turbulence and references").click();
+  await app.locator("input[name=length]").fill("1.044");
+  await app.locator("input[name=speed]").fill("40");
   const mesh = app.locator("select[name=mesh]");
   for (const level of ["medium", "surface"]) {
     await mesh.selectOption(level);
@@ -136,6 +139,8 @@ test("Surface keeps the Medium tunnel when previewed on a real model", async ({ 
     await app.getByRole("button", { name: "Preview domain" }).click();
     const dialog = app.getByRole("dialog", { name: "Computational domain" });
     await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText("Re (Lref) 2784000");
+    await expect(dialog).toContainText("Dynamic pressure 964 Pa");
     await dialog.getByRole("button", { name: "Close", exact: true }).click();
   }
 });

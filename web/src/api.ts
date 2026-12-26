@@ -428,6 +428,7 @@ export type RunResults = {
     meshOk: boolean | null; failedMeshChecks: number; checks: Record<string, string>;
     solverConverged: boolean; forcesSettled: boolean; continuityError: number | null; cdDrift: number | null;
     cdFluctuation: number | null; finalResiduals: Record<string, number | null>;
+    yPlus?: Record<string, { min: number; mean: number; max: number }>;
     stationarity?: Record<string, { mean: number; previous: number; peak: number; shift: number; indicator: number }>;
   };
 };

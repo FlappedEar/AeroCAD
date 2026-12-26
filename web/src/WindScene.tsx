@@ -185,7 +185,9 @@ export function TunnelPreview({ project, plan, close }: { project: Project; plan
       <span>Slip far field · no-slip body · {s.ground ? s.groundMoving ? "moving road" : "fixed floor" : "free air"}</span>
       <span>{plan.wheels} rotating wheels</span></div>
     <p>{plan.backgroundCells.toLocaleString("en-US")} cells before refinement · base spacing {+(plan.baseCellSize * 1000).toPrecision(4)} mm
-      · Aref {+plan.referenceArea.toPrecision(5)} m² · Lref {+plan.referenceLength.toPrecision(5)} m · up to {s.iterations} iterations</p>
+      · Aref {+plan.referenceArea.toPrecision(5)} m² · Lref {+plan.referenceLength.toPrecision(5)} m
+      · Re (Lref) {+(s.speed * plan.referenceLength / s.kinematicViscosity).toPrecision(4)}
+      · Dynamic pressure {+(0.5 * s.density * s.speed ** 2).toPrecision(4)} Pa · up to {s.iterations} iterations</p>
     {plan.warnings.map(w => <p className="warning" key={w}>{w}</p>)}
   </WindDialog>;
 }

@@ -2,7 +2,7 @@
 import { useState } from "react";
 import type { Run, RunResults } from "./api";
 
-const fmt = (n: number | null | undefined) => n == null ? "–" : (+n.toPrecision(4)).toString();
+const fmt = (n: number | null | undefined) => n == null || !Number.isFinite(n) ? "–" : (+n.toPrecision(4)).toString();
 const percent = (n: number | null) => n == null ? "–" : fmt(100 * n) + "%";
 
 function ResidualPlot({ data }: { data: NonNullable<RunResults["residuals"]> }) {
@@ -49,6 +49,12 @@ export function RunChecks({ run, results }: { run: Run; results: RunResults }) {
       <dt>checkMesh</dt><dd>{q.meshOk == null ? "Missing" : q.meshOk ? "Passed" : q.failedMeshChecks + " failed"}</dd>
       <dt>Stop criterion</dt><dd>{q.solverConverged ? "Residuals" : q.forcesSettled ? "Settled forces" : "Unconfirmed"}</dd>
       <dt>Continuity</dt><dd>{fmt(q.continuityError)}</dd>
+      {c && <>
+        <dt>Reference area</dt><dd>{fmt(c.referenceArea)} m²</dd>
+        <dt>Reference length</dt><dd>{fmt(c.referenceLength)} m</dd>
+        <dt>Re (Lref)</dt><dd>{fmt(c.settings.speed * c.referenceLength / c.settings.kinematicViscosity)}</dd>
+        <dt>Dynamic pressure</dt><dd>{fmt(0.5 * c.settings.density * c.settings.speed ** 2)} Pa</dd>
+      </>}
       <dt>Cd band / drift</dt><dd>{percent(q.cdFluctuation)} / {percent(q.cdDrift)}</dd>
       {Object.entries(q.stationarity ?? {}).map(([axis, w]) => <span key={axis} style={{ display: "contents" }}>
         <dt>{axis} peak / shift</dt><dd>{fmt(w.peak)} / {fmt(w.shift)}</dd>
@@ -67,7 +73,10 @@ export function RunChecks({ run, results }: { run: Run; results: RunResults }) {
       <p>{run.variant?.name || "Legacy run"} · revision {run.revision}</p>
       {run.members?.map(m => <p key={m.id}>{m.name} · {m.geometry}</p>)}
       {c && <p>{c.settings.speed} m/s · {c.settings.flowDirection} · yaw {c.settings.yaw}° · incidence {c.settings.incidence}°
-        · {c.settings.mesh} · {c.settings.turbulenceModel} · {c.settings.density} kg/m³ · {c.settings.kinematicViscosity} m²/s</p>}
+        · {c.settings.mesh} · {c.settings.turbulenceModel} · {c.settings.density} kg/m³ · {c.settings.kinematicViscosity} m²/s
+        · intensity {percent(c.settings.turbulenceIntensity)} · νt/ν {fmt(c.settings.viscosityRatio)}</p>}
+      {Object.entries(q.yPlus ?? {}).map(([patch, y]) =>
+        <p key={patch}>{patch} y+ · min {fmt(y.min)} · mean {fmt(y.mean)} · max {fmt(y.max)}</p>)}
       <dl>{Object.entries(q.checks ?? {}).map(([key, value]) => <span key={key} style={{ display: "contents" }}>
         <dt>{key}</dt><dd>{value}</dd></span>)}</dl>
       {!!q.meshLog?.length && <pre>{q.meshLog.join("\n")}</pre>}
