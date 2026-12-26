@@ -210,7 +210,7 @@ export const KINDS: Record<string, Kind> = {
     { key: "csink_diameter", type: "number", label: "Countersink diameter", init: 10, showIf: (v) => v.hole_type === "countersink" },
     { key: "csink_angle", type: "number", label: "Countersink angle (°)", init: 90, showIf: (v) => v.hole_type === "countersink" },
     { key: "flip", type: "flag", label: "Flip the direction", showIf: (v) => v.placement === "sketch" },
-  ], read: ({ through, deletedSketchPoints, ...p }) => ({
+  ], read: ({ through, deletedSketchPoints, on: _, ...p }) => ({ // the engine keeps the note of the face itself
     ...p, placement: p.sketch === undefined ? "face" : "sketch",
     ...(through === true && { depth: undefined }),
     // Some of the chosen points are gone: all that are left, as after another choice of the sketch.

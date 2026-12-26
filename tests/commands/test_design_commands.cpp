@@ -98,7 +98,7 @@ TEST_CASE("Design commands: errors are reported and nothing is recorded", "[comm
     const auto before = s.undoStack().size();
     auto r = s.execute("feature.extrude", {{"sketch", 42}, {"distance", 5}});
     CHECK_FALSE(r.ok);
-    CHECK(r.error.find("No sketch") != std::string::npos);
+    CHECK(r.error.find("The sketch it was made from is no longer in the project") != std::string::npos);
     r = s.execute("sketch.create", {{"curves", Json::array({{{"type", "hexagon"}}})}});
     CHECK_FALSE(r.ok); // rejected by the schema
     r = s.execute("sketch.create", {{"curves", Json::array({{{"type", "circle"}, {"center", {0, 0}}, {"radius", "r"}}})}});
@@ -6230,6 +6230,49 @@ TEST_CASE("Design commands: a newly picked reference replaces the old one when a
                           .at("id");
     run(s, "feature.edit", {{"id", pull}, {"params", {{"to", {{"offset", 9}}}}}});
     CHECK(params(pull).at("to") == Json{{"plane", "XY"}, {"offset", 9}});
+}
+
+TEST_CASE("Design commands: a hole stays on the face that was picked when that face moves", "[commands][cad][hole]")
+{
+    commands::Session s;
+    run(s, "parameter.set", {{"name", "h"}, {"expression", "10"}});
+    const auto body = run(s, "feature.box", {{"size", {60, 40, "h"}}}).at("id").get<std::uint64_t>();
+    // Down from the top, close to the side at y = 0.
+    const Json made = run(s, "feature.hole", {{"body", body}, {"point", {30, 5, 10}}, {"diameter", 4}, {"depth", 5}});
+    const auto hole = made.at("id");
+    const double pi = std::numbers::pi;
+    const auto faces = [&] { return geometry::faces(s.design().bodies().at(body).shape); };
+    const auto floorAt = [&](double z) { // the round floor of a hole from the top
+        return std::ranges::any_of(faces(), [&](const auto& f) {
+            return f.type == "plane" && std::abs(f.area - pi * 4) < 1e-6 && std::abs(f.center.z - z) < 1e-6;
+        });
+    };
+    CHECK(floorAt(5));
+
+    // The old point (30, 5, 10) is now 20 mm under the top and 5 mm from the side.
+    run(s, "parameter.set", {{"name", "h"}, {"expression", "30"}});
+    CHECK(s.design().status(hole.get<cad::FeatureId>()).state == cad::FeatureStatus::State::Ok);
+    CHECK(floorAt(25));
+
+    // An editor sends the whole hole again to change one size of it.
+    const auto edit = [&](Json params) { run(s, "feature.edit", {{"id", hole}, {"params", std::move(params)}}); };
+    edit({{"point", {30, 5, 10}}, {"diameter", 4}, {"depth", 8}});
+    CHECK(floorAt(22));
+
+    // Another place is another face.
+    edit({{"point", {30, 0, 10}}});
+    CHECK_FALSE(floorAt(22));
+    CHECK(std::ranges::any_of(faces(), [&](const auto& f) { return std::abs(f.area - pi * 4) < 1e-6 && std::abs(f.center.y - 8) < 1e-6; }));
+    run(s, "parameter.set", {{"name", "h"}, {"expression", "12"}});
+    CHECK(std::ranges::any_of(faces(), [&](const auto& f) { return std::abs(f.area - pi * 4) < 1e-6 && std::abs(f.center.y - 8) < 1e-6; }));
+
+    // Placed by a sketch it has no face to remember.
+    const auto points = run(s, "sketch.create", {{"plane", "XY"}, {"curves", Json::array({{{"type", "point"}, {"at", {20, 20}}}})}}).at("id");
+    run(s, "timeline.move_feature", {{"id", points}, {"position", 0}});
+    edit({{"point", nullptr}, {"sketch", points}});
+    for (const auto& f : s.design().features())
+        if (f.id == hole.get<cad::FeatureId>())
+            CHECK_FALSE(f.params.contains("on"));
 }
 
 TEST_CASE("Design commands: an edge added to an earlier fillet is found on the body of that step", "[commands][cad]")

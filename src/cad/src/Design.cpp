@@ -5318,7 +5318,10 @@ void Design::evaluateFeature(const Feature& f)
             sk.consumed = true;
         } else {
             const core::Vec3 point = ev.vec3(required(p, "point"));
-            const auto faceIdx = geometry::nearestFace(b.shape, point);
+            // `on` tells which face was picked: the point stays where it is when an earlier
+            // dimension moves that face, and may then be closer to another one.
+            const auto faceIdx = has(p, "on") ? matchTopology(b.shape, p.at("on"), false, ev)
+                                              : geometry::nearestFace(b.shape, point);
             const auto plane = faceIdx ? geometry::facePlane(b.shape, *faceIdx) : std::nullopt;
             if (!plane)
                 throw DesignError("Holes need a planar face at the given point");

@@ -802,6 +802,16 @@ Json describeTopologyRefs(const cad::Design& d, const std::string& type, Json pa
         describeFace(params, "to", Json());
     else if (params.contains("to"))
         describeFace(params["to"], "plane", Json());
+    // The face a hole starts from. Its centre is `point`, so the note stands beside it.
+    if (type == "hole") {
+        params.erase("on");
+        if (params.contains("point") && params.contains("body")) {
+            Json one = Json::array({Json{{"point", params["point"]}}});
+            addTopologyHints(d, params["body"], one, false);
+            if (one[0].contains("relative"))
+                params["on"] = std::move(one[0]);
+        }
+    }
     // Replace Face has both: the faces that move and, as the tool, faces of another body.
     if (type == "replace_face" && params.contains("to") && params["to"].is_object() && params["to"].contains("faces") &&
         params["to"].contains("body"))
@@ -3087,17 +3097,26 @@ void registerFeatureCommands(CommandRegistry& r)
                       Json merged = f->params;
                       cad::Design::mergeParams(merged, patch);
                       // They were picked on the body as it is before this feature.
+                      // A hole keeps its face until its centre is put elsewhere, also when an editor
+                      // sends the centre again: the face may have moved away from there meanwhile.
+                      patch.erase("on");
+                      const auto differs = [&](const char* key) {
+                          return patch.contains(key) && patch[key] != f->params.value(key, Json());
+                      };
+                      const bool moved = f->type == "hole" && (differs("point") || differs("body"));
                       const auto earlier =
-                          std::ranges::any_of(kReferences,
-                                              [&](const char* key) {
-                                                  return patch.contains(key) && hasNewReference(patch[key]);
-                                              })
+                          moved || std::ranges::any_of(kReferences,
+                                                       [&](const char* key) {
+                                                           return patch.contains(key) && hasNewReference(patch[key]);
+                                                       })
                               ? rolledBack(d, Json{{"before", id}})
                               : std::nullopt;
                       const Json described = describeTopologyRefs(earlier ? *earlier : d, f->type, merged);
                       for (const char* key : kReferences)
                           if (patch.contains(key) && !patch[key].is_null() && described.contains(key))
                               patch[key] = described[key];
+                      if (moved)
+                          patch["on"] = described.value("on", Json());
                   }
                   d.editFeature(id, patch);
                   return Json{};
